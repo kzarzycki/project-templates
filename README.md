@@ -880,27 +880,62 @@ progress, since a run stopped halfway leaves things half-published.
 
 ## Adopt an existing (pre-template) repo
 
-A repo that predates the template can be brought under management — `copier copy`
-onto its directory writes `.copier-answers.yml` + the governance scaffold,
-prompting on any file that already exists:
+A repo that predates the template can be brought under management: `copier copy` onto its directory writes
+`.copier-answers.yml` and the governance scaffold. Eight files are the repo's own, and a plain copy would
+replace them (or stop at the first one with "Interactive session required"). `--skip` leaves a file alone when it
+already exists, so name those eight:
 
 ```bash
 cd existing-repo
-copier copy --trust --data project_type=software/python --data include_example=false gh:your-org/project-templates .
-git add -p && git commit          # keep what you want from the prompted merge
+copier copy --trust gh:your-org/project-templates . \
+  --data project_name=existing-repo --data project_type=software/python \
+  --data include_example=false --data default_branch=main \
+  --skip CLAUDE.md --skip README.md --skip pyproject.toml --skip uv.lock --skip mise.toml \
+  --skip .gitignore --skip .github/workflows/ci.yml --skip .github/PULL_REQUEST_TEMPLATE.md
 ```
 
-An Xcode repo adopts with `--data project_type=apple/xcode --data
-gate_script=Scripts/gate.sh --data include_example=false`, naming its own gate
-script: `mise run check` then runs it.
+- `default_branch` is the branch the loop and CI work on. A dev/main repo answers `dev`. See
+  [#173](https://github.com/kzarzycki/project-templates/issues/173).
+- Name each skipped file even if the repo has no such file yet: `--skip` only protects a file that exists, so the
+  template still writes the ones that are missing.
+- The copy installs no git hooks in a repo that already exists, and it leaves the repo's own rulesets
+  alone (the loop's ruleset is `.github/rulesets/loop-merge-queue.json`). Run `mise run setup:dev` to install hooks.
+- An Xcode repo uses `--data project_type=apple/xcode --data gate_script=Scripts/gate.sh`, naming its own gate
+  script: `mise run check` then runs it.
+- A repo that already tracks a pull request template (`pull_request_template.md` in any case, in the root,
+  `docs/` or `.github/`) keeps it: the copy removes the template's own `.github/PULL_REQUEST_TEMPLATE.md`, since
+  on a case-sensitive filesystem both would exist and GitHub shows only one. A template the repo has not
+  committed yet is not seen; commit it first.
+- A tagged release is the default source. To try the newest `-dev.N` tag, add `--vcs-ref <tag>`
+  (see [Following the next stream](#following-the-next-stream)).
 
-A repo that already tracks a pull request template (`pull_request_template.md` in any case, in the root,
-`docs/` or `.github/`) keeps it: the copy removes the template's own `.github/PULL_REQUEST_TEMPLATE.md`, since
-on a case-sensitive filesystem both would exist and GitHub shows only one. A template the repo has not
-committed yet is not seen; commit it first.
+Then merge by hand what `--skip` left out, in this order:
 
-Governance files (hooks, CI, `.editorconfig`, ADR) land clean;
-toolchain config (`pyproject.toml`, `build.gradle`) is hand-merged once.
+1. **Mise tasks.** The loop's tasks are in `.mise/conf.d/loop.toml`, a file of its own that mise reads next to
+   the repo's `mise.toml`, so `mise tasks` lists `loop:approvals`, `loop:land`, `setup:github`, `ci:*` and
+   `test:affected` straight away. They call tasks that only the template's `mise.toml` defines: `agent:sync` (installs
+   the gatekeeper skill, without which `loop:approvals`, `loop:land` and `setup:github` stop with a message) and
+   `check:lint` (run first by `test:affected`). Copy those task tables, and `setup:dev` and `check`
+   if you want the template's gate, from a copy of the template made without `--skip mise.toml` (into an empty directory).
+2. **Workflows.** `loop-ci.yml`, `approvals.yml` and `approvals_relay.yml` are new files and land as they are
+   (`loop-ci.yml` provides the `loop-check` check). Your `ci.yml` stays yours. The loop's ruleset requires
+   checks named `check` and `lint` from it, so add jobs with those names to your CI (the template's
+   `ci.yml` has them), or edit the check names in `.github/rulesets/loop-merge-queue.json` to the ones your CI reports.
+3. **Agent docs.** `docs/agents/*.md` (loop, gatekeeper, coding standards, issue tracker) are created from seeds
+   and are yours to edit from then on.
+4. **GitHub settings.** `mise run setup:github` writes the ruleset and syncs the labels, and leaves the repo's own
+   rulesets alone.
+
+Toolchain config (`pyproject.toml`, `build.gradle`) is hand-merged once.
+
+**Updating later.** `copier update` does not remember `--skip`: when the template changes a file you skipped, it
+merges that change into your own file, as a conflict where your file differs. Pass the same `--skip` list on every update and those files
+stay untouched:
+
+```bash
+copier update --trust --skip CLAUDE.md --skip README.md --skip pyproject.toml --skip uv.lock --skip mise.toml \
+  --skip .gitignore --skip .github/workflows/ci.yml --skip .github/PULL_REQUEST_TEMPLATE.md
+```
 
 ## How the template is organized
 
