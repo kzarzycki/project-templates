@@ -717,6 +717,24 @@ prints `not subscribed` and that lead is followed with `watch`. 0.21.0 archives
 a finished sub-agent and needs an Omnigent build with kzarzycki/omnigent 4dd0af32;
 on an older build, archiving a sub-agent stops its parent too.
 
+### Following the next stream
+
+Every green push to `main` gets a tag `v<next minor>.0-dev.<N>` (for example `v0.15.0-dev.3`), cut by
+[`release-next.yml`](.github/workflows/release-next.yml) after CI passes. A project that wants the template's
+changes before a stable release pins one:
+
+```bash
+copier update --trust -g -r v0.15.0-dev.3
+```
+
+- `-g` (`--prereleases`) is needed because a plain `copier update` skips pre-release tags; a project that
+  never passes it stays on the newest stable tag.
+- The name is `-dev.N` and not `-next` because Copier reads tags as PEP 440: it rejects `v0.15.0-next`
+  ("version from template not detected") and accepts `-dev.N`.
+- A dev tag sorts below its stable release, so the migrations (versions 0.14.x) stay in range and a project
+  moves from `v0.15.0-dev.3` to `v0.15.0` as an ordinary update.
+- A stable release is still tagged by hand; nothing promotes a dev tag.
+
 ## Dependency updates: Renovate
 
 With mise, a project gets `renovate.json` and `mise run deps:renovate`, which runs the
