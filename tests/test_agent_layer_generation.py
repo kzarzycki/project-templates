@@ -1839,7 +1839,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
     def test_post_gen_starts_a_fresh_repo_on_the_default_branch_answer(self) -> None:
         project = render("data/dbt", include_mise=False)
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-        subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "data/dbt", "python", "copy", "dev"], cwd=project, env=env, check=True, capture_output=True)
+        subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "data/dbt", "python", "copy", "dev"], cwd=project, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
         head = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=project, check=True, capture_output=True, text=True).stdout.strip()
         self.assertEqual("dev", head)
 
