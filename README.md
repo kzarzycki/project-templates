@@ -871,6 +871,11 @@ An Xcode repo adopts with `--data project_type=apple/xcode --data
 gate_script=Scripts/gate.sh --data include_example=false`, naming its own gate
 script: `mise run check` then runs it.
 
+A repo that already tracks a pull request template (`pull_request_template.md` in any case, in the root,
+`docs/` or `.github/`) keeps it: the copy removes the template's own `.github/PULL_REQUEST_TEMPLATE.md`, since
+on a case-sensitive filesystem both would exist and GitHub shows only one. A template the repo has not
+committed yet is not seen; commit it first.
+
 Governance files (hooks, CI, `.editorconfig`, ADR) land clean;
 toolchain config (`pyproject.toml`, `build.gradle`) is hand-merged once.
 
