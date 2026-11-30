@@ -62,7 +62,7 @@ run = [
 ]
 
 [tasks."loop:land"]
-description = "The one way an agent lands PRs: under a lock, the pack's batch land gates every landable PR, this one included, as one batch on their combined tree, then merges each through GitHub pinned to its head. Exits 0 merged, 1 on a missing proof, 3 while it waits (a pending check, or the lock held by another land); with --wait it returns only once the PR merges or needs someone. Where main requires GitHub's merge queue it enqueues each landable PR instead, pinned to its head, and the queue's CI run gates it."
+description = "The one way an agent lands PRs: under a lock, the pack's batch land gates every landable PR, this one included, as one batch on their combined tree, then merges each through GitHub pinned to its head. Exits 0 merged, 1 on a missing proof, 3 while it waits (a pending check, or the lock held by another land); with --wait it returns only once the PR merges or needs someone. Where the default branch requires GitHub's merge queue it enqueues each landable PR instead, pinned to its head, and the queue's CI run gates it."
 usage = '''
 arg "<pr>" help="the PR number"
 flag "--wait" help="wait until the PR merges or needs someone"
@@ -149,7 +149,8 @@ fi
 # A private repo on GitHub Free has no rulesets: GitHub answers the rules read with this 403,
 # the probe the pack's land uses. Any other error stops the task.
 free=false
-if ! probe="$(gh api 'repos/{owner}/{repo}/rules/branches/main' 2>&1 >/dev/null)"; then
+default_branch="$(gh api 'repos/{owner}/{repo}' --jq .default_branch)"
+if ! probe="$(gh api "repos/{owner}/{repo}/rules/branches/$default_branch" 2>&1 >/dev/null)"; then
   case "$probe" in *"Upgrade to GitHub Pro"*"(HTTP 403)"*) free=true ;; *) echo "$probe" >&2; exit 1 ;; esac
 fi
 if [ "$free" = true ] && [ "${usage_revert:-false}" = true ]; then echo "no rulesets on this plan: nothing to revert"; exit 0; fi
@@ -162,7 +163,7 @@ if [ "$free" = true ]; then
     -F allow_squash_merge=true -F delete_branch_on_merge=true >/dev/null
   echo "allow_merge_commit was $1, allow_rebase_merge was $2, allow_squash_merge was $3, delete_branch_on_merge was $4;" \
     "restore: gh api -X PATCH 'repos/{owner}/{repo}' -F allow_merge_commit=$1 -F allow_rebase_merge=$2 -F allow_squash_merge=$3 -F delete_branch_on_merge=$4"
-  echo "GitHub enforces nothing on main here (this plan has no rulesets): no ruleset applied, mise run loop:land is the only gate"
+  echo "GitHub enforces nothing on the default branch here (this plan has no rulesets): no ruleset applied, mise run loop:land is the only gate"
 else
   id="$(gh api --paginate 'repos/{owner}/{repo}/rulesets' --jq '.[] | select(.source_type == "Repository" and .name == "loop-merge-queue") | .id')"
   if [ "${usage_revert:-false}" = true ]; then
@@ -194,10 +195,10 @@ run = "mise run --skip-tools check:lint && uv run pytest"
 {% if toolchain in ['software/node', 'node'] %}
 [tasks."test:affected"]
 description = "The loop's `Affected tests:` command: the whole-repo lints and type check, then the vitest tests affected by the change since GATE_BASE."
-# GATE_BASE is the commit the gatekeeper selects against; without it, or before origin/main exists, every test runs.
+# GATE_BASE is the commit the gatekeeper selects against; without it, or before origin/HEAD exists, every test runs.
 run = '''
 mise run --skip-tools check:lint
-base="${GATE_BASE:-origin/main}"
+base="${GATE_BASE:-origin/HEAD}"
 if git rev-parse -q --verify "$base^{commit}" >/dev/null; then npx vitest run --changed "$base"; else npx vitest run; fi
 '''
 {% endif -%}

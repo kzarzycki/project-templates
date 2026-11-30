@@ -141,11 +141,13 @@ github_repository:
   help: "The project's own GitHub repository, as owner/name, to run the workflows only there and not in a fork or mirror with Actions on. Empty runs them in any repository."
   validator: "{% if github_repository and (github_repository.count('/') != 1 or github_repository.startswith('/') or github_repository.endswith('/') or not (github_repository | replace('/', '') | replace('-', '') | replace('_', '') | replace('.', '')).isalnum()) %}Give owner/name: letters, digits, '-', '_' and '.' only{% endif %}"
 
-# A job's `if:` starts with this guard when the project's repository is named.
+# A job's `if:` starts with this guard. It holds the project's repository when one is named, and a push
+# runs only on the repository's default branch: `on.push.branches` takes no expression, so the workflows
+# listen to every push and the jobs skip it.
 repository_guard:
   type: str
   when: false
-  default: "{% if github_repository %}github.repository == '{{ github_repository }}' && {% endif %}"
+  default: "{% if github_repository %}github.repository == '{{ github_repository }}' && {% endif %}(github.event_name != 'push' || github.ref_name == github.event.repository.default_branch) && "
 
 # ---- Computed (not asked) ----
 module_name:

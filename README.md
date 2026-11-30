@@ -71,7 +71,7 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   slot and names it in `LOOP_GATE_SLOT_HELD`, as the loop's `local-ci` and
   `land` do and `gate-slot` itself does, it takes none, so a gate never waits on
   its own parent. The content template's `check:unit`, a link check bound by the network rather than the host, runs without one. It runs them with diff coverage against `origin/$BASE_REF`
-  (default `main`) once that branch exists. `test:fast` (alias `test`),
+  (default: the repo's default branch, `origin/HEAD`) once that branch exists. `test:fast` (alias `test`),
   `test:unit` and `test:changed` (the pre-push hook) run the tests alone.
 - `check:secrets` scans the branch's commits with gitleaks.
 - `check:agents`, with the compiled agent layer, runs `agent:sync -- --frozen`
@@ -94,7 +94,7 @@ with (a new branch's first push, a commit the checkout lacks, or `BASE_REF`
 unset when run locally) every part runs. A matrix job named after each part runs
 `mise run <part>`.
 
-With the engineering loop on, a PR or a push to main runs narrowed when
+With the engineering loop on, a PR or a push to the default branch runs narrowed when
 `docs/agents/loop.md` has an `Affected tests: <command>` line and no `Gate: full`
 line: an `affected` job runs the pack's `approvals.py affected-tests` in place of
 the parts, against `HEAD^1` on a PR (the first parent of the merge commit
@@ -349,10 +349,13 @@ requires GitHub's merge queue, it takes no lock and runs no gate: it enqueues
 each landable PR, pinned to its head, and the queue's `merge_group` CI run gates
 and merges it.
 
-By default main lands through `loop:land`'s batch, not a merge queue. Generated CI skips
-draft PRs (marking one ready starts it) and runs on every push to main, each in
-its own run, so a red main points at one merge; a push compares changed lines
-against the commit before it. A push whose commit already has a passing
+By default the default branch lands through `loop:land`'s batch, not a merge queue. Generated CI skips
+draft PRs (marking one ready starts it) and runs on every push to the default branch, each in
+its own run, so a red default branch points at one merge; a push compares changed lines
+against the commit before it. The default branch is read from the repo at run time, so a repo whose
+default branch is `dev` needs no answer. GitHub's `on.push.branches` takes no expression, so the
+workflows start on every push and skip every job off the default branch (one skipped run per push to a
+feature branch). A push whose commit already has a passing
 `merge_group` run of the same workflow runs no part, since the merge queue lands
 exactly the commit it tested; the plan job looks that run up with `actions: read`,
 and on any lookup failure the path filters decide, as on any other push. With the loop on, `.github/rulesets/loop-merge-queue.json` is
@@ -703,7 +706,7 @@ Updating to the next release brings the path filters in
 file, `copier update` shows a conflict: keep your entries, which work as before
 (the same globs, plus `!` to exclude) when written as block lists or one-line
 flow lists; `ci:parts` names any other line it can't read. Your build files get the version-only rule
-with no edit. Filters now apply on every event CI runs on, so a push to main or
+with no edit. Filters now apply on every event CI runs on, so a push to the default branch or
 a queue entry also skips a part whose files nothing touched.
 
 Updating to the next release writes the loop's ruleset to
@@ -851,7 +854,7 @@ Keep a limit above the slowest run, since a job that hits it fails. A run that
 slows down later then fails instead of using the repo's monthly minutes.
 
 Generated workflows also cancel superseded runs: a PR's newer push cancels its
-older CI run, and each push to `main` keeps its own run, so a red `main` points
+older CI run, and each push to the default branch keeps its own run, so a red default branch points
 at the merge that caused it. A release or deploy job you add should not cancel in
 progress, since a run stopped halfway leaves things half-published.
 

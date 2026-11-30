@@ -2,16 +2,15 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main, master]
-{% if merge_queue %}  # A merge queue runs the required checks on each PR combined with main.
+  push: # every branch; the jobs run only on the default branch (repository_guard in copier.yml)
+{% if merge_queue %}  # A merge queue runs the required checks on each PR combined with the default branch.
   merge_group:
 {% endif %}
 # Each job names its own permissions (ghalint's job_permissions policy).
 permissions: {}
 
-# A PR's newer push cancels its older run. Every push to main{% if merge_queue %} and every queue entry{% endif %} keeps
-# its own run, so a red main can be pinned to the merge that caused it.
+# A PR's newer push cancels its older run. Every push to the default branch{% if merge_queue %} and every queue entry{% endif %} keeps
+# its own run, so a red default branch can be pinned to the merge that caused it.
 concurrency:
   group: {% raw %}ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}{% endraw %}
   cancel-in-progress: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}

@@ -1454,8 +1454,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 runner = "macos-latest" if project_type == "apple/xcode" else "ubuntu-latest"
                 runners = {"plan": "ubuntu-latest", "check": "ubuntu-latest", "part": runner, "lint": "ubuntu-latest"}
                 self.assertEqual(runners, {name: job["runs-on"] for name, job in jobs.items()})
-                self.assertEqual("${{ !github.event.pull_request.draft }}", jobs["plan"]["if"])
-                self.assertEqual("${{ always() && !github.event.pull_request.draft }}", jobs["check"]["if"])
+                self.assertEqual("${{ (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch) && !github.event.pull_request.draft }}", jobs["plan"]["if"])
+                self.assertEqual("${{ (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch) && always() && !github.event.pull_request.draft }}", jobs["check"]["if"])
                 self.assertEqual(["plan", "part"], jobs["check"]["needs"])
                 self.assertEqual("${{ fromJSON(needs.plan.outputs.parts) }}", jobs["part"]["strategy"]["matrix"]["part"])
                 self.assertEqual("${{ matrix.part }}", jobs["part"]["name"])
@@ -1545,7 +1545,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         jobs = queued
         self.assertEqual("read", jobs["plan"]["permissions"]["actions"])
         self.assertEqual("${{ github.token }}", jobs["plan"]["steps"][-1]["env"]["GH_TOKEN"])
-        self.assertEqual("${{ needs.plan.outputs.parts != '[]' }}", jobs["part"]["if"])
+        self.assertEqual("${{ (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch) && needs.plan.outputs.parts != '[]' }}", jobs["part"]["if"])
         self.assertEqual("${{ needs.plan.outputs.parts }}", jobs["check"]["steps"][-1]["env"]["PLANNED"])
 
     def test_a_named_repository_guards_every_workflow_job_and_an_empty_one_changes_nothing(self) -> None:
@@ -1562,6 +1562,23 @@ class AgentLayerGenerationTest(unittest.TestCase):
                         self.assertRegex(spec["if"].strip(), r"^\$\{\{ github\.repository == 'o/r' && ", f"{name} {job}")
         with self.assertRaises(subprocess.CalledProcessError):
             render(github_repository="o/r' || 'x")
+
+    def test_no_workflow_or_mise_task_names_main_or_master_as_the_branch(self) -> None:
+        # #173: a repo whose default branch is `dev` runs the same loop CI, so the files say "the default branch".
+        for project_type, answers in LEAVES:
+            for merge_queue in (False, True):
+                with self.subTest(project_type=project_type, merge_queue=merge_queue, **answers):
+                    project = render(project_type, merge_queue=merge_queue, **answers)
+                    files = [*(project / ".github/workflows").glob("*.yml"), project / "mise.toml",
+                             *(project / ".config/mise/conf.d").glob("*.toml")]
+                    for path in files:
+                        for number, line in enumerate(path.read_text().splitlines(), 1):
+                            code = line.split("#", 1)[0]  # a comment may say "main" about something else
+                            self.assertNotRegex(code, r"\b(main|master)\b(?!\.json)", f"{path.name}:{number}")
+        workflow = yaml.safe_load((render() / ".github/workflows/loop-ci.yml").read_text())
+        self.assertIsNone(workflow[True]["push"])  # PyYAML reads `on:` as True; no `branches:` filter on push
+        for job, spec in workflow["jobs"].items():
+            self.assertIn("github.ref_name == github.event.repository.default_branch", spec["if"], job)
 
     def test_merge_queue_true_alone_renders_the_queue_rule_and_merge_group_triggers(self) -> None:
         # The default has no queue; answering true renders the queue rule and its triggers.
