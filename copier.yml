@@ -199,6 +199,7 @@ _exclude:
 # template changes into one the project filled in.
 _skip_if_exists:
   - "docs/agents/*.md"
+  - ".github/PULL_REQUEST_TEMPLATE.md"
   - "{% if agent_layer_mode == 'vendored' %}CLAUDE.md{% endif %}"
   - "{% if agent_layer_mode == 'vendored' %}AGENTS.md{% endif %}"
 
