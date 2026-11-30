@@ -33,8 +33,9 @@ class VersionContractTest(unittest.TestCase):
         latest_release = (0, 14, 2)  # v0.14.2, the newest tag when the migration was written; bump only with a later migration
         # Below the next minor too: a -dev tag of 0.15.0 sorts below 0.15.0 and would skip a migration set to it.
         migrations = yaml.safe_load(self.text("copier.yml"))["_migrations"]
-        self.assertGreaterEqual(len(migrations), 2)
-        for migration in migrations:
+        versioned = [m for m in migrations if "version" in m]  # a versionless one runs on every tagged update
+        self.assertGreaterEqual(len(versioned), 2)
+        for migration in versioned:
             version = tuple(map(int, migration["version"].split(".")))
             self.assertGreater(version, latest_release)
             self.assertLess(version, (0, 15, 0))
