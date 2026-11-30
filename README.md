@@ -353,7 +353,7 @@ its own run, so a red main points at one merge; a push compares changed lines
 against the commit before it. A push whose commit already has a passing
 `merge_group` run of the same workflow runs no part, since the merge queue lands
 exactly the commit it tested; the plan job looks that run up with `actions: read`,
-and on any lookup failure the path filters decide, as on any other push. With the loop on, `.github/rulesets/main.json` is
+and on any lookup failure the path filters decide, as on any other push. With the loop on, `.github/rulesets/loop-merge-queue.json` is
 the `loop-merge-queue` ruleset on main: changes only through a squashed PR with
 every review thread resolved, no bypass, and exactly two required names, CI's
 `check` job and the `loop:approvals` status. Its name stays `loop-merge-queue`,
@@ -703,6 +703,14 @@ file, `copier update` shows a conflict: keep your entries, which work as before
 flow lists; `ci:parts` names any other line it can't read. Your build files get the version-only rule
 with no edit. Filters now apply on every event CI runs on, so a push to main or
 a queue entry also skips a part whose files nothing touched.
+
+Updating to the next release writes the loop's ruleset to
+`.github/rulesets/loop-merge-queue.json` instead of `.github/rulesets/main.json`, so
+adopting the loop no longer replaces a repo's own `main.json`. Copier removes the old
+loop-written `main.json` and adds the new file; a `main.json` that is not the loop's
+(it doesn't name `loop-merge-queue`) is set aside during the update and put back.
+Run `mise run setup:github` afterwards: it applies the new file to the ruleset of the
+same name, so nothing changes on GitHub.
 
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run

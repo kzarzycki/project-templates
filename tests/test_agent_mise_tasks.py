@@ -760,7 +760,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         return state
 
     def applied(self) -> dict:
-        return json.loads((self.project / ".github/rulesets/main.json").read_text())
+        return json.loads((self.project / ".github/rulesets/loop-merge-queue.json").read_text())
 
     def test_setup_github_creates_its_ruleset_sets_branch_deletion_and_leaves_auto_merge_untouched(self) -> None:
         for auto in (False, True):
