@@ -912,17 +912,18 @@ Then merge by hand what `--skip` left out, in this order:
 
 1. **Mise tasks.** The loop's tasks are in `.mise/conf.d/loop.toml`, a file of its own that mise reads next to
    the repo's `mise.toml`, so `mise tasks` lists `loop:approvals`, `loop:land`, `setup:github`, `ci:*` and
-   `test:affected` straight away. They call things that only the template's `mise.toml` defines. Take them from a
-   copy of the template made without `--skip mise.toml` (into an empty directory):
-   - `agent:sync` and the two tools it runs, `"github:microsoft/apm"` and `fnox`, in `[tools]`. `agent:sync` installs the
-     engineering pack's `gatekeeper` skill (`loop:approvals` and `loop:land` stop with a message without it) and
-     `github-tracker` (`setup:github` does).
-   - `check:lint` (run first by `test:affected`) runs every `lint:*` task. Copy the `lint:*` tasks with their `[tools]` pins and the
-     `APM_MANAGED` line in `[env]`, or make `check:lint` run your own linter.
-   - `setup:dev` and `check:all`: `loop-ci.yml` runs both (`check:all` in its nightly job). Copy them, or change the
-     workflow to your own commands. `check` is the fast gate; copy it if you want the template's.
-   - `deps:renovate` and `deps:renovate-weekly`: `renovate.yml` runs the second one every Monday. Copy both, or delete
-     `renovate.yml` and `renovate.json`.
+   `test:affected` straight away. They sit on top of the template's own `mise.toml`, and a list of single tasks
+   misses one every time. So merge the whole file: generate a copy of the template without `--skip mise.toml` (into an
+   empty directory), then add its `[tools]` pins, its `[env]` and every `[tasks]` table to the repo's `mise.toml`.
+   Where the repo has a task of the same name, keep the repo's and check the callers below still work. What calls what:
+   - `loop:approvals`, `loop:land` and `setup:github` call `agent:sync`, which runs `apm` and `fnox` (their `[tools]`
+     pins) and installs the engineering pack's `gatekeeper` and `github-tracker` skills; without them these tasks stop
+     with a message. In `agent_layer_mode=vendored`, `agent:sync` also calls `agent:intake`.
+   - `test:affected` runs `check:lint` first, which runs every `lint:*` task. Make `check:lint` run your own linter
+     if you drop those.
+   - `loop-ci.yml` runs `setup:dev` and, in its nightly job, `check:all`. `setup:dev` runs `pre-commit install`, and the
+     pre-push hooks in `.pre-commit-config.yaml` run `test:changed` and `check:secrets`. `check` needs `check:unit`.
+   - `renovate.yml` runs `deps:renovate-weekly` every Monday. Merge it, or delete `renovate.yml` and `renovate.json`.
 2. **Workflows.** `loop-ci.yml`, `approvals.yml`, `approvals_relay.yml` and `renovate.yml` are new files and land as they
    are (`loop-ci.yml` provides the `loop-check` check). Your `ci.yml` stays yours, with two things to align:
    - The loop's ruleset requires checks named `check` and `lint` from it, so add jobs with those names to your CI (the
