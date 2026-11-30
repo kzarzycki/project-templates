@@ -77,17 +77,16 @@ if [ "$project_type" = data/dbt ] && [ -f pyproject.toml ] && [ ! -f uv.lock ] &
   with_tools uv lock >/dev/null 2>&1 && log "uv lock" || log "uv lock skipped: run it before the first push"
 fi
 
-# 4. install pre-commit hooks (skip if pre-commit absent). On a fresh repo, force
+# 4. install pre-commit hooks on a repo we created only (skip if pre-commit absent). Force
 #    (-f): a global git template that seeds .git/hooks would otherwise drop a plain
-#    install into "migration mode" and abort every later commit. On adoption, NEVER
-#    force — that would clobber a hook the existing repo already relies on; a plain
-#    install migrates any existing hook to .legacy instead.
-if with_tools pre-commit --version >/dev/null 2>&1; then
-  if [ "$fresh_repo" = true ]; then
-    with_tools pre-commit install -f --allow-missing-config --install-hooks >/dev/null 2>&1 && log "pre-commit installed" || true
-  else
-    with_tools pre-commit install --allow-missing-config --install-hooks >/dev/null 2>&1 && log "pre-commit installed (existing hooks preserved)" || true
-  fi
+#    install into "migration mode" and abort every later commit. A repo that already
+#    exists (an adoption, or any update) keeps its hooks as they are: pre-commit would
+#    move each one to .legacy and chain it, and this task runs with its output hidden.
+#    `mise run setup:dev` installs them when the owner chooses.
+if [ "$fresh_repo" != true ]; then
+  log "hooks not installed: run mise run setup:dev"
+elif with_tools pre-commit --version >/dev/null 2>&1; then
+  with_tools pre-commit install -f --allow-missing-config --install-hooks >/dev/null 2>&1 && log "pre-commit installed" || true
 else
   log "pre-commit not found — run 'uv tool install pre-commit && pre-commit install'"
 fi
