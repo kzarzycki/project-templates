@@ -89,7 +89,7 @@ merge_queue:
   type: bool
   default: false
   when: "{{ include_mise and include_agent_layer and include_engineering_workflow and loop }}"
-  help: "Render GitHub's merge queue on main? The engineering pack's `loop:land` then enqueues each landable PR, pinned to its head, and the queue's CI run gates it; without a queue, `land` gates each batch itself. GitHub offers a queue only on organization-owned repos."
+  help: "Render GitHub's merge queue on the default branch? The engineering pack's `loop:land` then enqueues each landable PR, pinned to its head, and the queue's CI run gates it; without a queue, `land` gates each batch itself. GitHub offers a queue only on organization-owned repos."
 
 include_fnox:
   type: bool
@@ -140,6 +140,12 @@ github_repository:
   default: ""
   help: "The project's own GitHub repository, as owner/name, to run the workflows only there and not in a fork or mirror with Actions on. Empty runs them in any repository."
   validator: "{% if github_repository and (github_repository.count('/') != 1 or github_repository.startswith('/') or github_repository.endswith('/') or not (github_repository | replace('/', '') | replace('-', '') | replace('_', '') | replace('.', '')).isalnum()) %}Give owner/name: letters, digits, '-', '_' and '.' only{% endif %}"
+
+default_branch:
+  type: str
+  default: main
+  help: "The branch PRs merge into, which is GitHub's default branch. In a dev/main repo that is dev. CI runs on pushes to it, and the diff gates compare a change with it."
+  validator: "{% if not (default_branch | regex_search('^[A-Za-z0-9][A-Za-z0-9._/-]*\\Z')) %}a branch name of letters, digits, '.', '_', '-' and '/' only{% endif %}"
 
 # A job's `if:` starts with this guard when the project's repository is named.
 repository_guard:
@@ -214,4 +220,4 @@ _migrations:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' restore"
 
 _tasks:
-  - "bash '{{ _copier_conf.src_path }}/_post_gen.sh' '{{ project_type }}' '{{ language | default('', true) }}' '{{ _copier_operation }}'"
+  - "bash '{{ _copier_conf.src_path }}/_post_gen.sh' '{{ project_type }}' '{{ language | default('', true) }}' '{{ _copier_operation }}' '{{ default_branch }}'"

@@ -3,10 +3,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main, master]
-{% if merge_queue %}  # A merge queue runs the required checks on each PR combined with main.
+    branches: [{{ default_branch }}]
+{% if merge_queue %}  # A merge queue runs the required checks on each PR combined with the default branch.
   merge_group:
-{% endif %}  # The full check on main, since a PR or a push may run only the tests it affects (loop.md `Affected tests:`).
+{% endif %}  # The full check on the default branch, since a PR or a push may run only the tests it affects (loop.md `Affected tests:`).
   schedule:
     - cron: "41 3 * * *"
 
@@ -61,18 +61,18 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
       - run: mise run setup:dev
-      # The checkout's HEAD is the PR merged into main as it is now, so its first parent is main's current
-      # tip. github.event.pull_request.base.sha is main when the PR opened and selects every test once main moves.
+      # The checkout's HEAD is the PR merged into the default branch as it is now, so its first parent is that branch's current
+      # tip. github.event.pull_request.base.sha is that branch when the PR opened and selects every test once it moves.
       - name: Affected tests (pull request)
         if: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}
         run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base HEAD^1
-      - name: Affected tests (push to main)
+      - name: Affected tests (push to the default branch)
         if: {% raw %}${{ github.event_name == 'push' }}{% endraw %}
         env:
           BEFORE: {% raw %}${{ github.event.before }}{% endraw %}
         run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base "$BEFORE"
 
-  # The nightly: the full check on main, since a PR or a push may run only the tests it affects.
+  # The nightly: the full check on the default branch, since a PR or a push may run only the tests it affects.
   nightly:
     if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}github.event_name == 'schedule' }}{% endraw %}
     runs-on: {{ part_runner | default('ubuntu-latest') }}

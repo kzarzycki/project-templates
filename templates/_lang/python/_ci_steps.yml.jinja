@@ -6,8 +6,8 @@
           enable-cache: true
       - run: uv sync --locked
       - run: uv run pytest --cov --cov-report=xml
-      # Diff coverage gates PRs only. On a push to main, github.base_ref is empty
-      # and origin/main == HEAD, so the diff would be empty and the gate a no-op —
+      # Diff coverage gates PRs only. On a push to the default branch, github.base_ref is empty
+      # and origin/{{ default_branch }} == HEAD, so the diff would be empty and the gate a no-op —
       # gate the PR, where the base branch is a real, different ref.
       - name: Diff coverage
         if: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}

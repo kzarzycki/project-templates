@@ -44,8 +44,8 @@ risk:
 #       - .github/workflows/*.yml
 
 land:
-{% if merge_queue %}  queue: github   # main's ruleset requires GitHub's merge queue: `loop:land` enqueues each landable PR
-{% else %}  # No queue on main: `land` merges each landable PR itself, on the verifier's record of its head.
+{% if merge_queue %}  queue: github   # the default branch's ruleset requires GitHub's merge queue: `loop:land` enqueues each landable PR
+{% else %}  # No queue on the default branch: `land` merges each landable PR itself, on the verifier's record of its head.
 {% endif %}  # Batch keys, at their defaults: batch_wait_seconds (0), wait (2h), merge_commit_heads (none), where (both).
   # See the gatekeeper's policy.md for each.
 
