@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ALL = (
     "scripts/affected_tests.py", ".github/", "tests/conftest.py", "tests/fixtures/",
     "tests/test_agent_layer_generation.py",  # its render() helper is imported by the other tests
+    "tests/test_loop_switch.py",  # publish() and copier() are imported by test_next_tag
     "copier.yml", "_post_gen.sh", "templates/", "skills/",
     "README.md", "examples/",  # test_agent_layer_generation asserts on both
 )

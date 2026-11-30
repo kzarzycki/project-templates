@@ -1,0 +1,41 @@
+name: Release next
+
+# Every green push to main gets a v<next minor>.0-dev.<N> tag (scripts/next_tag.py), which a project can pin as
+# its copier _commit. A stable release stays a manual tag. It runs after CI so a red main is never tagged.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# One tag at a time, and a run is never cancelled halfway: the counter reads the tags the last run made.
+concurrency:
+  group: release-next
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  tag:
+    # A nightly run of CI is on main too, but only a push is a new commit.
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # creates the tag ref; the tags ruleset blocks moving or deleting one, not creating it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the counter reads every tag, and the commit to tag is looked up by its SHA
+          persist-credentials: false
+      # No `ref:`: the default branch's current scripts/next_tag.py runs with contents: write, never the code of
+      # the commit being tagged (a re-run of an old CI run would otherwise run that commit's older script).
+      - name: Tag the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          tag=$(python3 scripts/next_tag.py "$SHA")
+          if [ -z "$tag" ]; then echo "$SHA already has a version tag"; exit 0; fi
+          gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" --jq .ref
