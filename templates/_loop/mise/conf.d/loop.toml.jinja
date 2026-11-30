@@ -4,7 +4,7 @@ description = "Says in CI's step output whether a PR or a push runs the narrowed
 # The pack's own reader (gatekeeper.py narrowing) judges the text, so the grammar is the pack's. It runs under
 # uv with the dependencies the pack declares in its script header (it imports PyYAML, which a bare python3 may lack).
 # A PR reads loop.md from its base (HEAD^1, the first parent of the merge commit CI checks out), so a PR cannot loosen
-# its own gate; a push to main reads the working tree. A file the base lacks or an event that never narrows is
+# its own gate; a push to the default branch reads the working tree. A file the base lacks or an event that never narrows is
 # not narrowed and says nothing; a pack that cannot answer is not narrowed either, with a warning that names why.
 run = '''
 narrowed=false
@@ -76,7 +76,7 @@ run = [
 [tasks."ci:approvals"]
 description = "CI's approvals step: posts loop:approvals merge's result as the loop:approvals and gatekeeper commit statuses (same state, description and link) on the PR head (pending while it waits){% if merge_queue %}; success on a merge-queue commit{% endif %}; a push removes approved:merge first. It never merges: mise run loop:land does."
 # A job ends only as success or failure, and GitHub counts a skipped job as passed, so the
-# result is a commit status, which main's ruleset requires. It is posted as `loop:approvals` (what rulesets
+# result is a commit status, which the default branch's ruleset requires. It is posted as `loop:approvals` (what rulesets
 # require) and as `gatekeeper` (the gatekeeper's new name, posted for one release line). The workflow sets {% if merge_queue %}EVENT, {% endif %}ACTION,
 # PR, {% if merge_queue %}QUEUE_HEAD {% endif %}and RUN_URL.
 run = '''
@@ -117,7 +117,7 @@ case "$code" in
   *) post "$head" failure "${first:-loop:approvals exited $code}"; exit 1 ;;
 esac
 # The job never merges: mise run loop:land gates every landable PR as one batch under a lock and merges
-# each with the agent's own token, so main's push workflows run on every merge.
+# each with the agent's own token, so the default branch's push workflows run on every merge.
 '''
 
 [tasks."setup:github"]
