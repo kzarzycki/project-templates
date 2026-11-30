@@ -94,6 +94,8 @@ class LoopOffTest(unittest.TestCase):
                 project = render(project_type, **answers)
                 found = loop_files(project)
                 self.assertIn(".github/workflows/loop-ci.yml", found)
+                self.assertIn(".github/rulesets/loop-merge-queue.json", found)  # #172
+                self.assertNotIn(".github/rulesets/main.json", found)
                 self.assertIn("loop: true", (project / ".copier-answers.yml").read_text())
                 owned = found if owned is None else owned
                 self.assertEqual(owned, found)
