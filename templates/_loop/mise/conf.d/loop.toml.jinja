@@ -173,9 +173,9 @@ else
     exit 0
   fi
   if [ -n "$id" ]; then
-    gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input .github/rulesets/main.json --jq '"updated ruleset loop-merge-queue (\(.id))"'
+    gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input .github/rulesets/loop-merge-queue.json --jq '"updated ruleset loop-merge-queue (\(.id))"'
   else
-    gh api -X POST 'repos/{owner}/{repo}/rulesets' --input .github/rulesets/main.json --jq '"created ruleset loop-merge-queue (\(.id))"'
+    gh api -X POST 'repos/{owner}/{repo}/rulesets' --input .github/rulesets/loop-merge-queue.json --jq '"created ruleset loop-merge-queue (\(.id))"'
   fi
   # GitHub deletes the merged head branch. allow_auto_merge is left as it is: loop:land merges directly.
   delete="$(gh api 'repos/{owner}/{repo}' --jq .delete_branch_on_merge)"

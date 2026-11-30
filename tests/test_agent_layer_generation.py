@@ -1500,7 +1500,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                                 self.assertRegex(step["run"], r"^(mise run \S+|uv run \.agents/skills/(gatekeeper/scripts/\S+|engineering-loop/scripts/nightly)\.py [^\n]+|if mise tasks ls --no-header \| grep -q '\^ci:narrowed '; then mise run ci:narrowed; else [^\n]+; fi\n)$", f"{workflow.name} {job_name}")
 
                 # The ruleset's two names: CI's aggregate job and the status the approvals step posts.
-                ruleset = json.loads((project / ".github/rulesets/main.json").read_text())
+                ruleset = json.loads((project / ".github/rulesets/loop-merge-queue.json").read_text())
                 rules = {rule["type"]: rule.get("parameters") for rule in ruleset["rules"]}
                 required = [check["context"] for check in rules["required_status_checks"]["required_status_checks"]]
                 self.assertEqual(["check", "lint", "loop-check", "loop:approvals"], required)
@@ -1566,8 +1566,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
     def test_merge_queue_true_alone_renders_the_queue_rule_and_merge_group_triggers(self) -> None:
         # The default has no queue; answering true renders the queue rule and its triggers.
         default, queue = render(), render(merge_queue=True)
-        ruleset = json.loads((default / ".github/rulesets/main.json").read_text())
-        queued = json.loads((queue / ".github/rulesets/main.json").read_text())
+        ruleset = json.loads((default / ".github/rulesets/loop-merge-queue.json").read_text())
+        queued = json.loads((queue / ".github/rulesets/loop-merge-queue.json").read_text())
 
         self.assertEqual("loop-merge-queue", ruleset["name"])  # setup:github finds its ruleset by this name
         self.assertEqual("loop-merge-queue", queued["name"])
@@ -1658,7 +1658,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(set(), {"ci:parts", "ci:check"} & set(tasks))
         self.assertIn("ci:approvals", tasks)
 
-        ruleset = json.loads((project / ".github/rulesets/main.json").read_text())
+        ruleset = json.loads((project / ".github/rulesets/loop-merge-queue.json").read_text())
         [checks] = [rule["parameters"] for rule in ruleset["rules"] if rule["type"] == "required_status_checks"]
         self.assertEqual([{"context": "loop:approvals"}], checks["required_status_checks"])
         # The pack's approvals.py reads `ci: false` as no CI and then wants its local-ci record.

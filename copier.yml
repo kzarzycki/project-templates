@@ -169,6 +169,7 @@ _exclude:
   - "copier.yml"
   - "_post_gen.sh"
   - "_pack_pin.sh"
+  - "_ruleset_keep.sh"
   - "{% if license == 'none' %}LICENSE{% endif %}"
   - "{% if not include_mise %}mise.toml{% endif %}"
   - "{% if not (include_mise and include_agent_layer) %}apm.yml{% endif %}"
@@ -203,6 +204,14 @@ _migrations:
       - "bash '{{ _copier_conf.src_path }}/_pack_pin.sh' strip kzarzycki/agent-skills/engineering"
     after:
       - "bash '{{ _copier_conf.src_path }}/_pack_pin.sh' restore kzarzycki/agent-skills/engineering"
+
+  # The loop's ruleset moved to loop-merge-queue.json (#172): a main.json that is the project's own survives the update.
+  # The version sits above v0.14.3's and below the next minor, so a project moving to a -dev tag of it runs this too.
+  - version: "0.14.4"
+    before:
+      - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' keep"
+    after:
+      - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' restore"
 
 _tasks:
   - "bash '{{ _copier_conf.src_path }}/_post_gen.sh' '{{ project_type }}' '{{ language | default('', true) }}' '{{ _copier_operation }}'"

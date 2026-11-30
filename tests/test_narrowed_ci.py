@@ -385,9 +385,9 @@ class LintFloorTests(unittest.TestCase):
                                  [step["run"] for step in lint["steps"] if "run" in step])
                 self.assertIn("LINT_BASE", lint["env"])
                 self.assertEqual(0, lint["steps"][0]["with"]["fetch-depth"])
-                if not (project / ".github/rulesets/main.json").exists():
+                if not (project / ".github/rulesets/loop-merge-queue.json").exists():
                     continue  # loop off: no ruleset
-                ruleset = json.loads((project / ".github/rulesets/main.json").read_text())
+                ruleset = json.loads((project / ".github/rulesets/loop-merge-queue.json").read_text())
                 [checks] = [r["parameters"]["required_status_checks"] for r in ruleset["rules"] if r["type"] == "required_status_checks"]
                 self.assertIn("lint", [c["context"] for c in checks])
 
