@@ -199,9 +199,6 @@ _exclude:
 # template changes into one the project filled in.
 _skip_if_exists:
   - "docs/agents/*.md"
-  # copier's update diff reads a repo's `pull_request_template.md` as a delete of this path on a case-insensitive
-  # filesystem (#184); _post_gen.sh removes the file again when the repo has a PR template of its own
-  - ".github/PULL_REQUEST_TEMPLATE.md"
   - "{% if agent_layer_mode == 'vendored' %}CLAUDE.md{% endif %}"
   - "{% if agent_layer_mode == 'vendored' %}AGENTS.md{% endif %}"
 
@@ -221,6 +218,12 @@ _migrations:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' keep"
     after:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' restore"
+
+  # A PR template the repo tracks under another case survives the update (#184): on a case-insensitive filesystem
+  # copier's diff deletes it as "our" PULL_REQUEST_TEMPLATE.md. No version: it runs on every update to a tagged
+  # release, and only a migration runs after copier has applied its diff.
+  - command: "bash '{{ _copier_conf.src_path }}/_pr_template_keep.sh'"
+    when: "{{ _stage == 'after' }}"
 
 _tasks:
   - "bash '{{ _copier_conf.src_path }}/_post_gen.sh' '{{ project_type }}' '{{ language | default('', true) }}' '{{ _copier_operation }}' '{{ default_branch }}'"

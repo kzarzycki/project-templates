@@ -20,7 +20,7 @@ class PrTemplateUpdateTest(unittest.TestCase):
     def update_keeps(self, own: str) -> None:
         # On a case-insensitive filesystem (macOS) the repo's file is the template's `PULL_REQUEST_TEMPLATE.md`, and
         # copier's update deleted it when the repo's copy differed from the render. On Linux the two are two files and
-        # nothing is deleted, so the test passes there with or without the fix: the post-gen checks below cover it.
+        # nothing is deleted, so there the test passes with or without the migration; it guards macOS and that no second PR template appears.
         template = template_repo(scratch(), "template", "v1.0.0")
         project = scratch() / "project"
         (project / own).parent.mkdir(parents=True)
