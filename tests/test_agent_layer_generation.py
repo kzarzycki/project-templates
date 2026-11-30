@@ -1862,20 +1862,26 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
     def test_post_gen_drops_our_pr_template_beside_the_repos_own_whatever_its_case(self) -> None:
         # #176: on a case-sensitive filesystem both files exist and GitHub shows one of them
-        for own in ("pull_request_template.md", "docs/pull_request_template.md", "docs/PULL_REQUEST_TEMPLATE.md",
+        for own in ("Pull_Request_Template.md", "docs/pull_request_template.md", "docs/PULL_REQUEST_TEMPLATE.md",
                     ".github/pull_request_template.md"):
             with self.subTest(own=own):
-                try:
-                    project = render("authoring/content", include_mise=False, existing={own: b"own\n"})
-                except subprocess.CalledProcessError:  # copier meets one file where a case-sensitive filesystem has two
-                    self.skipTest("a case-insensitive filesystem: the two names are one file")
+                same_file = own == ".github/pull_request_template.md" and (ROOT / "readme.MD").exists()  # README.md under another case
+                # on a case-insensitive filesystem (macOS) that name IS our file: copier cannot render beside it, so
+                # lay the repo's template over ours after the render, as a checkout of the repo would have it
+                project = render("authoring/content", include_mise=False, existing=None if same_file else {own: b"own\n"})
+                if same_file:
+                    (project / own).write_bytes(b"own\n")
                 subprocess.run(["git", "init", "-q"], cwd=project, check=True)
                 ours = project / ".github/PULL_REQUEST_TEMPLATE.md"
-                subprocess.run(["git", "add", own], cwd=project, check=True)
+                if same_file:  # `git add` would see the file under our case; the repo's index holds its own
+                    blob = subprocess.run(["git", "hash-object", "-w", own], cwd=project, check=True, capture_output=True, text=True).stdout.strip()
+                    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"100644,{blob},{own}"], cwd=project, check=True)
+                else:
+                    subprocess.run(["git", "add", own], cwd=project, check=True)
                 result = self.post_gen(project, "copy")
-                self.assertEqual(b"own\n", (project / own).read_bytes())
-                self.assertFalse(ours.exists())
-                self.assertIn("kept the repo's own PR template", result.stdout)
+                self.assertEqual(b"own\n", (project / own).read_bytes())  # the repo's file is never deleted
+                self.assertEqual(same_file, ours.exists())  # one file where the filesystem folds case, else ours goes
+                self.assertEqual(not same_file, "kept the existing PR template" in result.stdout)
 
     def test_post_gen_keeps_our_pr_template_when_the_repo_has_none_or_it_is_already_tracked(self) -> None:
         project = render("authoring/content", include_mise=False)
