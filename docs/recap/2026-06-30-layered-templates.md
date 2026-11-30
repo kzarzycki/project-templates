@@ -14,9 +14,10 @@ Spec + Tech Design; this records only what implementation and live CI added.
   `github.base_ref` is empty on `push`, so the prior `origin/main` compare
   equalled HEAD on a main push and the 100%-diff gate silently passed. Dropped
   the root-commit fallback that existed to paper over this.
-- **Adoption never forces hooks or auto-commits.** `pre-commit install -f` and
-  the scaffold commit run only on a repo `_post_gen` created. Adoption uses plain
-  install (existing hook migrates to `.legacy`) and skips the commit.
+- **Adoption never installs hooks, forces them or auto-commits.** `pre-commit install -f` and
+  the scaffold commit run only on a repo `_post_gen` created. On an existing repo
+  `_post_gen` leaves its hooks alone (`pre-commit install` would move one to `.legacy`
+  and chain it) and prints `hooks not installed: run mise run setup:dev`.
 - **`.workflow/` and `.superpowers/` are gitignored**, not committed —
   treated as agent/tooling state. The Decision Spec + Tech Design were therefore
   not versioned in-repo. (Open question if they should live under `docs/design/`.)
