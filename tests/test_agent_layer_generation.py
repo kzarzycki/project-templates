@@ -1837,6 +1837,29 @@ class AgentLayerGenerationTest(unittest.TestCase):
         subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "authoring/content", "python"], cwd=project, env=env, check=True, capture_output=True)
         self.assertFalse((project / "uv.lock").exists())
 
+    def post_gen(self, project: Path, operation: str) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
+               "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        return subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "authoring/content", "", operation], cwd=project,
+                              env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_post_gen_leaves_an_existing_repos_hooks_alone_and_a_fresh_repo_gets_its_own(self) -> None:
+        # #175: pre-commit install moves a hook to .legacy and chains it, and post-gen hides its output
+        own = {"pre-commit": b"#!/bin/sh\necho own pre-commit\n", "pre-push": b"#!/bin/sh\necho own pre-push\n"}
+        for operation in ("copy", "update"):
+            with self.subTest(operation=operation):
+                project = render("authoring/content", include_mise=False,
+                                 existing={f".git/hooks/{name}": body for name, body in own.items()})
+                subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+                result = self.post_gen(project, operation)
+                self.assertIn("hooks not installed: run mise run setup:dev", result.stdout)
+                for name, body in own.items():
+                    self.assertEqual(body, (project / ".git/hooks" / name).read_bytes())
+                self.assertEqual([], sorted(path.name for path in (project / ".git/hooks").glob("*.legacy")))
+        fresh = render("authoring/content", include_mise=False)
+        self.post_gen(fresh, "copy")
+        self.assertIn("pre-commit", (fresh / ".git/hooks/pre-commit").read_text())
+
     def test_setup_dev_hooks_skip_a_worktree_without_the_config(self) -> None:
         # .git/hooks is shared by every worktree; a branch without .pre-commit-config.yaml must still commit (#14)
         project = render("authoring/content")
@@ -1858,7 +1881,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         for leaf in ("software/python", "software/node", "software/java", "data/dbt", "ai/skills", "infra/terraform", "apple/xcode"):
             run = mise_config(render(leaf))["tasks"]["setup:dev"]["run"]
             self.assertIn("pre-commit install --allow-missing-config --install-hooks", run, leaf)
-        self.assertEqual(2, (ROOT / "_post_gen.sh").read_text().count("--allow-missing-config --install-hooks"))
+        self.assertEqual(1, (ROOT / "_post_gen.sh").read_text().count("--allow-missing-config --install-hooks"))  # a fresh repo only (#175)
 
     def test_apm_version_has_one_template_source(self) -> None:
         partial = (ROOT / "templates/_base/_mise_agent_tasks.part").read_text()

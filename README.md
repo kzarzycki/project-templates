@@ -35,7 +35,9 @@ copier copy --trust gh:your-org/project-templates my-tool \
 | `ai/mcp`            | an MCP server — python or node toolchain (parametric) |
 
 See `copier.yml` for every question. Post-generation (`_post_gen.sh`) runs git
-init, installs deps, installs hooks, and makes the first commit.
+init, installs deps, installs hooks, and makes the first commit. In a repo that already exists (adopting the
+template, or any `copier update`) it installs no hooks and leaves the repo's own as they are; run
+`mise run setup:dev` to install them.
 
 ## The checks: `mise run check`
 
