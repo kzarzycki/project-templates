@@ -1888,6 +1888,44 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.post_gen(fresh, "copy")
         self.assertIn("pre-commit", (fresh / ".git/hooks/pre-commit").read_text())
 
+    def test_post_gen_drops_our_pr_template_beside_the_repos_own_whatever_its_case(self) -> None:
+        # #176: on a case-sensitive filesystem both files exist and GitHub shows one of them
+        for own in ("Pull_Request_Template.md", "docs/pull_request_template.md", "docs/PULL_REQUEST_TEMPLATE.md",
+                    ".github/pull_request_template.md"):
+            with self.subTest(own=own):
+                same_file = own == ".github/pull_request_template.md" and (ROOT / "readme.MD").exists()  # README.md under another case
+                # on a case-insensitive filesystem (macOS) that name IS our file: copier cannot render beside it, so
+                # lay the repo's template over ours after the render, as a checkout of the repo would have it
+                project = render("authoring/content", include_mise=False, existing=None if same_file else {own: b"own\n"})
+                if same_file:
+                    (project / own).write_bytes(b"own\n")
+                subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+                ours = project / ".github/PULL_REQUEST_TEMPLATE.md"
+                if same_file:  # `git add` would see the file under our case; the repo's index holds its own
+                    blob = subprocess.run(["git", "hash-object", "-w", own], cwd=project, check=True, capture_output=True, text=True).stdout.strip()
+                    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"100644,{blob},{own}"], cwd=project, check=True)
+                else:
+                    subprocess.run(["git", "add", own], cwd=project, check=True)
+                result = self.post_gen(project, "copy")
+                self.assertEqual(b"own\n", (project / own).read_bytes())  # the repo's file is never deleted
+                self.assertEqual(same_file, ours.exists())  # one file where the filesystem folds case, else ours goes
+                self.assertEqual(not same_file, "kept the existing PR template" in result.stdout)
+
+    def test_post_gen_keeps_our_pr_template_when_the_repo_has_none_or_it_is_already_tracked(self) -> None:
+        project = render("authoring/content", include_mise=False)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        self.post_gen(project, "copy")
+        self.assertTrue((project / ".github/PULL_REQUEST_TEMPLATE.md").exists())  # nothing else to defer to
+        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+        (project / "docs").mkdir(exist_ok=True)
+        (project / "docs/pull_request_template.md").write_text("own\n")
+        subprocess.run(["git", "add", "docs"], cwd=project, check=True)
+        self.post_gen(project, "copy")
+        self.assertTrue((project / ".github/PULL_REQUEST_TEMPLATE.md").exists())  # tracked: ours from an earlier copy
+        subprocess.run(["git", "rm", "-q", "--cached", ".github/PULL_REQUEST_TEMPLATE.md"], cwd=project, check=True)
+        self.post_gen(project, "update")
+        self.assertTrue((project / ".github/PULL_REQUEST_TEMPLATE.md").exists())  # an update never deletes
+
     def test_setup_dev_hooks_skip_a_worktree_without_the_config(self) -> None:
         # .git/hooks is shared by every worktree; a branch without .pre-commit-config.yaml must still commit (#14)
         project = render("authoring/content")

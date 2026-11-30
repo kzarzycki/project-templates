@@ -92,6 +92,23 @@ else
   log "pre-commit not found — run 'uv tool install pre-commit && pre-commit install'"
 fi
 
+# 4b. an existing repo's own PR template wins. Copier's exists check follows the filesystem, so on a
+#     case-sensitive one (Linux) a tracked `pull_request_template.md` and our `PULL_REQUEST_TEMPLATE.md` sit
+#     side by side, and GitHub picks one. On copy only: an update must not delete a file we wrote before.
+#     ponytail: sees tracked files only; a template the repo has not committed yet is not detected (a pre-copy
+#     hook that records the repo's files would also see untracked ones). On a case-insensitive filesystem (macOS)
+#     `ours` and a tracked `.github/pull_request_template.md` are one file: `-ef` stops us deleting the repo's own.
+if [ "$operation" = copy ] && [ "$fresh_repo" != true ]; then
+  ours=.github/PULL_REQUEST_TEMPLATE.md
+  if [ -f "$ours" ] && ! git ls-files --error-unmatch "$ours" >/dev/null 2>&1; then
+    theirs="$(git ls-files | grep -iE '^(docs/|\.github/)?pull_request_template\.md$' | head -n 1 || true)"
+    if [ -n "$theirs" ] && ! [ "$ours" -ef "$theirs" ]; then
+      rm "$ours"
+      log "kept the existing PR template $theirs"
+    fi
+  fi
+fi
+
 # 5. first commit — ONLY on a repo we created. On adoption we never auto-commit:
 #    a `git add -A` here would sweep the existing repo's own files (tracked or not,
 #    even when it has no commits yet) into a "scaffold" commit. Run hooks first so
