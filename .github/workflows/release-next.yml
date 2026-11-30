@@ -26,9 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 0 # the counter reads every tag
+          fetch-depth: 0 # the counter reads every tag, and the commit to tag is looked up by its SHA
           persist-credentials: false
+      # No `ref:`: the default branch's current scripts/next_tag.py runs with contents: write, never the code of
+      # the commit being tagged (a re-run of an old CI run would otherwise run that commit's older script).
       - name: Tag the commit
         env:
           GH_TOKEN: ${{ github.token }}

@@ -724,8 +724,10 @@ Every green push to `main` gets a tag `v<next minor>.0-dev.<N>` (for example `v0
 changes before a stable release pins one:
 
 ```bash
-copier update --trust -g -r v0.15.0-dev.3
+copier update -g -r v0.15.0-dev.3
 ```
+
+`copier update -g` with no `-r` moves to the newest dev tag.
 
 - `-g` (`--prereleases`) is needed because a plain `copier update` skips pre-release tags; a project that
   never passes it stays on the newest stable tag.

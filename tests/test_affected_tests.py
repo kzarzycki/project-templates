@@ -25,7 +25,8 @@ class SelectTests(unittest.TestCase):
 
     def test_shared_or_wide_paths_run_everything(self):
         for path in ("templates/_base/_gate_slot.sh", ".github/workflows/ci.yml", "tests/conftest.py",
-                     "tests/test_agent_layer_generation.py", "scripts/affected_tests.py", "copier.yml",
+                     "tests/test_agent_layer_generation.py", "tests/test_loop_switch.py", "scripts/affected_tests.py",
+                     "copier.yml",
                      "something/unknown.txt"):
             self.assertEqual(at.select(["README.md", path]), ALL, path)
 

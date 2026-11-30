@@ -5,7 +5,6 @@ from __future__ import annotations
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 
 import yaml
 
@@ -43,8 +42,13 @@ class NextTagTest(unittest.TestCase):
         self.assertEqual("v0.2.0-dev.1", run(sys.executable, script))
         run("git", "tag", "v0.2.0-dev.1")
         self.assertEqual("", run(sys.executable, script))  # HEAD is tagged now
+        tagged = run("git", "rev-parse", "HEAD")
         run(*GIT, "commit", "--allow-empty", "-qm", "d")
         self.assertEqual("v0.2.0-dev.2", run(sys.executable, script))
+        self.assertEqual("", run(sys.executable, script, tagged))  # the workflow names the commit by SHA
+        run("git", "tag", "-d", "v0.2.0-dev.1")
+        run("git", "tag", "v0.1.1", tagged)
+        self.assertEqual("", run(sys.executable, script, tagged))  # ... and its tag decides, not HEAD's
 
 
 class CopierFollowsDevTagsTest(unittest.TestCase):
@@ -75,6 +79,17 @@ class CopierFollowsDevTagsTest(unittest.TestCase):
         self.assertEqual("two\n", (project / "file.txt").read_text())
         answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
         self.assertEqual("v0.15.0-dev.1", answers["_commit"])
+        subprocess.run(["git", "add", "-A"], cwd=project, check=True)  # copier update wants a clean project
+        subprocess.run([*GIT, "commit", "--no-verify", "-qm", "dev1"], cwd=project, check=True)
+
+        (template / "t/file.txt").write_text("three\n")
+        subprocess.run(["git", "add", "-A"], cwd=template, check=True)
+        subprocess.run([*GIT, "commit", "--no-verify", "-qm", "dev2"], cwd=template, check=True)
+        subprocess.run(["git", "tag", "v0.15.0-dev.2"], cwd=template, check=True)
+        copier("update", "--defaults", "-g", cwd=project)  # -g alone follows the newest dev tag
+        self.assertEqual("three\n", (project / "file.txt").read_text())
+        answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+        self.assertEqual("v0.15.0-dev.2", answers["_commit"])
 
 
 if __name__ == "__main__":
