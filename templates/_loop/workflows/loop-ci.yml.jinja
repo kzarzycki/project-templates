@@ -3,7 +3,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    # every branch; the jobs run only on the default branch (repository_guard in copier.yml)
+    branches: [{{ default_branch }}]
 {% if merge_queue %}  # A merge queue runs the required checks on each PR combined with the default branch.
   merge_group:
 {% endif %}  # The full check on the default branch, since a PR or a push may run only the tests it affects (loop.md `Affected tests:`).

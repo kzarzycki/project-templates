@@ -71,7 +71,7 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   slot and names it in `LOOP_GATE_SLOT_HELD`, as the loop's `local-ci` and
   `land` do and `gate-slot` itself does, it takes none, so a gate never waits on
   its own parent. The content template's `check:unit`, a link check bound by the network rather than the host, runs without one. It runs them with diff coverage against `origin/$BASE_REF`
-  (default: the repo's default branch, `origin/HEAD`) once that branch exists. `test:fast` (alias `test`),
+  (default: the `default_branch` answer, `main` unless you set it) once that branch exists. `test:fast` (alias `test`),
   `test:unit` and `test:changed` (the pre-push hook) run the tests alone.
 - `check:secrets` scans the branch's commits with gitleaks.
 - `check:agents`, with the compiled agent layer, runs `agent:sync -- --frozen`
@@ -352,10 +352,11 @@ and merges it.
 By default the default branch lands through `loop:land`'s batch, not a merge queue. Generated CI skips
 draft PRs (marking one ready starts it) and runs on every push to the default branch, each in
 its own run, so a red default branch points at one merge; a push compares changed lines
-against the commit before it. The default branch is read from the repo at run time, so a repo whose
-default branch is `dev` needs no answer. GitHub's `on.push.branches` takes no expression, so the
-workflows start on every push and skip every job off the default branch (one skipped run per push to a
-feature branch). A push whose commit already has a passing
+against the commit before it. `default_branch` (default `main`) names the branch PRs merge into: CI's
+push trigger, the diff base of the checks and the loop's rules probe all use it. A repo whose default
+branch is `dev` answers `dev` once and `copier update` keeps it. In a dev/main repo the loop works on
+`dev` only, and `main` keeps the repo's own rules; a `dev` to `main` PR still runs CI, which has no
+branch filter on `pull_request`. A push whose commit already has a passing
 `merge_group` run of the same workflow runs no part, since the merge queue lands
 exactly the commit it tested; the plan job looks that run up with `actions: read`,
 and on any lookup failure the path filters decide, as on any other push. With the loop on, `.github/rulesets/loop-merge-queue.json` is

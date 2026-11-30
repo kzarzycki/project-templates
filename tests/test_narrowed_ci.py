@@ -380,7 +380,7 @@ class LintFloorTests(unittest.TestCase):
                 jobs = yaml.safe_load((project / ".github/workflows/ci.yml").read_text())["jobs"]
                 lint = jobs["lint"]
                 self.assertNotIn("needs", lint)  # not behind plan, narrowing or a part
-                self.assertEqual("${{ (github.event_name != 'push' || github.ref_name == github.event.repository.default_branch) && !github.event.pull_request.draft }}", lint["if"])
+                self.assertEqual("${{ !github.event.pull_request.draft }}", lint["if"])
                 self.assertEqual(["mise run setup:dev", "mise run check:lint"],
                                  [step["run"] for step in lint["steps"] if "run" in step])
                 self.assertIn("LINT_BASE", lint["env"])
@@ -397,7 +397,7 @@ class LintFloorTests(unittest.TestCase):
         self.assertIn("pull_request", ci[True])
         self.assertIn("merge_group", ci[True])
         self.assertIn("github.event.merge_group.base_sha", ci["jobs"]["lint"]["env"]["LINT_BASE"])
-        self.assertNotIn("merge_group", ci["jobs"]["lint"].get("if", ""))  # a queue-only gate would drop lint on a PR
+        self.assertNotIn("github.event_name", ci["jobs"]["lint"].get("if", ""))
 
     def test_check_lint_has_no_path_filter(self) -> None:
         for project_type, answers in LEAVES:

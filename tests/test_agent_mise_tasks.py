@@ -696,7 +696,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         state = self.bin / "github.json"
         state.write_text(json.dumps({"rulesets": rulesets or {}, "allow_auto_merge": allow_auto_merge,
                                      "delete_branch_on_merge": delete_branch_on_merge, "delete_404": delete_404,
-                                     "statuses": [], "edits": [], "default_branch": "main", "probed": [], **extra}))
+                                     "statuses": [], "edits": [], "probed": [], **extra}))
         gh = self.bin / "gh"
         gh.write_text(
             f"#!{sys.executable}\n"
@@ -789,8 +789,10 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertFalse(github["delete_branch_on_merge"])
 
     def test_setup_github_probes_the_rules_of_the_repos_default_branch(self) -> None:
-        # #173: a repo whose default branch is not main.
-        state = self.fake_github(default_branch="dev")
+        # #173: a repo that answered default_branch=dev.
+        self.project = render(include_mise=True, include_agent_layer=True, include_fnox=True, default_branch="dev")
+        self.env["MISE_TRUSTED_CONFIG_PATHS"] = str(self.project)
+        state = self.fake_github()
 
         result = self.run_task("setup:github")
 

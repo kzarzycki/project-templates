@@ -141,13 +141,17 @@ github_repository:
   help: "The project's own GitHub repository, as owner/name, to run the workflows only there and not in a fork or mirror with Actions on. Empty runs them in any repository."
   validator: "{% if github_repository and (github_repository.count('/') != 1 or github_repository.startswith('/') or github_repository.endswith('/') or not (github_repository | replace('/', '') | replace('-', '') | replace('_', '') | replace('.', '')).isalnum()) %}Give owner/name: letters, digits, '-', '_' and '.' only{% endif %}"
 
-# A job's `if:` starts with this guard. It holds the project's repository when one is named, and a push
-# runs only on the repository's default branch: `on.push.branches` takes no expression, so the workflows
-# listen to every push and the jobs skip it.
+default_branch:
+  type: str
+  default: main
+  help: "The branch PRs merge into, which is GitHub's default branch. In a dev/main repo that is dev. CI runs on pushes to it, and the diff gates compare a change with it."
+  validator: "{% if not (default_branch | regex_search('^[A-Za-z0-9][A-Za-z0-9._/-]*\\Z')) %}a branch name of letters, digits, '.', '_', '-' and '/' only{% endif %}"
+
+# A job's `if:` starts with this guard when the project's repository is named.
 repository_guard:
   type: str
   when: false
-  default: "{% if github_repository %}github.repository == '{{ github_repository }}' && {% endif %}(github.event_name != 'push' || github.ref_name == github.event.repository.default_branch) && "
+  default: "{% if github_repository %}github.repository == '{{ github_repository }}' && {% endif %}"
 
 # ---- Computed (not asked) ----
 module_name:
