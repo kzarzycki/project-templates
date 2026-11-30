@@ -6,7 +6,7 @@
 // Inputs:
 //   - Istanbul-format coverage at coverage/coverage-final.json
 //     (vitest: reporters include "json"; @vitest/coverage-v8).
-//   - BASE_REF env (e.g. "main"); compares against origin/$BASE_REF, falling
+//   - BASE_REF env (e.g. "{{ default_branch }}"); compares against origin/$BASE_REF, falling
 //     back to the repo root commit on a first push (diff then empty → passes).
 //     CI passes a 40-hex commit instead (a push's previous head, a merge queue's
 //     base), compared as is; one this checkout lacks gates nothing.
@@ -24,7 +24,7 @@ function git(args) {
 }
 
 function resolveBase() {
-  const ref = process.env.BASE_REF || "main";
+  const ref = process.env.BASE_REF || "{{ default_branch }}";
   const commit = /^[0-9a-f]{40}$/.test(ref);
   const candidate = commit ? ref : `origin/${ref}`;
   try {

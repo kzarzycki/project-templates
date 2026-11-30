@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Post-generation tasks, run by copier from the destination dir. Idempotent:
 # every step guards itself so `copier update` re-runs it harmlessly.
-#   $1 = project_type (e.g. software/python)   $2 = language (python|node|"")   $3 = copy|update
+#   $1 = project_type (e.g. software/python)   $2 = language (python|node|"")   $3 = copy|update   $4 = default_branch (the initial branch of a fresh repo)
 set -euo pipefail
 
 project_type="${1:-}"
 language="${2:-}"
 operation="${3:-copy}"
+default_branch="${4:-main}"
 log() { printf '  → %s\n' "$1"; }
 
 # Resolve the toolchain: fixed-language leaves imply it; ai/mcp carries $language.
@@ -26,9 +27,9 @@ esac
 #    repo and wrongly treat a brand-new project as an adoption.
 if [ ! -e .git ]; then
   git init -q
-  git branch -m main 2>/dev/null || true
+  git branch -m "$default_branch" 2>/dev/null || true
   fresh_repo=true
-  log "git initialised (branch: main)"
+  log "git initialised (branch: $default_branch)"
 else
   fresh_repo=false
   log "git already initialised — adoption mode"

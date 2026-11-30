@@ -98,7 +98,7 @@ class NarrowedCiTest(unittest.TestCase):
                 jobs = ci["jobs"]
                 runs = {step.get("name"): step for step in jobs["affected"]["steps"] if "name" in step}
                 pull_request = runs["Affected tests (pull request)"]
-                push = runs["Affected tests (push to main)"]
+                push = runs["Affected tests (push to the default branch)"]
                 self.assertEqual(f"uv run {AFFECTED} --base HEAD^1", pull_request["run"])
                 self.assertEqual("${{ github.event_name == 'pull_request' }}", pull_request["if"])
                 self.assertEqual("${{ github.event.before }}", push["env"]["BEFORE"])

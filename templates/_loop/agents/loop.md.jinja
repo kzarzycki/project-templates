@@ -76,7 +76,7 @@ records on the head. A check that reads environment variables names them in
 {% endif %}
 {% if include_ci %}
 {% set seeded = project_type in ['software/python', 'software/node', 'software/java', 'ai/mcp'] %}
-CI narrows a pull request's and a push to main's check when this file has an
+CI narrows a pull request's and a push to the default branch's check when this file has an
 `Affected tests: <command>` line: the `affected` job runs `approvals.py affected-tests`
 in place of the check: parts, and a nightly run of the full parts opens an issue naming
 the merges since the last green when it ends red. {% if seeded %}This seed's line names `test:affected`, which

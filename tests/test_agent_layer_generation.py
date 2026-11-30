@@ -1563,6 +1563,27 @@ class AgentLayerGenerationTest(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             render(github_repository="o/r' || 'x")
 
+    def test_the_default_branch_answer_replaces_main_everywhere_the_loop_names_a_branch(self) -> None:
+        # #173: a repo whose default branch is `dev` answers it once; no workflow or mise task keeps `main`.
+        for project_type, answers in LEAVES:
+            for merge_queue in (False, True):
+                with self.subTest(project_type=project_type, merge_queue=merge_queue, **answers):
+                    project = render(project_type, merge_queue=merge_queue, default_branch="dev", **answers)
+                    files = [*(project / ".github/workflows").glob("*.yml"), project / "mise.toml",
+                             *(project / ".mise/conf.d").glob("*.toml"), *project.glob("scripts/check-coverage.mjs")]
+                    for path in files:
+                        for number, line in enumerate(path.read_text().splitlines(), 1):
+                            code = line.split("#", 1)[0]  # a comment may say "main" about something else
+                            self.assertNotRegex(code, r"\b(main|master)\b(?!\.json)", f"{path.name}:{number}")
+        for workflow in ("ci", "loop-ci"):
+            for branch in ("main", "dev"):
+                project = render(**({"default_branch": branch} if branch != "main" else {}))
+                on = yaml.safe_load((project / f".github/workflows/{workflow}.yml").read_text())[True]
+                self.assertEqual({"branches": [branch]}, on["push"], (workflow, branch))  # PyYAML reads `on:` as True
+        self.assertIn('ref="${BASE_REF:-dev}"', (render(default_branch="dev") / "mise.toml").read_text())
+        with self.assertRaises(subprocess.CalledProcessError):
+            render(default_branch="dev' || 'x")
+
     def test_merge_queue_true_alone_renders_the_queue_rule_and_merge_group_triggers(self) -> None:
         # The default has no queue; answering true renders the queue rule and its triggers.
         default, queue = render(), render(merge_queue=True)
@@ -1814,6 +1835,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "data/dbt", "python"], cwd=project, env=env, check=True, capture_output=True)
         self.assertTrue((project / "uv.lock").exists())
+
+    def test_post_gen_starts_a_fresh_repo_on_the_default_branch_answer(self) -> None:
+        project = render("data/dbt", include_mise=False)
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "data/dbt", "python", "copy", "dev"], cwd=project, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        head = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=project, check=True, capture_output=True, text=True).stdout.strip()
+        self.assertEqual("dev", head)
 
     def test_license_defaults_to_none_and_proprietary_reserves_all_rights(self) -> None:
         # a new repo stays closed unless someone opens it (#2)

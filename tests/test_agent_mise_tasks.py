@@ -696,7 +696,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         state = self.bin / "github.json"
         state.write_text(json.dumps({"rulesets": rulesets or {}, "allow_auto_merge": allow_auto_merge,
                                      "delete_branch_on_merge": delete_branch_on_merge, "delete_404": delete_404,
-                                     "statuses": [], "edits": [], **extra}))
+                                     "statuses": [], "edits": [], "probed": [], **extra}))
         gh = self.bin / "gh"
         gh.write_text(
             f"#!{sys.executable}\n"
@@ -723,6 +723,8 @@ class AgentMiseTasksTest(unittest.TestCase):
             "elif '/statuses/' in path:\n"
             "    data['statuses'].append({'sha': path.rsplit('/', 1)[1], **fields})\n"
             "elif '/rules/branches/' in path:\n"
+            "    data['probed'].append(path.rsplit('/', 1)[1])\n"
+            "    state.write_text(json.dumps(data))\n"
             "    sys.exit({'free': 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)',\n"
             "              'denied': 'gh: Resource not accessible by integration (HTTP 403)'}.get(data.get('rules')))\n"
             "elif '/actions/runs/' in path:\n"
@@ -786,6 +788,17 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertIs(auto, github["allow_auto_merge"])
                 self.assertFalse(github["delete_branch_on_merge"])
 
+    def test_setup_github_probes_the_rules_of_the_repos_default_branch(self) -> None:
+        # #173: a repo that answered default_branch=dev.
+        self.project = render(include_mise=True, include_agent_layer=True, include_fnox=True, default_branch="dev")
+        self.env["MISE_TRUSTED_CONFIG_PATHS"] = str(self.project)
+        state = self.fake_github()
+
+        result = self.run_task("setup:github")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["dev"], json.loads(state.read_text())["probed"])
+
     def test_setup_github_syncs_the_labels_with_the_packs_labels_py_after_the_ruleset(self) -> None:
         state = self.fake_github(allow_auto_merge=True)
 
@@ -827,7 +840,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(({}, False), (github["rulesets"], github["allow_auto_merge"]))
         self.assertEqual({"allow_merge_commit": False, "allow_rebase_merge": False, "allow_squash_merge": True,
                           "delete_branch_on_merge": True}, {key: github[key] for key in settings})
-        self.assertIn("GitHub enforces nothing on main", result.stdout)
+        self.assertIn("GitHub enforces nothing on the default branch", result.stdout)
         self.assertNotIn("revert the ruleset", result.stdout)
         self.assertEqual(["labels.py"], self.commands())
         [restore] = [line.split("restore: ", 1)[1] for line in result.stdout.splitlines() if "restore: " in line]

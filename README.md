@@ -71,7 +71,7 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   slot and names it in `LOOP_GATE_SLOT_HELD`, as the loop's `local-ci` and
   `land` do and `gate-slot` itself does, it takes none, so a gate never waits on
   its own parent. The content template's `check:unit`, a link check bound by the network rather than the host, runs without one. It runs them with diff coverage against `origin/$BASE_REF`
-  (default `main`) once that branch exists. `test:fast` (alias `test`),
+  (default: the `default_branch` answer, `main` unless you set it) once that branch exists. `test:fast` (alias `test`),
   `test:unit` and `test:changed` (the pre-push hook) run the tests alone.
 - `check:secrets` scans the branch's commits with gitleaks.
 - `check:agents`, with the compiled agent layer, runs `agent:sync -- --frozen`
@@ -94,12 +94,12 @@ with (a new branch's first push, a commit the checkout lacks, or `BASE_REF`
 unset when run locally) every part runs. A matrix job named after each part runs
 `mise run <part>`.
 
-With the engineering loop on, a PR or a push to main runs narrowed when
+With the engineering loop on, a PR or a push to the default branch runs narrowed when
 `docs/agents/loop.md` has an `Affected tests: <command>` line and no `Gate: full`
 line: an `affected` job runs the pack's `approvals.py affected-tests` in place of
 the parts, against `HEAD^1` on a PR (the first parent of the merge commit
-`actions/checkout` makes, so main as it is now) and against the push's previous
-commit on main. A new project has no such line, so its CI runs the parts as
+`actions/checkout` makes, so the default branch as it is now) and against the push's previous
+commit on the default branch. A new project has no such line, so its CI runs the parts as
 above. A merge queue entry and the nightly (a `schedule` trigger) always run
 the parts; a red nightly runs the pack's `nightly.py red`, which opens one issue
 naming the merges since the last green nightly.
@@ -344,19 +344,23 @@ combined tree, then merges each through GitHub, pinned to its head. It exits 0
 once the PR merged, 1 on a missing proof (the PR is left untouched) and 3 while
 it waits, for a pending check or for another land holding the lock: run it
 again, or pass `--wait` to return only once the PR merges or needs someone. It
-runs as you, so a merge it makes starts main's push workflows. Where main
+runs as you, so a merge it makes starts the default branch's push workflows. Where the default branch
 requires GitHub's merge queue, it takes no lock and runs no gate: it enqueues
 each landable PR, pinned to its head, and the queue's `merge_group` CI run gates
 and merges it.
 
-By default main lands through `loop:land`'s batch, not a merge queue. Generated CI skips
-draft PRs (marking one ready starts it) and runs on every push to main, each in
-its own run, so a red main points at one merge; a push compares changed lines
-against the commit before it. A push whose commit already has a passing
+By default the default branch lands through `loop:land`'s batch, not a merge queue. Generated CI skips
+draft PRs (marking one ready starts it) and runs on every push to the default branch, each in
+its own run, so a red default branch points at one merge; a push compares changed lines
+against the commit before it. `default_branch` (default `main`) names the branch PRs merge into: CI's
+push trigger, the diff base of the checks and the loop's rules probe all use it. A repo whose default
+branch is `dev` answers `dev` once and `copier update` keeps it. In a dev/main repo the loop works on
+`dev` only, and `main` keeps the repo's own rules; a `dev` to `main` PR still runs CI, which has no
+branch filter on `pull_request`. A push whose commit already has a passing
 `merge_group` run of the same workflow runs no part, since the merge queue lands
 exactly the commit it tested; the plan job looks that run up with `actions: read`,
 and on any lookup failure the path filters decide, as on any other push. With the loop on, `.github/rulesets/loop-merge-queue.json` is
-the `loop-merge-queue` ruleset on main: changes only through a squashed PR with
+the `loop-merge-queue` ruleset on the default branch: changes only through a squashed PR with
 every review thread resolved, no bypass, and exactly two required names, CI's
 `check` job and the `loop:approvals` status. Its name stays `loop-merge-queue`,
 since `setup:github` finds its ruleset by that name, and a rename would leave the
@@ -368,17 +372,17 @@ repos. `mise run setup:github` creates that ruleset on GitHub, or updates it if
 one with that name exists, and sets the repository's `delete_branch_on_merge`
 to true, so a merged PR's branch is deleted; it leaves `allow_auto_merge` as it
 is, since `land` does not use it. It never reads or changes another ruleset:
-GitHub applies every active ruleset on a branch, so the repo's own rules on main
+GitHub applies every active ruleset on a branch, so the repo's own rules on the default branch
 keep applying alongside it. The task prints the setting's previous value and the
 `gh api -X PATCH` command that restores it. `mise run setup:github --revert`
 deletes the `loop-merge-queue` ruleset, found by name; when it is already gone,
 there is nothing to do. If GitHub rejects the ruleset, the task stops before it
 changes the settings. A private repo on GitHub Free has no rulesets: the task
-first reads the rules on main, and when GitHub answers that read with its 403
+first reads the rules on the default branch, and when GitHub answers that read with its 403
 naming the plan (the probe `land` uses), it skips the ruleset, sets squash-only merges (`allow_merge_commit` and
 `allow_rebase_merge` false, `allow_squash_merge` true) and
 `delete_branch_on_merge`, prints their restore command and that GitHub enforces
-nothing on main, so `loop:land`'s proofs are the only gate. Any other error on
+nothing on the default branch, so `loop:land`'s proofs are the only gate. Any other error on
 that read stops the task before a write.
 Last, it runs the pack's `labels.py`, the labels' one definition: renames in
 place first (`bug`, `enhancement`, `chore` and `documentation` to their `kind:`
@@ -408,8 +412,8 @@ that head on the PR. So anything the project's CI enforced has to be in
 The approvals workflow then reruns on that comment instead of on CI's completion,
 so `loop:approvals` turns green with no other event.
 
-The approvals workflow holds a write token, so it only runs main's copy of itself and
-checks out main on every trigger. `pull_request` would run the PR's own copy, so it uses
+The approvals workflow holds a write token, so it only runs the default branch's copy of itself and
+checks out the default branch on every trigger. `pull_request` would run the PR's own copy, so it uses
 `pull_request_target`. A review (and, with `merge_queue=true`, a merge-queue entry) has no
 such form, so the token-less `approvals_relay.yml` catches it and its completion starts the
 approvals run.
@@ -486,7 +490,7 @@ Updating to v0.6.0 moves the pack to `^0.13.1`. With the loop on:
 - The ruleset requires every review thread resolved: run
   `mise run setup:github` to update it.
 - The approvals workflow can run with a GitHub App's token, so the merges it
-  makes start main's push workflows: set `APPROVALS_APP_CLIENT_ID` and
+  makes start the default branch's push workflows: set `APPROVALS_APP_CLIENT_ID` and
   `APPROVALS_APP_PRIVATE_KEY` (Engineering loop). Without them it runs with
   `GITHUB_TOKEN`, as before.
 - The approvals job also gets `actions: read`: the pack reads each check run's
@@ -703,7 +707,7 @@ Updating to the next release brings the path filters in
 file, `copier update` shows a conflict: keep your entries, which work as before
 (the same globs, plus `!` to exclude) when written as block lists or one-line
 flow lists; `ci:parts` names any other line it can't read. Your build files get the version-only rule
-with no edit. Filters now apply on every event CI runs on, so a push to main or
+with no edit. Filters now apply on every event CI runs on, so a push to the default branch or
 a queue entry also skips a part whose files nothing touched.
 
 Updating to the next release writes the loop's ruleset to
@@ -851,7 +855,7 @@ Keep a limit above the slowest run, since a job that hits it fails. A run that
 slows down later then fails instead of using the repo's monthly minutes.
 
 Generated workflows also cancel superseded runs: a PR's newer push cancels its
-older CI run, and each push to `main` keeps its own run, so a red `main` points
+older CI run, and each push to the default branch keeps its own run, so a red default branch points
 at the merge that caused it. A release or deploy job you add should not cancel in
 progress, since a run stopped halfway leaves things half-published.
 
