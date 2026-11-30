@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import shutil
@@ -25,11 +26,11 @@ OWN = {
 SOURCE = "gh:your-org/project-templates"
 
 
-def readme_command(word: str) -> list[str]:
-    """The `copier <word>` command of the README's adoption section, as an argument list."""
+def readme_arguments(subcommand: str) -> list[str]:
+    """The `copier <subcommand>` command of the README's adoption section, as an argument list."""
     section = (ROOT / "README.md").read_text().split("## Adopt an existing (pre-template) repo")[1].split("\n## ")[0]
-    block = next(b for b in re.findall(r"```bash\n(.*?)```", section, re.S) if f"copier {word}" in b)
-    return shlex.split(block.replace("\\\n", " ").split(f"copier {word}", 1)[1])
+    block = next(b for b in re.findall(r"```bash\n(.*?)```", section, re.S) if f"copier {subcommand}" in b)
+    return shlex.split(block.replace("\\\n", " ").split(f"copier {subcommand}", 1)[1])
 
 
 def seed(project: Path) -> None:
@@ -53,7 +54,7 @@ class AdoptExistingTest(unittest.TestCase):
         seed(project)
         template = scratch() / "template"
         shutil.copytree(ROOT, template, ignore=TEMPLATE_IGNORE)  # untagged: copier reads this tree, not the newest tag
-        arguments = [str(template) if a == SOURCE else a for a in readme_command("copy")]
+        arguments = [str(template) if a == SOURCE else a for a in readme_arguments("copy")]
         self.assertIn(str(template), arguments, "the README names the template source")
         result = copier("copy", "--defaults", "--skip-tasks", *arguments, project=project)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -62,6 +63,11 @@ class AdoptExistingTest(unittest.TestCase):
             self.assertEqual(content, after[name], name)
         for name in (".mise/conf.d/loop.toml", ".github/workflows/loop-ci.yml", ".github/rulesets/loop-merge-queue.json", "docs/agents/loop.md", ".copier-answers.yml"):
             self.assertIn(name, after)
+        # mise reads the loop's file next to the repo's own mise.toml
+        listed = subprocess.run(["mise", "tasks", "ls"], cwd=project, capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "MISE_TRUSTED_CONFIG_PATHS": str(project)})
+        self.assertEqual(0, listed.returncode, listed.stderr)
+        for task in ("loop:approvals", "loop:land", "setup:github", "test:affected"):
+            self.assertIn(task, listed.stdout)
         # the loop's tasks call tasks that only the template's mise.toml defines: the README tells the repo to copy them
         loop = after[".mise/conf.d/loop.toml"].decode()
         for task in ("agent:sync", "check:lint"):
@@ -73,7 +79,7 @@ class AdoptExistingTest(unittest.TestCase):
         project = scratch() / "project"
         project.mkdir()
         seed(project)
-        arguments = [str(template) if a == SOURCE else a for a in readme_command("copy")]
+        arguments = [str(template) if a == SOURCE else a for a in readme_arguments("copy")]
         copy = copier("copy", "--defaults", "--skip-tasks", *arguments, project=project)
         self.assertEqual(0, copy.returncode, copy.stdout + copy.stderr)
         subprocess.run(["git", "add", "-A"], cwd=project, check=True)
@@ -87,7 +93,7 @@ class AdoptExistingTest(unittest.TestCase):
         self.assertNotEqual(OWN["mise.toml"], (project / "mise.toml").read_bytes(), "a bare update rewrites a skipped file (merged or in conflict)")
         subprocess.run(["git", "reset", "-q", "--hard"], cwd=project, check=True)
         subprocess.run(["git", "clean", "-qfd"], cwd=project, check=True)
-        result = copier("update", "--defaults", "--skip-tasks", "--trust", *readme_command("update"), project=project)
+        result = copier("update", "--defaults", "--skip-tasks", *readme_arguments("update"), project=project)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         after = files(project)
         for name, content in OWN.items():

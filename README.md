@@ -894,8 +894,7 @@ copier copy --trust gh:your-org/project-templates . \
   --skip .gitignore --skip .github/workflows/ci.yml --skip .github/PULL_REQUEST_TEMPLATE.md
 ```
 
-- `default_branch` is the branch the loop and CI work on. A dev/main repo answers `dev`. See
-  [#173](https://github.com/kzarzycki/project-templates/issues/173).
+- `default_branch` is the branch the loop and CI work on. A dev/main repo answers `dev`.
 - Name each skipped file even if the repo has no such file yet: `--skip` only protects a file that exists, so the
   template still writes the ones that are missing.
 - The copy installs no git hooks in a repo that already exists, and it leaves the repo's own rulesets
@@ -913,14 +912,24 @@ Then merge by hand what `--skip` left out, in this order:
 
 1. **Mise tasks.** The loop's tasks are in `.mise/conf.d/loop.toml`, a file of its own that mise reads next to
    the repo's `mise.toml`, so `mise tasks` lists `loop:approvals`, `loop:land`, `setup:github`, `ci:*` and
-   `test:affected` straight away. They call tasks that only the template's `mise.toml` defines: `agent:sync` (installs
-   the gatekeeper skill, without which `loop:approvals`, `loop:land` and `setup:github` stop with a message) and
-   `check:lint` (run first by `test:affected`). Copy those task tables, and `setup:dev` and `check`
-   if you want the template's gate, from a copy of the template made without `--skip mise.toml` (into an empty directory).
-2. **Workflows.** `loop-ci.yml`, `approvals.yml` and `approvals_relay.yml` are new files and land as they are
-   (`loop-ci.yml` provides the `loop-check` check). Your `ci.yml` stays yours. The loop's ruleset requires
-   checks named `check` and `lint` from it, so add jobs with those names to your CI (the template's
-   `ci.yml` has them), or edit the check names in `.github/rulesets/loop-merge-queue.json` to the ones your CI reports.
+   `test:affected` straight away. They call things that only the template's `mise.toml` defines. Take them from a
+   copy of the template made without `--skip mise.toml` (into an empty directory):
+   - `agent:sync` and the two tools it runs, `"github:microsoft/apm"` and `fnox`, in `[tools]`. `agent:sync` installs the
+     engineering pack's `gatekeeper` skill (`loop:approvals` and `loop:land` stop with a message without it) and
+     `github-tracker` (`setup:github` does).
+   - `check:lint` (run first by `test:affected`) runs every `lint:*` task. Copy the `lint:*` tasks with their `[tools]` pins and the
+     `APM_MANAGED` line in `[env]`, or make `check:lint` run your own linter.
+   - `setup:dev` and `check:all`: `loop-ci.yml` runs both (`check:all` in its nightly job). Copy them, or change the
+     workflow to your own commands. `check` is the fast gate; copy it if you want the template's.
+   - `deps:renovate` and `deps:renovate-weekly`: `renovate.yml` runs the second one every Monday. Copy both, or delete
+     `renovate.yml` and `renovate.json`.
+2. **Workflows.** `loop-ci.yml`, `approvals.yml`, `approvals_relay.yml` and `renovate.yml` are new files and land as they
+   are (`loop-ci.yml` provides the `loop-check` check). Your `ci.yml` stays yours, with two things to align:
+   - The loop's ruleset requires checks named `check` and `lint` from it, so add jobs with those names to your CI (the
+     template's `ci.yml` has them), or edit the check names in `.github/rulesets/loop-merge-queue.json` to the ones your
+     CI reports.
+   - `approvals.yml` re-runs when a workflow named `CI` finishes (`workflows: [CI, Approvals relay]`). Name your
+     workflow `CI`, or edit that list, otherwise `loop:approvals` stays pending after your checks turn green.
 3. **Agent docs.** `docs/agents/*.md` (loop, gatekeeper, coding standards, issue tracker) are created from seeds
    and are yours to edit from then on.
 4. **GitHub settings.** `mise run setup:github` writes the ruleset and syncs the labels, and leaves the repo's own
@@ -934,8 +943,10 @@ stay untouched:
 
 ```bash
 copier update --skip CLAUDE.md --skip README.md --skip pyproject.toml --skip uv.lock --skip mise.toml \
-  --skip .gitignore --skip .github/workflows/ci.yml --skip .github/PULL_REQUEST_TEMPLATE.md
+  --skip .gitignore --skip .github/workflows/ci.yml --skip .github/PULL_REQUEST_TEMPLATE.md --trust
 ```
+
+`--trust` comes last: the template runs tasks on update, and copier refuses (exit 4) without it.
 
 ## How the template is organized
 
