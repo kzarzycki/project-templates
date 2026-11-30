@@ -87,7 +87,7 @@ class AdoptExistingTest(unittest.TestCase):
         self.assertNotEqual(OWN["mise.toml"], (project / "mise.toml").read_bytes(), "a bare update rewrites a skipped file (merged or in conflict)")
         subprocess.run(["git", "reset", "-q", "--hard"], cwd=project, check=True)
         subprocess.run(["git", "clean", "-qfd"], cwd=project, check=True)
-        result = copier("update", "--defaults", "--skip-tasks", *readme_command("update"), project=project)
+        result = copier("update", "--defaults", "--skip-tasks", "--trust", *readme_command("update"), project=project)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         after = files(project)
         for name, content in OWN.items():

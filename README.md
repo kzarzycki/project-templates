@@ -933,7 +933,7 @@ merges that change into your own file, as a conflict where your file differs. Pa
 stay untouched:
 
 ```bash
-copier update --trust --skip CLAUDE.md --skip README.md --skip pyproject.toml --skip uv.lock --skip mise.toml \
+copier update --skip CLAUDE.md --skip README.md --skip pyproject.toml --skip uv.lock --skip mise.toml \
   --skip .gitignore --skip .github/workflows/ci.yml --skip .github/PULL_REQUEST_TEMPLATE.md
 ```
 
