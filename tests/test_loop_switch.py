@@ -43,7 +43,9 @@ def loop_files(project: Path) -> set[str]:
 
 
 def required_checks(project: Path) -> list[str]:
-    ruleset = json.loads((project / ".github/rulesets/main.json").read_text())
+    # a project made before #172 keeps the loop's ruleset in main.json
+    path = next(p for p in (".github/rulesets/loop-merge-queue.json", ".github/rulesets/main.json") if (project / p).exists())
+    ruleset = json.loads((project / path).read_text())
     rule = next(rule for rule in ruleset["rules"] if rule["type"] == "required_status_checks")
     return [check["context"] for check in rule["parameters"]["required_status_checks"]]
 
@@ -92,6 +94,8 @@ class LoopOffTest(unittest.TestCase):
                 project = render(project_type, **answers)
                 found = loop_files(project)
                 self.assertIn(".github/workflows/loop-ci.yml", found)
+                self.assertIn(".github/rulesets/loop-merge-queue.json", found)  # #172
+                self.assertNotIn(".github/rulesets/main.json", found)
                 self.assertIn("loop: true", (project / ".copier-answers.yml").read_text())
                 owned = found if owned is None else owned
                 self.assertEqual(owned, found)
@@ -182,7 +186,9 @@ class LoopSwitchTest(unittest.TestCase):
 class MigrationTest(unittest.TestCase):
     """A project made from the template before this change moves with one plain copier update."""
 
-    NEW = {".github/workflows/loop-ci.yml", ".mise/conf.d/loop.toml", ".apm/instructions/loop.instructions.md"}
+    NEW = {".github/workflows/loop-ci.yml", ".mise/conf.d/loop.toml", ".apm/instructions/loop.instructions.md",
+           ".github/rulesets/loop-merge-queue.json"}
+    MOVED = ".github/rulesets/main.json"  # the loop's ruleset before #172: copier removes it on update
 
     def setUp(self) -> None:
         self.dir = scratch()
@@ -193,9 +199,9 @@ class MigrationTest(unittest.TestCase):
         except subprocess.CalledProcessError:
             self.skipTest(f"{BEFORE[:7]} is not in this clone's history (a shallow checkout)")
         subprocess.run(["tar", "x", "-C", str(old)], input=archive, check=True)
-        self.template = publish(old, self.dir / "template", "v1.0.0")
+        self.template = publish(old, self.dir / "template", "v0.14.2")
 
-    def migrate(self, **answers: str) -> tuple[Path, Path]:
+    def migrate(self, own_ruleset: str | None = None, **answers: str) -> tuple[Path, Path]:
         """A project from the old release, then the template moved to this tree and one plain update."""
         project = self.dir / "project"
         copier("copy", "--trust", "--defaults", "--skip-tasks", "-d", "project_name=migrate", "-d", "project_type=software/python",
@@ -204,6 +210,9 @@ class MigrationTest(unittest.TestCase):
         commit(project, "generated from the old release")
         old_project = self.dir / "as-generated"
         shutil.copytree(project, old_project, ignore=IGNORE)
+        if own_ruleset is not None:
+            (project / self.MOVED).write_text(own_ruleset)
+            commit(project, "our own main ruleset")
         for entry in self.template.iterdir():
             if entry.name != ".git":
                 shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
@@ -215,22 +224,36 @@ class MigrationTest(unittest.TestCase):
                     shutil.copy2(entry, self.template / entry.name)
         subprocess.run(["git", "add", "-A"], cwd=self.template, check=True)
         subprocess.run([*GIT, "commit", "--no-verify", "-qm", "v2"], cwd=self.template, check=True)
-        subprocess.run(["git", "tag", "v2.0.0"], cwd=self.template, check=True)
+        subprocess.run(["git", "tag", "v0.15.0"], cwd=self.template, check=True)
         copier("update", "--trust", "--defaults", "--skip-tasks", cwd=project)
         return old_project, project
 
     def test_a_loop_on_project_keeps_its_loop_files_and_checks_and_gains_loop_check(self) -> None:
         old, project = self.migrate()
         answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
-        self.assertEqual("v2.0.0", answers["_commit"])
+        self.assertEqual("v0.15.0", answers["_commit"])
         self.assertIs(True, answers["loop"])
         self.assertNotIn("engineering_loop", answers)
         before = loop_files(old)
         self.assertIn("docs/agents/loop.md", before)
-        self.assertEqual(before | self.NEW, loop_files(project))
+        self.assertEqual((before - {self.MOVED}) | self.NEW, loop_files(project))
         for name in sorted(n for n in before if n.startswith("docs/agents/")):
             self.assertEqual((old / name).read_bytes(), (project / name).read_bytes(), name)
         self.assertEqual([*required_checks(old)[:2], "loop-check", "loop:approvals"], required_checks(project))
+
+    def test_the_old_ruleset_file_moves_to_the_new_name(self) -> None:
+        """#172: copier removes the loop's old main.json and adds loop-merge-queue.json."""
+        old, project = self.migrate()
+        self.assertTrue((old / self.MOVED).exists())
+        self.assertFalse((project / self.MOVED).exists())
+        self.assertEqual("loop-merge-queue", json.loads((project / ".github/rulesets/loop-merge-queue.json").read_text())["name"])
+
+    def test_a_main_ruleset_the_project_made_its_own_stays(self) -> None:
+        """#172: a main.json whose content is the project's, not the loop's, survives the update."""
+        own = json.dumps({"name": "own-main", "target": "branch", "rules": []})
+        _, project = self.migrate(own_ruleset=own)
+        self.assertEqual(own, (project / self.MOVED).read_text())
+        self.assertTrue((project / ".github/rulesets/loop-merge-queue.json").exists())
 
     def test_a_loop_off_project_stays_off(self) -> None:
         old, project = self.migrate(engineering_loop="false")
