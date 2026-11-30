@@ -1841,7 +1841,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
                "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         return subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "authoring/content", "", operation], cwd=project,
-                              env=env, check=True, capture_output=True, text=True)
+                              env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_post_gen_leaves_an_existing_repos_hooks_alone_and_a_fresh_repo_gets_its_own(self) -> None:
         # #175: pre-commit install moves a hook to .legacy and chains it, and post-gen hides its output
