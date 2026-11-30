@@ -199,6 +199,8 @@ _exclude:
 # template changes into one the project filled in.
 _skip_if_exists:
   - "docs/agents/*.md"
+  # copier's update diff reads a repo's `pull_request_template.md` as a delete of this path on a case-insensitive
+  # filesystem (#184); _post_gen.sh removes the file again when the repo has a PR template of its own
   - ".github/PULL_REQUEST_TEMPLATE.md"
   - "{% if agent_layer_mode == 'vendored' %}CLAUDE.md{% endif %}"
   - "{% if agent_layer_mode == 'vendored' %}AGENTS.md{% endif %}"
