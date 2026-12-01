@@ -1,6 +1,7 @@
   # The merge checks are the mise task group check:* (all but check:all): the plan lists the
   # parts this change needs, the matrix runs each as a job named after it, and the aggregate
-  # `check` is the one check the default branch's ruleset requires. Add a part in mise.toml, not here.
+  # `check` (`loop / check` once ci.yml's job `loop` calls it) is the one check the default branch's
+  # ruleset requires of them. Add a part in mise.toml, not here.
   # A draft runs nothing until ready_for_review; a push or a queue entry has no PR, so it always runs.
   # BASE_REF is the change's base, read by ci:parts and each part: a PR's base branch, a push's
   # previous commit{% if merge_queue %}, a queue entry's base commit{% endif %} (github.base_ref is set only on a PR).

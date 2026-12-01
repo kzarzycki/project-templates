@@ -1,0 +1,322 @@
+"""#184: seeds, the files a repo rewrites wholesale, are written once when missing and then left alone on copy and on
+update; every other file merges; the side files a seed includes (ruff's base, the merge checks) stay the template's."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+import unittest
+from pathlib import Path
+
+import yaml
+
+from tests.test_agent_layer_generation import ROOT, render, retag_template, template_repo
+from tests.test_loop_switch import GIT, IGNORE, files, publish, scratch
+
+OWN = b"our own pull request template\n"
+CANONICAL = ".github/PULL_REQUEST_TEMPLATE.md"
+EDIT = {"README.md": ("# ", "# New "), "templates/_base/_pull_request_template.md": ("## Summary\n", "## Summary\n<!-- changed in v1.0.1 -->\n")}
+
+LEAF = "templates/software/python"
+MARK = "changed in v1.0.1"
+# rule 2's seeds in the software/python leaf: the repo's own text, and the leaf file v1.0.1 changes so an update would reach it
+SEEDS = {
+    "README.md": ("# Our product\n", "README.md.jinja"),
+    "LICENSE": ("Our licence.\n", "LICENSE.jinja"),
+    ".env.example": ("OUR_KEY=\n", ".env.example.jinja"),
+    "docs/adr/0001-record-architecture-decisions.md": ("# 1. Our first decision\n", "docs/adr/0001-record-architecture-decisions.md.jinja"),
+    CANONICAL: (OWN.decode(), ".github/PULL_REQUEST_TEMPLATE.md.jinja"),
+    ".github/workflows/ci.yml": ("name: Our CI\non: push\njobs: {}\n", ".github/workflows/ci.yml.jinja"),
+    ".github/check-paths.yml": ("{}\n", ".github/{% if include_mise %}check-paths.yml{% endif %}.jinja"),
+    "src/own/__init__.py": ("OURS = 1\n", "src/{{ module_name }}/__init__.py.jinja"),
+    "tests/test_smoke.py": ("def test_ours():\n    assert True\n", "tests/test_smoke.py.jinja"),
+    # The repo's own pyproject.toml, reading the template's ruff rules through the one extend line.
+    "pyproject.toml": ('[project]\nname = "ours"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n\n'
+                       '[tool.ruff]\nextend = ".config/ruff-base.toml"\n', "pyproject.toml.jinja"),
+}
+MISSING = ("fnox.toml", "fnox.toml.jinja")  # a seed the repo lacks: copy writes it, and the update leaves it as copy wrote it
+# The other leaves' starter code (include_example): the repo's own file at the path the leaf writes, and that leaf's source.
+STARTERS = {
+    "software/node": {"tests/smoke.test.ts": "tests/smoke.test.ts.jinja"},
+    "data/dbt": {"models/example/my_model.sql": "models/example/my_model.sql"},
+    "infra/terraform": {"main.tf": "main.tf.jinja", "versions.tf": "versions.tf.jinja"},
+    "apple/xcode": {"Package.swift": "Package.swift.jinja", "Sources/own/Greeting.swift": "Sources/{{ module_name }}/Greeting.swift.jinja",
+                    "Tests/own_tests/GreetingTests.swift": "Tests/{{ module_name }}_tests/GreetingTests.swift.jinja",
+                    # the gate script's path is an answer: a repo that named its own keeps it
+                    "tools/gate.sh": "{% if include_example %}{{ gate_script }}{% endif %}.jinja"},
+}
+RUFF = "ruff@0.15.22"  # the template's dev dependency floor (_pyproject.toml.jinja)
+# PT001 once v1.0.1's base selects PT: ruff prefers @pytest.fixture without parentheses
+FIXTURE = "import pytest\n\n\n@pytest.fixture()\ndef value():\n    return 1\n"
+
+
+def commit(project: Path, message: str) -> None:
+    subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+    subprocess.run([*GIT, "commit", "--no-verify", "-qm", message], cwd=project, check=True)
+
+
+def run_copier(project: Path, *arguments: str) -> None:
+    # stdin is closed: a prompt on a file that differs fails here instead of waiting for an answer
+    result = subprocess.run(["copier", *arguments], cwd=project, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    commit(project, arguments[0])
+
+
+def repo(own: dict[str, str]) -> Path:
+    project = scratch() / "project"
+    for name, text in {"x.txt": "x\n", **own}.items():
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(text)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True)
+    commit(project, "seed")
+    return project
+
+
+def adopt_then_update(own: str | None) -> dict[str, bytes]:
+    """Copy the template into a repo that has `own` (or no PR template), then update to a release that edits the template's own."""
+    template = template_repo(scratch(), "template", "v1.0.0")
+    project = repo({own: OWN.decode()} if own else {})
+    retag_template(template, "v1.0.1", EDIT)
+    run_copier(project, "copy", "--defaults", "--trust", "--vcs-ref", "v1.0.0", "--data", "project_name=own",
+               "--data", "project_type=software/python", "--data", "loop=false", str(template), ".")  # no --skip: the seed does the skipping
+    run_copier(project, "update", "--defaults", "--trust", "--vcs-ref", "v1.0.1")
+    return files(project)
+
+
+class PrTemplateSeedTest(unittest.TestCase):
+    def test_a_repo_with_the_canonical_file_keeps_it_through_copy_and_update(self) -> None:
+        after = adopt_then_update(CANONICAL)
+        self.assertEqual(OWN, after[CANONICAL])
+        self.assertEqual([CANONICAL], sorted(n for n in after if n.lower().endswith("pull_request_template.md")))
+
+    def test_a_lowercase_file_is_never_deleted_or_overwritten(self) -> None:
+        # macOS: that name is the canonical file, so it is the repo's text throughout. Linux: two files; the rename in the README removes the second.
+        after = adopt_then_update(".github/pull_request_template.md")
+        self.assertEqual(OWN, after[".github/pull_request_template.md"])
+
+    def test_a_repo_with_none_gets_the_template_once_and_an_update_leaves_it_alone(self) -> None:
+        after = adopt_then_update(None)
+        self.assertIn(b"## Summary", after[CANONICAL])
+        self.assertNotIn(b"changed in v1.0.1", after[CANONICAL])
+
+
+class SeedTest(unittest.TestCase):
+    """One adoption of the software/python leaf, with the starter code on, then an update that changes every seed's source."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        template = template_repo(scratch(), "template", "v1.0.0")
+        cls.project = project = repo({name: text for name, (text, _) in SEEDS.items()})
+        run_copier(project, "copy", "--defaults", "--trust", "--skip-tasks", "--vcs-ref", "v1.0.0", "--data", "project_name=own",
+                   "--data", "project_type=software/python", "--data", "loop=false", "--data", "license=MIT", str(template), ".")
+        cls.copied = files(project)
+        with (project / ".gitignore").open("a") as gitignore:  # a merge file: the repo adds a line
+            gitignore.write("our-own-ignore/\n")
+        (project / "tests/test_fixture.py").write_text(FIXTURE)
+        commit(project, "our edits")
+        for source in [source for _, source in SEEDS.values()] + [MISSING[1]]:
+            with (template / LEAF / source).open("a") as leaf:
+                leaf.write(f"# {MARK}\n")
+        for side in (".gitignore.jinja", ".github/workflows/{% if include_mise %}loop-checks.yml{% endif %}.jinja"):
+            with (template / LEAF / side).open("a") as leaf:
+                leaf.write(f"# {MARK}\n")
+        retag_template(template, "v1.0.1", {"templates/_lang/python/_ruff_base.toml": ('"SIM"]', '"SIM", "PT"]')})
+        run_copier(project, "update", "--defaults", "--trust", "--skip-tasks", "--vcs-ref", "v1.0.1")
+        cls.updated = files(project)
+
+    def test_every_seed_the_repo_has_is_byte_identical_after_copy_and_after_update(self) -> None:
+        for name, (text, _) in SEEDS.items():
+            with self.subTest(seed=name):
+                self.assertEqual(text.encode(), self.copied[name])
+                self.assertEqual(text.encode(), self.updated[name])
+        # the starter code is a seed too: the repo had its own tests/test_smoke.py, and src/own stays beside the starter module
+        self.assertIn("src/own/__init__.py", self.updated)
+
+    def test_a_missing_seed_is_written_by_copy_and_left_alone_by_the_update(self) -> None:
+        self.assertIn(MISSING[0], self.copied)
+        self.assertEqual(self.copied[MISSING[0]], self.updated[MISSING[0]])  # v1.0.1 changed its source
+
+    def test_a_merge_file_keeps_the_repos_line_and_gets_the_templates_change(self) -> None:
+        gitignore = self.updated[".gitignore"].decode()
+        self.assertIn("our-own-ignore/\n", gitignore)
+        self.assertIn(MARK, gitignore)
+
+    def test_the_side_files_get_the_update_while_the_seeds_that_include_them_stay(self) -> None:
+        self.assertIn(MARK, self.updated[".github/workflows/loop-checks.yml"].decode())
+        self.assertIn('"PT"', self.updated[".config/ruff-base.toml"].decode())
+        self.assertNotIn(b"loop-checks.yml", self.updated[".github/workflows/ci.yml"])  # the repo's own CI, untouched
+
+    def test_the_repos_own_pyproject_lints_with_the_rules_the_update_brought(self) -> None:
+        # rule 2's ruff run: the seed did not change, and ruff now reports the rule the side file added
+        result = subprocess.run(["uv", "tool", "run", RUFF, "check", "--no-cache", "--output-format", "concise", "."],
+                                cwd=self.project, capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(["tests/test_fixture.py PT001"], [f"{line.split(':')[0]} {line.split(': ')[1].split()[0]}"
+                                                          for line in result.stdout.splitlines() if ": PT" in line])
+
+    def test_a_fresh_render_reads_ruff_from_the_side_file(self) -> None:
+        pyproject = (Path(__file__).resolve().parents[1] / "templates/_lang/python/_pyproject.toml.jinja").read_text()
+        self.assertIn('[tool.ruff]\n# The lint rules are the template\'s, kept current in .config/ruff-base.toml; a setting here wins over it.\n'
+                      'extend = ".config/ruff-base.toml"\n', pyproject)
+        self.assertNotIn("select", pyproject)
+        base = tomllib.loads(self.copied[".config/ruff-base.toml"].decode())
+        self.assertEqual(["E", "F", "I", "W", "B", "UP", "C4", "SIM"], base["lint"]["select"])
+        self.assertNotIn("target-version", base)  # ruff reads pyproject.toml's requires-python
+        self.assertEqual({"../tests/*": ["B018"]}, base["lint"]["per-file-ignores"])  # relative to .config/
+
+
+class StarterSeedTest(unittest.TestCase):
+    def test_each_leafs_starter_code_the_repo_has_is_byte_identical_after_copy_and_after_update(self) -> None:
+        template = template_repo(scratch(), "template", "v1.0.0")
+        for project_type, leaf in STARTERS.items():
+            for source in leaf.values():
+                with (template / "templates" / project_type / source).open("a") as file:
+                    file.write(f"// {MARK}\n")
+        retag_template(template, "v1.0.1", {})
+        for project_type, leaf in STARTERS.items():
+            with self.subTest(project_type=project_type):
+                own = {name: f"// our {name}\n" for name in leaf}
+                project = repo(own)
+                run_copier(project, "copy", "--defaults", "--trust", "--skip-tasks", "--vcs-ref", "v1.0.0", "--data", "project_name=own",
+                           "--data", f"project_type={project_type}", "--data", "loop=false", "--data", "gate_script=tools/gate.sh",
+                           str(template), ".")
+                for step in ("copy", "update"):
+                    if step == "update":
+                        run_copier(project, "update", "--defaults", "--trust", "--skip-tasks", "--vcs-ref", "v1.0.1")
+                    self.assertEqual(own, {name: (project / name).read_text() for name in own}, step)
+
+
+class RuffSideFileTest(unittest.TestCase):
+    """Every leaf with a python pyproject.toml reads ruff's rules from the side file, so a rule the template adds there
+    reaches the project (#184)."""
+
+    def test_every_python_leaf_reads_its_rules_from_the_side_file(self) -> None:
+        for project_type, answers in (("software/python", {}), ("ai/mcp", {"language": "python"})):
+            with self.subTest(project_type=project_type, **answers):
+                project = render(project_type, **answers)
+                pyproject = tomllib.loads((project / "pyproject.toml").read_text())
+                self.assertEqual({"extend": ".config/ruff-base.toml"}, pyproject["tool"]["ruff"])
+                side = project / ".config/ruff-base.toml"
+                side.write_text(side.read_text().replace('"SIM"]', '"SIM", "PT"]'))
+                (project / "tests/test_fixture.py").write_text(FIXTURE)
+                result = subprocess.run(["uv", "tool", "run", RUFF, "check", "--no-cache", "--output-format", "concise",
+                                         "tests/test_fixture.py"], cwd=project, capture_output=True, text=True)
+                self.assertIn("PT001", result.stdout, result.stdout + result.stderr)
+
+    def test_a_node_mcp_project_gets_no_ruff_side_file_and_no_empty_folder(self) -> None:
+        project = render("ai/mcp", language="node")
+        self.assertFalse((project / ".config").exists())
+
+
+# The template at v0.15.0-dev.4, the last tag whose ci.yml ran the merge checks itself; since v0.15.0-dev.1 its jobs
+# differ from loop-checks.yml's only in comments.
+OLD_CI = "b24689deaf0c9e363fb5cb8274145346c429f9ca"
+OWN_JOB = "\n  own:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    permissions: {}\n    steps:\n      - run: mise run own\n"
+
+
+def caller(project: Path) -> str:
+    return subprocess.run([sys.executable, str(ROOT / "_ci_caller.py"), str(ROOT / "templates/_base/_ci_loop_job.yml")],
+                          cwd=project, check=True, capture_output=True, text=True).stdout
+
+
+class CiCallerTest(unittest.TestCase):
+    """A project whose ci.yml the template wrote before loop-checks.yml: post-gen's _ci_caller.py moves its jobs into the
+    job `loop` only when nothing of the repo's would be lost or broken, and else leaves ci.yml with a note (#184)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        old = scratch() / "old"
+        old.mkdir()
+        try:
+            archive = subprocess.run(["git", "archive", OLD_CI], cwd=ROOT, check=True, capture_output=True).stdout
+        except subprocess.CalledProcessError:
+            raise unittest.SkipTest(f"{OLD_CI[:7]} is not in this clone's history (a shallow checkout)")
+        subprocess.run(["tar", "x", "-C", str(old)], input=archive, check=True)
+        cls.template = template = publish(old, old.parent / "template", "v0.15.0-dev.4")
+        cls.project = project = old.parent / "project"
+        run = lambda *args, cwd: subprocess.run(["copier", *args], cwd=cwd, check=True, capture_output=True, text=True)
+        run("copy", "--trust", "--defaults", "--skip-tasks", "-d", "project_name=caller", "-d", "project_type=software/python",
+            str(template), str(project), cwd=None)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        ci = project / ".github/workflows/ci.yml"
+        cls.old = ci.read_text() + OWN_JOB  # the repo's own job, beside the template's
+        ci.write_text(cls.old)
+        commit(project, "generated from v0.15.0-dev.4, with a job of our own")
+        for entry in template.iterdir():
+            if entry.name != ".git":
+                shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+        shutil.copytree(ROOT, template, ignore=IGNORE, dirs_exist_ok=True)
+        subprocess.run(["git", "add", "-A"], cwd=template, check=True)
+        subprocess.run([*GIT, "commit", "--no-verify", "-qm", "this tree"], cwd=template, check=True)
+        subprocess.run(["git", "tag", "v0.15.0-dev.5"], cwd=template, check=True)
+
+    def updated(self, edit: tuple[str, str] | None = None) -> Path:
+        """A copy of the project with `edit` (old, new: a replacement in ci.yml) committed, updated with --skip-tasks: ci.yml as it was."""
+        project = scratch() / "project"
+        shutil.copytree(self.project, project, symlinks=True)
+        ci = project / ".github/workflows/ci.yml"
+        if edit:
+            self.assertIn(edit[0], ci.read_text())
+            ci.write_text(ci.read_text().replace(edit[0], edit[1], 1))
+            commit(project, "our edit")
+        subprocess.run(["copier", "update", "--trust", "--defaults", "--skip-tasks"], cwd=project, check=True, capture_output=True)
+        self.assertTrue((project / ".github/workflows/loop-checks.yml").exists())
+        return project
+
+    def test_an_update_with_its_tasks_moves_the_old_jobs_into_the_job_loop(self) -> None:
+        # The path every existing project takes: post-gen runs the caller. A fake mise and an offline uv keep the
+        # other post-gen steps to their fallbacks, so nothing is installed.
+        project = scratch() / "project"
+        shutil.copytree(self.project, project, symlinks=True)
+        fake = scratch() / "bin"
+        fake.mkdir()
+        (fake / "mise").write_text("#!/bin/sh\nexit 1\n")
+        (fake / "mise").chmod(0o755)
+        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "UV_OFFLINE": "1",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        result = subprocess.run(["copier", "update", "--trust", "--defaults"], cwd=project, env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("became the job `loop`", result.stdout + result.stderr)
+        moved = (project / ".github/workflows/ci.yml").read_text()
+        workflow = yaml.safe_load(moved)
+        self.assertEqual(["loop", "own"], list(workflow["jobs"]))
+        self.assertEqual("./.github/workflows/loop-checks.yml", workflow["jobs"]["loop"]["uses"])
+        self.assertEqual(self.old[:self.old.index("jobs:\n")], moved[:moved.index("jobs:\n")])  # the header is the repo's
+        self.assertTrue(moved.endswith(OWN_JOB))
+        self.assertEqual("", caller(project))  # once moved, a later update leaves it alone
+        self.assertEqual(moved, (project / ".github/workflows/ci.yml").read_text())
+
+    def test_an_action_version_renovate_moved_still_counts_as_the_templates(self) -> None:
+        project = self.updated(("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                                "actions/checkout@0000000000000000000000000000000000000000 # v7.0.2"))
+        self.assertIn("became the job `loop`", caller(project))
+        self.assertEqual(["loop", "own"], list(yaml.safe_load((project / ".github/workflows/ci.yml").read_text())["jobs"]))
+
+    def test_an_edit_inside_the_old_jobs_keeps_ci_yml_as_it_is(self) -> None:
+        # A tuned timeout is the repo's: moving the jobs would drop it without a word.
+        project = self.updated(("    timeout-minutes: 45\n", "    timeout-minutes: 60\n"))
+        before = (project / ".github/workflows/ci.yml").read_text()
+        self.assertIn("are not the template's", caller(project))
+        self.assertEqual(before, (project / ".github/workflows/ci.yml").read_text())
+
+    def test_a_job_that_needs_the_old_jobs_keeps_ci_yml_as_it_is(self) -> None:
+        # After the move, `needs: check` names a job that no longer exists, and GitHub runs nothing of ci.yml. The update
+        # left ci.yml as it was, so each case edits the one updated copy.
+        project = self.updated()
+        ci = project / ".github/workflows/ci.yml"
+        for needs in ("    needs: check\n", "    needs: [plan, check]\n", "    needs:\n      - lint\n",
+                      '    needs:\n      - "check"\n', "    needs:\n      - 'lint'\n", "    needs: [\n      check,\n    ]\n",
+                      "    needs: #wait\n      - check\n"):
+            with self.subTest(needs=needs):
+                before = self.old.replace("  own:\n    runs-on", f"  own:\n{needs}    runs-on")
+                ci.write_text(before)
+                self.assertIn("another job needs", caller(project))
+                self.assertEqual(before, ci.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

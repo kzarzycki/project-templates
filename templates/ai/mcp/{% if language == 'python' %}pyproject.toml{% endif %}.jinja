@@ -22,15 +22,8 @@ where = ["src"]
 dev = ["pytest>=9.1", "pytest-cov>=7.1", "diff-cover>=10.3", "ruff>=0.15.22"]
 
 [tool.ruff]
-line-length = 100
-target-version = "py{{ python_version | replace('.', '') }}"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "W", "B", "UP", "C4", "SIM"]
-ignore = ["E501"]  # line length is enforced by the formatter, not the linter
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["B018"]
+# The lint rules are the template's, kept current in .config/ruff-base.toml; a setting here wins over it.
+extend = ".config/ruff-base.toml"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

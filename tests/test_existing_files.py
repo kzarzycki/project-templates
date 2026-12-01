@@ -13,6 +13,7 @@ from tests.test_agent_layer_generation import ROOT, retag_template, template_rep
 from tests.test_loop_switch import scratch
 
 AGENTS = "templates/_loop/agents"
+LEAF = "templates/software/python"  # the flow renders project_type=software/python
 # Seeds: the repo rewrites them wholesale. `own` is the repo's text before adopting it, or None when the repo has no
 # such file and the template writes it at adoption (the repo rewrites it afterwards).
 SEEDS = {
@@ -20,6 +21,18 @@ SEEDS = {
     "docs/agents/coding-standards.md": (f"{AGENTS}/coding-standards.md.jinja", "# Our standards\n"),
     "docs/agents/gatekeeper.md": (f"{AGENTS}/gatekeeper.md.jinja", None),
     "docs/agents/issue-tracker.md": (f"{AGENTS}/issue-tracker.md.jinja", None),
+    # #184's seeds in the leaf the flow renders. A leaf file that is one include line has no newline to change, so the
+    # row names the shared partial it includes.
+    "README.md": (f"{LEAF}/README.md.jinja", OWN["README.md"]),
+    "pyproject.toml": ("templates/_lang/python/_pyproject.toml.jinja", OWN["pyproject.toml"]),
+    ".env.example": ("templates/_base/_env.example", None),
+    "fnox.toml": (f"{LEAF}/fnox.toml.jinja", None),
+    "docs/adr/0001-record-architecture-decisions.md": ("templates/_base/_adr_0001.md", None),
+    ".github/workflows/ci.yml": (f"{LEAF}/.github/workflows/ci.yml.jinja", OWN[".github/workflows/ci.yml"]),
+    ".github/check-paths.yml": (f"{LEAF}/.github/{{% if include_mise %}}check-paths.yml{{% endif %}}.jinja", None),
+    # The repo's own template is OWN's lowercase file, which step 0 moves here; writing it at this path too would
+    # leave step 0 nothing to move. None: the test then only checks it is there after adopting.
+    ".github/PULL_REQUEST_TEMPLATE.md": ("templates/_base/_pull_request_template.md", None),
 }
 # Merge files: the repo adds its lines in a hunk of their own. (template source, (old, new) the next tag makes there,
 # the repo's lines, how the guide resolves the adopt conflict from the template's text and the repo's.)

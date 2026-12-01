@@ -1233,7 +1233,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(["check:lint", "check:unit"], tasks["check"]["depends"])
         self.assertEqual(["check:*"], tasks["check:all"]["depends"])
         self.assertEqual("mise run --skip-tools --jobs 1 --continue-on-error 'lint:*'", tasks["check:lint"]["run"])
-        workflow = (project / ".github/workflows/ci.yml").read_text()
+        ci = yaml.safe_load((project / ".github/workflows/ci.yml").read_text())
+        self.assertEqual(["loop"], list(ci["jobs"]))
+        workflow = (project / ".github/workflows/loop-checks.yml").read_text()
         self.assertEqual(["plan", "part", "lint", "check"], list(yaml.safe_load(workflow)["jobs"]))
         loop_jobs = yaml.safe_load((project / ".github/workflows/loop-ci.yml").read_text())["jobs"]
         self.assertEqual(["narrowed", "affected", "nightly", "nightly-red", "loop-check"], list(loop_jobs))
@@ -1297,8 +1299,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
         for word in ("APPROVALS_APP", "auto-merge", "merge_group"):
             self.assertNotIn(word, approvals_text)
             self.assertNotIn(word, tasks["setup:github"]["run"])
-        ci_name = yaml.safe_load(workflow)["name"]
-        self.assertEqual({"workflows": [ci_name, "Approvals relay"], "types": ["completed"]}, on["workflow_run"])
+        # A called workflow's run is the caller's: CI's completion is the one that fires workflow_run.
+        self.assertEqual({"workflows": [ci["name"], "Approvals relay"], "types": ["completed"]}, on["workflow_run"])
         self.assertIn("for context in loop:approvals gatekeeper", tasks["ci:approvals"]["run"])
         self.assertIn("issues/$PR/labels/approved:merge", tasks["ci:approvals"]["run"])
         self.assertNotIn("alias", tasks["setup:github"])  # `merge-queue` went with the queue
@@ -1424,7 +1426,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     ci["concurrency"]["group"],
                 )
                 self.assertEqual("${{ github.event_name == 'pull_request' }}", ci["concurrency"]["cancel-in-progress"])
-                jobs = ci["jobs"]
+                # ci.yml is the repo's seed: one job calls the template's merge checks, which an update keeps current.
+                self.assertEqual({"loop": {"uses": "./.github/workflows/loop-checks.yml",
+                                           "permissions": {"contents": "read", "actions": "read"}}}, ci["jobs"])
+                called = yaml.safe_load((project / ".github/workflows/loop-checks.yml").read_text())
+                self.assertEqual({"workflow_call": None}, called[True])
+                self.assertEqual({}, called["permissions"])
+                jobs = called["jobs"]
                 # The narrowed run and the red-nightly report are the loop's own workflow (test_narrowed_ci).
                 self.assertEqual(["plan", "part", "lint", "check"], list(jobs))
                 # Only the parts run the project's checks; an Apple project's need Xcode.
@@ -1470,18 +1478,20 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     if workflow.name == "approvals_relay.yml":
                         continue  # holds no token, so it runs no task: a bare echo
                     for job_name, job in yaml.safe_load(workflow.read_text())["jobs"].items():
-                        for step in job["steps"]:
+                        for step in job.get("steps", []):  # ci.yml's `loop` has none: it calls loop-checks.yml
                             if "run" in step and job_name != "loop-check":  # loop-check only reads the results of the jobs it needs
                                 # The exceptions: the pack's own scripts, which the loop's narrowed and nightly steps call,
                                 # and CI's optional ci:narrowed hook, which runs the task only when the project has one.
                                 self.assertRegex(step["run"], r"^(mise run \S+|uv run \.agents/skills/(gatekeeper/scripts/\S+|engineering-loop/scripts/nightly)\.py [^\n]+|if mise tasks ls --no-header \| grep -q '\^ci:narrowed '; then mise run ci:narrowed; else [^\n]+; fi\n)$", f"{workflow.name} {job_name}")
 
-                # The ruleset's two names: CI's aggregate job and the status the approvals step posts.
+                # The ruleset's names: CI's aggregate and lint as GitHub names a called job's check (`<caller job> / <job>`),
+                # the loop's own check and the status the approvals step posts.
                 ruleset = json.loads((project / ".github/rulesets/loop-merge-queue.json").read_text())
                 rules = {rule["type"]: rule.get("parameters") for rule in ruleset["rules"]}
                 required = [check["context"] for check in rules["required_status_checks"]["required_status_checks"]]
-                self.assertEqual(["check", "lint", "loop-check", "loop:approvals"], required)
-                self.assertEqual("check", jobs["check"].get("name", "check"))  # the check run's name, not just the key
+                self.assertEqual(["loop / check", "loop / lint", "loop-check", "loop:approvals"], required)
+                for name in ("check", "lint"):  # the check run's name, not just the key
+                    self.assertIn(f"loop / {jobs[name].get('name', name)}", required)
                 self.assertEqual(15368, rules["required_status_checks"]["required_status_checks"][0]["integration_id"])  # GitHub Actions
                 self.assertIn("for context in loop:approvals gatekeeper", tasks["ci:approvals"]["run"])
                 self.assertNotIn("merge_queue", rules)  # the default renders no queue (merge_queue: false)
@@ -1512,7 +1522,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
     def test_ci_skips_a_push_the_queue_tested_whether_or_not_the_queue_was_answered(self) -> None:
         # Only a merge_group run on the commit skips it, so a repo without a queue still tests every push to main.
-        queued, unqueued = (yaml.safe_load((render(merge_queue=answer) / ".github/workflows/ci.yml").read_text())["jobs"]
+        queued, unqueued = (yaml.safe_load((render(merge_queue=answer) / ".github/workflows/loop-checks.yml").read_text())["jobs"]
                             for answer in (True, False))
         for jobs in (queued, unqueued):  # BASE_REF names the queue entry's base only with a queue
             jobs["plan"]["steps"][-1]["env"].pop("BASE_REF")
@@ -1536,6 +1546,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 for name in names:
                     self.assertNotIn("github.repository ==", (unguarded / name).read_text())
                     for job, spec in yaml.safe_load((guarded / name).read_text())["jobs"].items():
+                        if "uses" in spec:  # a caller job runs nothing itself; the jobs it calls carry the guard
+                            continue
                         self.assertRegex(spec["if"].strip(), r"^\$\{\{ github\.repository == 'o/r' && ", f"{name} {job}")
         with self.assertRaises(subprocess.CalledProcessError):
             render(github_repository="o/r' || 'x")
@@ -1626,7 +1638,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
             with self.subTest(workflow=name):
                 self.assertNotIn("merge_group", yaml.safe_load((default / ".github/workflows" / name).read_text())[True])
                 self.assertIn("merge_group", yaml.safe_load((queue / ".github/workflows" / name).read_text())[True])
-        ci = yaml.safe_load((queue / ".github/workflows/ci.yml").read_text())
+        ci = yaml.safe_load((queue / ".github/workflows/loop-checks.yml").read_text())
         self.assertEqual("${{ github.base_ref || github.event.merge_group.base_sha || github.event.before }}",
                          ci["jobs"]["part"]["steps"][-1]["env"]["BASE_REF"])
         tasks = mise_config(queue)["tasks"]
@@ -1906,44 +1918,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
         fresh = render("authoring/content", include_mise=False)
         self.post_gen(fresh, "copy")
         self.assertIn("pre-commit", (fresh / ".git/hooks/pre-commit").read_text())
-
-    def test_post_gen_drops_our_pr_template_beside_the_repos_own_whatever_its_case(self) -> None:
-        # #176: on a case-sensitive filesystem both files exist and GitHub shows one of them
-        for own in ("Pull_Request_Template.md", "docs/pull_request_template.md", "docs/PULL_REQUEST_TEMPLATE.md",
-                    ".github/pull_request_template.md"):
-            with self.subTest(own=own):
-                same_file = own == ".github/pull_request_template.md" and (ROOT / "readme.MD").exists()  # README.md under another case
-                # on a case-insensitive filesystem (macOS) that name IS our file: copier cannot render beside it, so
-                # lay the repo's template over ours after the render, as a checkout of the repo would have it
-                project = render("authoring/content", include_mise=False, existing=None if same_file else {own: b"own\n"})
-                if same_file:
-                    (project / own).write_bytes(b"own\n")
-                subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-                ours = project / ".github/PULL_REQUEST_TEMPLATE.md"
-                if same_file:  # `git add` would see the file under our case; the repo's index holds its own
-                    blob = subprocess.run(["git", "hash-object", "-w", own], cwd=project, check=True, capture_output=True, text=True).stdout.strip()
-                    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"100644,{blob},{own}"], cwd=project, check=True)
-                else:
-                    subprocess.run(["git", "add", own], cwd=project, check=True)
-                result = self.post_gen(project, "copy")
-                self.assertEqual(b"own\n", (project / own).read_bytes())  # the repo's file is never deleted
-                self.assertEqual(same_file, ours.exists())  # one file where the filesystem folds case, else ours goes
-                self.assertEqual(not same_file, "kept the existing PR template" in result.stdout)
-
-    def test_post_gen_keeps_our_pr_template_when_the_repo_has_none_or_it_is_already_tracked(self) -> None:
-        project = render("authoring/content", include_mise=False)
-        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-        self.post_gen(project, "copy")
-        self.assertTrue((project / ".github/PULL_REQUEST_TEMPLATE.md").exists())  # nothing else to defer to
-        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
-        (project / "docs").mkdir(exist_ok=True)
-        (project / "docs/pull_request_template.md").write_text("own\n")
-        subprocess.run(["git", "add", "docs"], cwd=project, check=True)
-        self.post_gen(project, "copy")
-        self.assertTrue((project / ".github/PULL_REQUEST_TEMPLATE.md").exists())  # tracked: ours from an earlier copy
-        subprocess.run(["git", "rm", "-q", "--cached", ".github/PULL_REQUEST_TEMPLATE.md"], cwd=project, check=True)
-        self.post_gen(project, "update")
-        self.assertTrue((project / ".github/PULL_REQUEST_TEMPLATE.md").exists())  # an update never deletes
 
     def test_setup_dev_hooks_skip_a_worktree_without_the_config(self) -> None:
         # .git/hooks is shared by every worktree; a branch without .pre-commit-config.yaml must still commit (#14)

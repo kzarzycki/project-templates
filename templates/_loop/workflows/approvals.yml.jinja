@@ -1,6 +1,6 @@
 # The loop's merge approvals: posts `mise run loop:approvals merge`'s result as the
 # `loop:approvals` commit status on the PR head, which the default branch's ruleset requires: pending while
-{% if include_ci %}# it waits for CI's `check` or the owner's approved:merge on a high-risk PR, failure when a proof is
+{% if include_ci %}# it waits for CI's `loop / check` or the owner's approved:merge on a high-risk PR, failure when a proof is
 # missing, success once every proof holds. It reruns when a label or the PR body changes and
 # when CI completes; a push removes approved:merge.{% else %}# it waits for the owner's approved:merge on a high-risk PR, failure when a proof is missing (with
 # loop.md `ci: false`, approvals.py local-ci's `Local check passed` record on the head), success once
@@ -24,7 +24,7 @@ on:
   # which runs the default branch's copy of this workflow. A relay run whose job skipped (a review on a PR into
   # another branch) completes too, so only a relay that succeeded counts{% if include_ci %}, and a CI completion counts only for a
   # PR into {{ default_branch }}{% endif %}.
-{% if include_ci %}  # A green `check` updates the status without a new push, the same way.
+{% if include_ci %}  # A green `loop / check` updates the status without a new push, the same way.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI, Approvals relay]
     types: [completed]

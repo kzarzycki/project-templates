@@ -1,0 +1,11 @@
+# The template's merge checks, called by the job `loop` in ci.yml (`uses: ./.github/workflows/loop-checks.yml`).
+# `copier update` keeps this file current: change a check in mise.toml, and add a job of the repo's own in ci.yml.
+# Its jobs see ci.yml's event, so `github.event_name`, `github.base_ref` and the PR are the caller's.
+name: Loop checks
+on:
+  workflow_call:
+# Each job names its own permissions, within the ones the caller job grants (ghalint's job_permissions policy).
+permissions: {}
+
+jobs:
+{% include "templates/_base/_ci_jobs.yml.jinja" -%}

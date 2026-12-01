@@ -21,7 +21,8 @@ SKIP = {".git", "tmp", "apm_modules", "__pycache__", "_out", ".pytest_cache"}
 IGNORE = shutil.ignore_patterns(*SKIP)
 # main as it was before the loop became one folder: the latest release of the template, for the migration test.
 BEFORE = "83ad6114e69b6f353cf8fb670c9e2427779ce2fa"
-LOOP_TEXT = re.compile(r"engineering[- ]loop|gatekeeper|approvals|\bloop:|loop\.md|\bthe loop\b|docs/agents|\bloop-check\b", re.I)
+# `loop:` is the loop's task namespace (loop:approvals); ci.yml's job `loop`, which calls the merge checks in every project, is not.
+LOOP_TEXT = re.compile(r"engineering[- ]loop|gatekeeper|approvals|\bloop:(?=\S)|loop\.md|\bthe loop\b|docs/agents|\bloop-check\b", re.I)
 # The files the loop owns: nothing of these paths is in a project made with the loop off.
 LOOP_PATHS = (
     "docs/agents", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
@@ -243,7 +244,9 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual((before - {self.MOVED}) | self.NEW, loop_files(project))
         for name in sorted(n for n in before if n.startswith("docs/agents/")):
             self.assertEqual((old / name).read_bytes(), (project / name).read_bytes(), name)
-        self.assertEqual([*required_checks(old)[:2], "loop-check", "loop:approvals"], required_checks(project))
+        self.assertEqual(["check", "lint"], required_checks(old)[:2])
+        # ci.yml's job `loop` calls the merge checks, so GitHub names them `loop / check` and `loop / lint` (#184).
+        self.assertEqual(["loop / check", "loop / lint", "loop-check", "loop:approvals"], required_checks(project))
 
     def test_the_old_ruleset_file_moves_to_the_new_name(self) -> None:
         """#172: copier removes the loop's old main.json and adds loop-merge-queue.json."""
