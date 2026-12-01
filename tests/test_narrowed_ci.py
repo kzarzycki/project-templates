@@ -315,9 +315,16 @@ class NarrowedCiTest(unittest.TestCase):
                 run = tasks["test:affected"]["run"]
                 self.assertIn("mise run --skip-tools check:lint", run)  # the whole-repo lints (and tsc for node)
                 node = project_type == "software/node" or answers.get("language") == "node"
+                python = project_type == "software/python" or answers.get("language") == "python"
                 if node:  # a base-relative selector, no ponytail
                     self.assertIn('npx vitest run --changed "$base"', run)
                     self.assertIn("GATE_BASE", run)
+                elif python:  # the rendered selector, no ponytail (#189)
+                    self.assertIn('python scripts/affected_tests.py "$base"', run)
+                    self.assertIn("GATE_BASE", run)
+                    self.assertTrue((project / "scripts/affected_tests.py").is_file())
+                    self.assertNotIn("ponytail", tasks_comment(project, "test:affected"))
+                    self.assertNotIn("#2217", loop)
                 else:  # no base-relative selector: the whole unit suite, ponytail naming the pack's selector
                     self.assertNotIn("testmon", run)
                     self.assertIn("kzarzycki/agent-skills#2217", tasks_comment(project, "test:affected"))
