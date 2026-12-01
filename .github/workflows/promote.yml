@@ -128,5 +128,4 @@ jobs:
           RESULT: ${{ needs.check.result }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
         shell: bash # with pipefail, so a red result's exit 1 is not hidden by tee
-        # DRY_RUN is empty or the one flag, so it is left unquoted to vanish when empty
-        run: python3 scripts/promote.py tag "$DEV" "$RESULT" $DRY_RUN | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 scripts/promote.py tag "$DEV" "$RESULT" ${DRY_RUN:+"$DRY_RUN"} | tee -a "$GITHUB_STEP_SUMMARY"

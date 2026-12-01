@@ -20,7 +20,8 @@ class NewShTest(unittest.TestCase):
         cls.dir = scratch()
         cls.src = cls.dir / "template"
         (cls.src / "t").mkdir(parents=True)
-        (cls.src / "copier.yml").write_text("_subdirectory: t\n")
+        (cls.src / "copier.yml").write_text("_subdirectory: t\nwho:\n  type: str\n  default: nobody\n")
+        (cls.src / "t/who.txt.jinja").write_text("{{ who }}")
         (cls.src / "t/{{ _copier_conf.answers_file }}.jinja").write_text("{{ _copier_answers | to_nice_yaml }}")
         cls.git("init", "-q")
         # the order a real history has: stable, then dev tags over it, and later the promotion of the last dev tag
@@ -39,7 +40,7 @@ class NewShTest(unittest.TestCase):
         cls.git("tag", tag)
 
     def new(self, *args: str, answer: str | None = None) -> tuple[subprocess.CompletedProcess, str]:
-        dest = scratch() / "project"
+        dest = self.dest = scratch() / "project"
         env = {**os.environ, "PROJECT_TEMPLATES_SRC": str(self.src)}
         done = subprocess.run(["sh", NEW_SH, *args, str(dest), "--defaults"], env=env, input=answer or "",
                               capture_output=True, text=True)
@@ -62,8 +63,11 @@ class NewShTest(unittest.TestCase):
                 self.assertIn("stable or dev? [stable]", done.stderr)
 
     def test_other_arguments_reach_copier_and_a_bad_answer_or_flag_pair_stops_before_it_runs(self) -> None:
-        done, commit = self.new("--dev", "--overwrite")  # a copier flag after the dev flag
+        done, commit = self.new("--dev", "--data", "who=zed")  # a copier flag and its value after the dev flag
         self.assertEqual((0, "v0.15.0-dev.10"), (done.returncode, commit), done.stderr)
+        self.assertEqual("zed", (self.dest / "who.txt").read_text())
+        done, commit = self.new("--data", "who=ann", "--stable")  # and before it
+        self.assertEqual((0, "v0.14.2", "ann"), (done.returncode, commit, (self.dest / "who.txt").read_text()), done.stderr)
         for args, answer in (((), "nightly\n"), (("--dev", "--stable"), None)):
             done, commit = self.new(*args, answer=answer)
             self.assertEqual((2, ""), (done.returncode, commit))

@@ -37,7 +37,7 @@ def stable_of(dev: str, tags: list[str]) -> str | None:
 
 def main(argv: list[str]) -> int:
     tags = git("tag", "--list")
-    if argv[:1] == ["pick"]:
+    if argv == ["pick"]:
         dev = newest_dev(tags)
         stable = dev and stable_of(dev, tags)
         if stable:
@@ -45,7 +45,7 @@ def main(argv: list[str]) -> int:
         else:
             print(f"nothing to promote: the newest dev tag is {dev or 'absent'}, the newest stable is not older", file=sys.stderr)
         return 0
-    if argv[:1] == ["tag"] and len(argv) in (3, 4):
+    if argv[:1] == ["tag"] and len(argv) >= 3 and argv[3:] in ([], ["--dry-run"]):  # any other 4th word is usage, never a live tag
         dev, result, dry_run = argv[1], argv[2], argv[3:] == ["--dry-run"]
         if not DEV.match(dev) or dev not in tags:
             raise SystemExit(f"{dev} is not a dev tag of this repository")

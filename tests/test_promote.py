@@ -76,6 +76,12 @@ class PromoteScriptTest(unittest.TestCase):
             self.assertIn(f"checks ended {result}, so no stable tag is made", done.stdout)
         self.assertFalse(self.calls.exists())
 
+    def test_an_unknown_word_is_usage_and_never_a_live_tag(self) -> None:
+        for args in (("tag", "v0.15.0-dev.2", "success", "--dry_run"), ("tag", "v0.15.0-dev.2"), ("pick", "--bogus"), ()):
+            with self.subTest(args=args):
+                self.assertNotEqual(0, self.promote(*args).returncode)
+        self.assertFalse(self.calls.exists())
+
     def test_a_dev_tag_that_is_already_promoted_or_unknown_tags_nothing(self) -> None:
         self.run_git("tag", "v0.15.0")
         self.assertEqual("", self.promote("pick").stdout)
@@ -102,8 +108,14 @@ class WorkflowShapeTest(unittest.TestCase):
         self.assertEqual({"promote"}, {n for n, j in jobs.items() if j["permissions"].get("contents") == "write"})
         self.assertEqual(["pick", "check"], jobs["promote"]["needs"])
         self.assertIn("!cancelled()", jobs["promote"]["if"])
-        steps = jobs["check"]["steps"]
-        self.assertEqual("${{ needs.pick.outputs.dev }}", steps[0]["with"]["ref"])  # the dev tag is what is rendered
+        self.assertEqual("${{ needs.pick.outputs.dev }}", jobs["check"]["steps"][0]["with"]["ref"])  # the dev tag is what is rendered
+        checkout, tag = jobs["promote"]["steps"]
+        self.assertNotIn("ref", checkout["with"])  # the default branch's script runs with contents: write, never the tag's
+        self.assertEqual("bash", tag["shell"])  # pipefail, so tee does not hide a red exit
+        self.assertEqual("${{ needs.pick.outputs.dev }}", tag["env"]["DEV"])
+        self.assertIn("DRY_RUN", tag["run"])  # the dry-run input reaches the script
+        self.assertIn("--dry-run", tag["env"]["DRY_RUN"])
+        self.assertEqual("bash", jobs["pick"]["steps"][-1]["shell"])
 
 
 if __name__ == "__main__":

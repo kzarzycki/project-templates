@@ -765,7 +765,8 @@ copier update -g -r v0.15.0-dev.3
   ("version from template not detected") and accepts `-dev.N`.
 - A dev tag sorts below its stable release, so the migrations (versions 0.14.x) stay in range and a project
   moves from `v0.15.0-dev.3` to `v0.15.0` as an ordinary update.
-- A stable release is still tagged by hand; nothing promotes a dev tag.
+- The scheduled `promote.yml` tags the newest dev tag as its stable release once every toolchain renders and passes
+  its checks from it; nothing is tagged by hand.
 
 ## Dependency updates: Renovate
 
