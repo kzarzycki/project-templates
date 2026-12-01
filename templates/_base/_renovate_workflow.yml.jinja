@@ -2,8 +2,8 @@
 # repo's own Actions (`mise run deps:renovate-weekly`, which runs the task a developer runs by hand), so its
 # postUpgradeTasks run `agent:sync --refresh` and a pin-bump PR carries the refreshed lock and agent
 # files. The PR is opened with the RENOVATE_TOKEN secret, not github.token, because a PR opened with
-# github.token starts no CI. Without the secret the job says so and ends green. Setup: README,
-# "Dependency updates: Renovate".
+# github.token starts no CI. Without the secret the job says so and ends green. Setup: the
+# template's README, https://github.com/kzarzycki/project-templates#weekly-run-in-github-actions-agent-layer
 name: Renovate
 on:
   schedule:

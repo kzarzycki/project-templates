@@ -186,6 +186,12 @@ class GateSlotGenerationTest(unittest.TestCase):
                 unit = mise.split('[tasks."check:unit"]', 1)[1].split("\n[tasks", 1)[0]
                 self.assertIn(f"{folder}/gate-slot mise run --skip-tools test:unit", unit)
 
+    def test_the_script_says_which_check_unit_calls_it(self) -> None:
+        # #187: an adopted repo keeps its own check:unit, which need not call the script.
+        header = GATE_SLOT.read_text().split("set -euo pipefail", 1)[0]
+        self.assertNotIn("`check:unit` calls it.", header)
+        self.assertIn("The template's `check:unit` task runs its tests through it.", header)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -808,7 +808,9 @@ choices are the project's:
 - **The release line.** `renovate.json` extends the pack's preset,
   `github>kzarzycki/agent-skills//renovate/stable`, which holds the manager that finds the pin and
   follows stable tags only. To follow the `-next` tags too, change that one line to
-  `.../renovate/next`.
+  `.../renovate/next`. A `-next` ref in `apm.yml` moves the line for you at generation and at each
+  `copier update` (`_pack_pin.sh preset`), since the stable preset matches no `-next` ref and
+  Renovate would never propose its bumps; a stable ref leaves the line as the project set it.
 
 `copier update` carries template changes into `apm.yml` and `renovate.json` and keeps those
 two lines. A project generated before this change keeps its ref too: the update's migration
