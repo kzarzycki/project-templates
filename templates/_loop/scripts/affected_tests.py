@@ -2,12 +2,18 @@
 
 Usage: uv run --with PyYAML python scripts/affected_tests.py <base>
 
-It runs from the project's root. The changed files are `git diff <base>...HEAD`, read NUL-separated, so a path
+It runs from the project's root, on Python 3.10 or later (pytest 9's floor; below 3.11 it reads TOML with tomli,
+which pytest installs there). The changed files are those that differ between the merge base of `<base>` and HEAD
+and the working tree, committed or not, plus untracked files git doesn't ignore: pytest runs the working tree, so the
+selection reads it, and on a clean tree that is `git diff <base>...HEAD`. They are read NUL-separated, so a path
 with a space stays one path; a base git can't diff against fails the run. Where it can't tell exactly which tests a
 change touches, it selects the narrowest set it can still name, never nothing for a product change:
 
 - A build input, which every test reads, selects the whole suite (the test roots).
-- A changed test file selects itself. A nested `conftest.py` selects the test files under its directory.
+- A changed test file pytest collects selects itself, by each path pytest collects it under (a symlinked directory
+  gives it a second one). A changed file pytest doesn't collect (in a pruned directory, say) is not a test here.
+- A nested `conftest.py` selects the test files under its directory, including those pytest reaches through a
+  symlink to that directory.
 - A changed file a test reads by path selects the tests whose source names its path, or its parent directory and
   file name, each quoted.
 - Any other changed file selects every test file that names it: a script by its stem, another file by its file
@@ -55,12 +61,8 @@ from typing import Any, NamedTuple
 
 try:
     import tomllib
-# Python before 3.11: the project's tomli, else no lockfile floor and no TOML rules
-except ImportError:
-    try:
-        import tomli as tomllib  # type: ignore[no-redef]
-    except ImportError:
-        tomllib = None  # type: ignore[assignment]
+except ImportError:  # Python 3.10: pytest installs tomli there
+    import tomli as tomllib  # type: ignore[no-redef]
 
 POLICY = Path("docs/agents/gatekeeper.md")
 PYPROJECT = Path("pyproject.toml")
@@ -130,8 +132,8 @@ def policy_select() -> dict[str, Any]:
 
 
 def pyproject() -> dict[str, Any]:
-    """pyproject.toml's tables; {} without the file or a TOML reader."""
-    return tomllib.loads(PYPROJECT.read_text()) if PYPROJECT.is_file() and tomllib else {}
+    """pyproject.toml's tables; {} without the file."""
+    return tomllib.loads(PYPROJECT.read_text()) if PYPROJECT.is_file() else {}
 
 
 def own_rules() -> dict[str, Any]:
@@ -161,10 +163,10 @@ def pytest_config() -> dict[str, Any]:
     """The values of the config file pytest reads, found as pytest 9.1's findpaths does (locate_config) in the
     project's root: pytest.toml or .pytest.toml (`[pytest]`), pytest.ini or .pytest.ini (`[pytest]`, the source even
     when empty), pyproject.toml (`[tool.pytest]`, else `[tool.pytest.ini_options]`), tox.ini (`[pytest]`), setup.cfg
-    (`[tool:pytest]`); {} with none, or with a TOML file and no TOML reader."""
+    (`[tool:pytest]`); {} with none."""
     for name in ("pytest.toml", ".pytest.toml"):
         if Path(name).is_file():
-            return (tomllib.loads(Path(name).read_text()).get("pytest") or {}) if tomllib else {}
+            return tomllib.loads(Path(name).read_text()).get("pytest") or {}
     for name in ("pytest.ini", ".pytest.ini"):
         if Path(name).is_file():
             return ini_section(name, "pytest") or {}
@@ -215,17 +217,22 @@ def rules() -> Rules:
     where = "docs/agents/gatekeeper.md select:"
     roots = strings(own, "test_roots", "pyproject.toml [tool.affected_tests]")
     addopts = [*ini_args(config.get("addopts")), *shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))]
+    build_inputs = strings(select, "build_inputs", where)
+    in_queue = select.get("build_inputs_in_queue", "floor")
+    if in_queue not in ("floor", "full"):
+        raise SystemExit(f"affected-tests: {where} `build_inputs_in_queue` must be floor or full")
     return Rules(
         # no roots: pytest's testpaths, and where they match nothing the directory it runs in (Config._decide_args)
         roots=(roots and expand(roots, literal=True))
         or expand(ini_args(config.get("testpaths")), literal=False)
         or ["."],
-        build_inputs=strings(select, "build_inputs", where) or list(DEFAULT_BUILD_INPUTS),
+        # an empty list is the project's own rule (no build input), not an unset one
+        build_inputs=list(DEFAULT_BUILD_INPUTS) if build_inputs is None else build_inputs,
         non_product=list(
             dict.fromkeys([*DEFAULT_NON_PRODUCT, *(strings(select, "non_product", where) or [])])
         ),
         sweeps=strings(own, "sweeps", "pyproject.toml [tool.affected_tests]") or [],
-        in_queue=select.get("build_inputs_in_queue", "floor"),
+        in_queue=in_queue,
         python_files=ini_args(config["python_files"])
         if "python_files" in config
         else list(PYTHON_FILES),
@@ -258,8 +265,13 @@ def pruned(folder: Path, r: Rules) -> bool:
 
 
 def collects(path: Path, r: Rules) -> bool:
-    """Whether pytest collects the `.py` file `path` as a test module (pytest_collect_file: `python_files`)."""
-    return path.suffix == ".py" and any(fnmatch_ex(p, path.absolute()) for p in r.python_files)
+    """Whether pytest collects the `.py` file `path` as a test module (pytest_collect_file: `python_files`); never a
+    conftest.py, which pytest loads as a plugin whatever `python_files` matches (`*test*.py`, `*.py`)."""
+    return (
+        path.suffix == ".py"
+        and path.name != "conftest.py"
+        and any(fnmatch_ex(p, path.absolute()) for p in r.python_files)
+    )
 
 
 def walk(folder: Path, r: Rules, seen: frozenset[str]) -> Iterator[Path]:
@@ -299,16 +311,23 @@ def sweep_files(globs: list[str]) -> list[str]:
     return sorted(out)
 
 
-def changed(base: str) -> list[str] | None:
-    """The paths changed since `base`, NUL-separated (`-z`) so a path with a space or a newline stays one path; None
-    when git can't diff against it."""
-    done = subprocess.run(
-        ["git", "diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return [path for path in done.stdout.split("\0") if path] if done.returncode == 0 else None
+def git(*args: str) -> str | None:
+    """git's output, None when it fails."""
+    done = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    return done.stdout if done.returncode == 0 else None
+
+
+def changed(base: str) -> tuple[str, list[str]] | None:
+    """The merge base of `base` and HEAD, and the paths that differ between it and the working tree plus the
+    untracked files git doesn't ignore, NUL-separated (`-z`) so a path with a space or a newline stays one path;
+    None when git can't diff against `base`."""
+    if not (merge := (git("merge-base", base, "HEAD") or "").strip()):
+        return None
+    diff = git("diff", "-z", "--name-only", "--no-renames", merge)
+    untracked = git("ls-files", "-z", "--others", "--exclude-standard")
+    if diff is None or untracked is None:
+        return None
+    return merge, list(dict.fromkeys(path for path in (diff + untracked).split("\0") if path))
 
 
 def queue_build_inputs(r: Rules) -> str:
@@ -317,17 +336,10 @@ def queue_build_inputs(r: Rules) -> str:
     return r.in_queue if os.environ.get("GATE_IN_QUEUE") == "1" else "full"
 
 
-def locked(ref: str) -> dict[str, str] | None:
-    """The package versions of `uv.lock` at `ref`, empty when there is none; None when this Python reads no TOML."""
-    done = subprocess.run(
-        ["git", "show", f"{ref}:uv.lock"], capture_output=True, text=True, check=False
-    )
-    if done.returncode:
-        return {}
-    if tomllib is None:
-        return None
+def locked(text: str | None) -> dict[str, str]:
+    """The package versions a `uv.lock` text pins; empty with no lock or one that isn't TOML."""
     try:
-        data = tomllib.loads(done.stdout)
+        data = tomllib.loads(text or "")
     except tomllib.TOMLDecodeError:
         return {}
     return {p["name"]: p.get("version", "") for p in data.get("package", []) if "name" in p}
@@ -345,12 +357,14 @@ def import_names(package: str) -> set[str]:
 
 
 def lock_floor(base: str, tests: list[Path], sources: dict[Path, str]) -> set[str] | None:
-    """The test files that import a package `uv.lock` adds, removes or moves to another version since `base`; None
-    when a moved package maps to no import name (not installed here), since the floor can't tell what imports it."""
-    before, after = locked(base), locked("HEAD")
-    if before is None or after is None:
-        say("uv.lock: this Python reads no TOML (3.11+ does): the whole suite")
-        return None
+    """The test files that import a package `uv.lock` adds, removes or moves to another version between `base` and
+    the working tree; None when a moved package maps to no import name (not installed here), since the floor can't
+    tell what imports it."""
+    lock = Path("uv.lock")
+    before, after = (
+        locked(git("show", f"{base}:uv.lock")),
+        locked(lock.read_text() if lock.is_file() else None),
+    )
     moved = sorted(
         name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
     )
@@ -400,11 +414,15 @@ def matches(path: str, pattern: str) -> bool:
     if not pattern.startswith("/"):
         return fnmatch.fnmatch(path, pattern)
     parts, pieces = path.split("/"), pattern[1:].split("/")
-    return len(parts) == len(pieces) and all(map(fnmatch.fnmatch, parts, pieces, strict=True))
+    return len(parts) == len(pieces) and all(
+        fnmatch.fnmatch(part, piece) for part, piece in zip(parts, pieces, strict=True)
+    )
 
 
 def targets(files: list[str], base: str, r: Rules) -> list[str]:
-    """The pytest targets for the change `files` since `base`: the narrowest set the rules above can name."""
+    """The pytest targets for the change `files` since `base` (the merge base): the narrowest set the rules above can
+    name. A changed path is matched against the test files by its real path too, since pytest reaches a file through
+    a symlinked directory under a path git never names."""
     inputs = [f for f in files if any(fnmatch.fnmatch(f, g) for g in r.build_inputs)]
     if inputs and queue_build_inputs(r) == "full":
         say(f"{inputs[0]}: a build input, which every test reads: the whole suite")
@@ -412,6 +430,7 @@ def targets(files: list[str], base: str, r: Rules) -> list[str]:
     files = [f for f in files if f not in inputs]
     tests = test_files(r)
     sources = {t: t.read_text(errors="ignore") for t in tests}
+    reals = {t: os.path.realpath(t) for t in tests}
     picked: set[str] = set()
     # a changed path some test can fail on: only a change with none selects zero
     product = bool(inputs)
@@ -427,13 +446,17 @@ def targets(files: list[str], base: str, r: Rules) -> list[str]:
             say(f"{f}: {len(by_path)} test files read it by path")
             picked |= by_path
             product = True
-        if collects(path, r) and path.exists() and any(under(f, root) for root in r.roots):
-            picked.add(f)
+        if as_tests := sorted(str(t) for t, real in reals.items() if real == os.path.realpath(f)):
+            picked.update(as_tests)
             product = True
-            say(f"{f}: a changed test")
+            say(f"{f}: a changed test, collected as {' '.join(as_tests)}")
         elif path.name == "conftest.py":  # a nested one: the root's is a build input
-            here = path.parent.as_posix()
-            setup = [str(t) for t in tests if under(t.as_posix(), here)]
+            here, there = path.parent.as_posix(), os.path.realpath(path.parent)
+            setup = [
+                str(t)
+                for t in tests
+                if under(t.as_posix(), here) or reals[t].startswith(there + os.sep)
+            ]
             say(f"{f}: test setup: the {len(setup)} test files under {here}")
             picked.update(setup)
             product = True
@@ -475,11 +498,12 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("base", help="the commit the change is diffed against (GATE_BASE)")
     base = parser.parse_args(argv).base
-    if (files := changed(base)) is None:
+    if (found := changed(base)) is None:
         say(f"git can't diff against {base}: fetch it, or run every test")
         return 1
+    merge, files = found
     # an empty selection prints nothing, not an empty line
-    for target in targets(files, base, rules()):
+    for target in targets(files, merge, rules()):
         print(target)
     return 0
 

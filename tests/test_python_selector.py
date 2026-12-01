@@ -7,6 +7,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -71,13 +72,18 @@ def change(root: Path, *names: str) -> str:
     return base
 
 
-def select(root: Path, base: str, **env: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SELECTOR), base], cwd=root, env=clean_env(**env),
+# the oldest Python the selector supports (pytest 9's floor), with what a project's environment holds there: pytest,
+# which installs tomli below 3.11, and the PyYAML the task adds
+OLDEST = ["uv", "run", "-q", "--no-project", "--python", "3.10", "--with", PYTEST, "--with", "PyYAML==6.0.3", "python"]
+
+
+def select(root: Path, base: str, python: list[str] | None = None, **env: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([*(python or [sys.executable]), str(SELECTOR), base], cwd=root, env=clean_env(**env),
                           capture_output=True, text=True, check=False)
 
 
-def selected(root: Path, base: str, **env: str) -> set[str]:
-    done = select(root, base, **env)
+def selected(root: Path, base: str, python: list[str] | None = None, **env: str) -> set[str]:
+    done = select(root, base, python, **env)
     assert done.returncode == 0, done.stderr
     return set(done.stdout.splitlines())
 
@@ -141,6 +147,16 @@ class Issue3224Test(unittest.TestCase):
         self.assertEqual({"tests/linked/test_s.py", "tests/test_a.py"}, collected(root))
         self.assertEqual(collected(root), selected(root, base))
 
+    def test_a_change_in_a_symlinked_directorys_target_selects_the_tests_pytest_reaches_through_the_link(self) -> None:
+        # git names the target's path (shared/...); pytest collects the same files as tests/linked/...
+        root = repo({"pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', "shared/conftest.py": "",
+                     "shared/test_s.py": TEST, "tests/test_a.py": "def test_something():\n    assert True\n"},
+                    links={"tests/linked": "../shared"})
+        for changed in ("shared/conftest.py", "shared/test_s.py"):
+            with self.subTest(changed=changed):
+                self.assertEqual({"tests/linked/test_s.py"}, collected(root, "tests/linked"))
+                self.assertEqual(collected(root, "tests/linked"), selected(root, change(root, changed)))
+
     def test_a_symlink_cycle_ends_and_lists_each_test_once(self) -> None:
         # pytest itself walks such a cycle until the path is too long, so this one is not compared with it
         root = repo({"pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', "app.py": "",
@@ -167,6 +183,10 @@ COLLECTION = {
     "norecursedirs override": ("testpaths = tests\nnorecursedirs = .git",
                                {"tests/build/test_a.py", "tests/test_b.py"}, "tests/build"),
     "*_test.py": ("testpaths = tests", {"tests/unit/a_test.py", "tests/test_b.py"}, "tests/unit"),
+    # python_files that match conftest.py too, which pytest still never collects as a test module
+    "*test*.py": ("testpaths = tests\npython_files = *test*.py", {"tests/unit/unit_test_cases.py", "tests/test_b.py"},
+                  "tests/unit"),
+    "*.py": ("testpaths = tests\npython_files = *.py", {"tests/unit/cases.py", "tests/test_b.py"}, "tests/unit"),
 }
 
 
@@ -245,6 +265,48 @@ class SelectionTest(unittest.TestCase):
         git(root, "commit", "--no-verify", "-qam", "build: a sweep")
         self.assertEqual({"tests/test_yaml.py"}, selected(root, change(root, "src/app/GUIDE.md")))
 
+    def test_an_anchored_non_product_glob_matches_the_top_level_only(self) -> None:
+        root = repo({**self.SUITE, "docs/agents/gatekeeper.md": policy("  non_product:\n    - /*.txt\n")})
+        done = select(root, change(root, "NOTES.txt"))
+        self.assertEqual((0, ""), (done.returncode, done.stdout), done.stderr)
+        self.assertIn("0 selected: non-product", done.stderr)
+        self.assertTrue(selected(root, change(root, "src/NOTES.txt")))  # below the top level: a product file
+
+    def test_a_changed_test_in_a_directory_pytest_prunes_is_not_run_as_a_test(self) -> None:
+        # pytest runs a file given by path even where its walk prunes it, so the selector must not name one
+        root = repo({"app.py": "", "test_top.py": TEST, "build/test_built.py": TEST, "myenv/pyvenv.cfg": "home = /x\n",
+                     "myenv/test_venv.py": TEST})
+        for changed in ("build/test_built.py", "myenv/test_venv.py"):
+            with self.subTest(changed=changed):
+                picked = selected(root, change(root, changed))
+                self.assertNotIn(changed, picked)
+                self.assertLessEqual(picked, collected(root))
+
+    def test_uncommitted_and_untracked_changes_are_selected_as_committed_ones_are(self) -> None:
+        # pytest runs the working tree, so a change not yet committed selects its tests too
+        root = repo(self.SUITE)
+        base = git(root, "rev-parse", "HEAD")
+        write(root, {"src/app/billing.py": "# edited\n", "tests/test_new.py": TEST})
+        self.assertEqual({"tests/test_billing.py", "tests/test_new.py"}, selected(root, base))
+
+    def test_a_base_ahead_of_the_branch_selects_from_their_merge_base(self) -> None:
+        # GATE_BASE may be the default branch's tip, which moved on after the branch left it: its own changes are not
+        # the branch's, as with `git diff <base>...HEAD`
+        root = repo(self.SUITE)
+        start = git(root, "rev-parse", "HEAD")
+        git(root, "checkout", "-qb", "main-moved")
+        change(root, "tests/test_yaml.py")
+        git(root, "checkout", "-q", start)
+        change(root, "src/app/billing.py")
+        self.assertEqual({"tests/test_billing.py"}, selected(root, "main-moved"))
+
+    def test_in_a_merge_queue_an_uncommitted_lockfile_change_selects_its_importers(self) -> None:
+        root = repo(self.SUITE)
+        base = git(root, "rev-parse", "HEAD")
+        lock = root / "uv.lock"
+        lock.write_text(lock.read_text().replace("6.0.2", "6.0.3"))
+        self.assertEqual({"tests/test_yaml.py"}, selected(root, base, GATE_IN_QUEUE="1"))
+
     def test_a_base_git_cannot_diff_against_fails_the_run(self) -> None:
         done = select(repo(self.SUITE), "0" * 40)
         self.assertEqual((1, ""), (done.returncode, done.stdout))
@@ -268,11 +330,16 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(["docs/*", "*CHANGELOG.md", ".agents/*", ".claude/*", "notes/*"], found["non_product"])
         self.assertEqual(["checks/test_s.py"], found["sweeps"])
 
+    def test_an_empty_build_inputs_list_means_none_not_the_defaults(self) -> None:
+        root = repo({"docs/agents/gatekeeper.md": policy("  build_inputs: []\n"), "pyproject.toml": ""})
+        self.assertEqual([], rules(root)["build_inputs"])
+
     def test_a_rule_the_selector_does_not_know_or_of_the_wrong_type_is_refused(self) -> None:
         for files, said in (
             ({"pyproject.toml": '[tool.affected_tests]\ndoc_tests = ["x"]\n'}, "has no key `doc_tests`"),
             ({"pyproject.toml": '[tool.affected_tests]\nsweeps = "tests/test_s.py"\n'}, "`sweeps` must be a list"),
             ({"docs/agents/gatekeeper.md": policy("  non_product: notes/*\n")}, "`non_product` must be a list"),
+            ({"docs/agents/gatekeeper.md": policy("  build_inputs_in_queue: flor\n")}, "must be floor or full"),
         ):
             with self.subTest(said=said):
                 root = repo(files)
@@ -280,6 +347,26 @@ class RulesTest(unittest.TestCase):
                 self.assertNotEqual(0, done.returncode)
                 self.assertIn(said, done.stderr)
                 self.assertEqual("", done.stdout)
+
+
+class OldestPythonTest(unittest.TestCase):
+    """The selector runs on Python 3.10, the oldest a project's pytest 9 supports: the TOML rules come through tomli
+    and the anchored-glob match uses no newer builtin."""
+
+    def test_the_selector_reads_its_rules_and_selects_on_python_3_10(self) -> None:
+        version = subprocess.run([*OLDEST, "-c", "import sys; print(sys.version_info[:2])"], env=clean_env(),
+                                 capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual("(3, 10)", version)
+        root = repo({
+            "docs/agents/gatekeeper.md": policy("  non_product:\n    - /*.txt\n"),
+            "pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n\n[tool.affected_tests]\n'
+                              'sweeps = ["tests/test_sweep.py"]\n',
+            "app.py": "", "tests/test_app.py": "import app\n", "tests/test_sweep.py": TEST,
+        })
+        done = select(root, change(root, "NOTES.txt"), OLDEST)
+        self.assertEqual((0, ""), (done.returncode, done.stdout), done.stderr)
+        self.assertIn("0 selected: non-product", done.stderr)
+        self.assertEqual({"tests/test_app.py", "tests/test_sweep.py"}, selected(root, change(root, "app.py"), OLDEST))
 
 
 def render_fresh() -> Path:
@@ -319,6 +406,8 @@ class RenderedProjectTest(unittest.TestCase):
 
     def setUp(self) -> None:
         git(self.project, "checkout", "-q", "-f", "-B", f"work-{self._testMethodName}", self.base)
+        git(self.project, "clean", "-fdq")  # untracked files one test leaves (ignored ones, .venv, stay)
+        subprocess.run([*GIT, "update-ref", "-d", "refs/remotes/origin/main"], cwd=self.project, check=False)
 
     def affected(self, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["mise", "run", "--skip-tools", "test:affected"], cwd=self.project,
@@ -326,8 +415,8 @@ class RenderedProjectTest(unittest.TestCase):
                               capture_output=True, text=True, check=False)
 
     def ran(self, done: subprocess.CompletedProcess[str]) -> set[str]:
-        """The test files pytest's progress lines name in the task's output."""
-        return {line.split(" .")[0] for line in done.stdout.splitlines() if line.startswith("tests/") and " ." in line}
+        """The test files pytest's progress lines (`tests/test_x.py .F  [ 50%]`) name in the task's output."""
+        return set(re.findall(r"^(tests/.+?\.py) [.FEsxX]+ +\[", done.stdout, re.MULTILINE))
 
     def test_a_conftest_only_change_runs_the_tests_of_that_conftests_directory(self) -> None:
         change(self.project, "tests/my unit/conftest.py")
@@ -361,6 +450,16 @@ class RenderedProjectTest(unittest.TestCase):
                 self.assertEqual(0, done.returncode, done.stdout + done.stderr)
                 self.assertNotIn("affected-tests:", done.stderr)  # the selector never ran
                 self.assertEqual(everything, self.ran(done))
+
+    def test_without_gate_base_an_uncommitted_edit_on_the_default_branch_runs_its_tests(self) -> None:
+        # a developer's run: HEAD is origin/main and the change is not committed yet
+        git(self.project, "update-ref", "refs/remotes/origin/main", self.base)
+        write(self.project, {"tests/my unit/test_unit.py": "def test_x():\n    raise AssertionError\n",
+                             "tests/test_new.py": TEST})
+        done = self.affected()
+        self.assertEqual(1, done.returncode, done.stdout + done.stderr)  # the edited test fails
+        self.assertEqual({"tests/my unit/test_unit.py", "tests/test_new.py"}, self.ran(done))
+        self.assertNotIn("no test selected", done.stdout)
 
     def test_a_rendered_project_with_no_rules_gets_the_defaults(self) -> None:
         found = rules(self.project, self.project / "scripts")

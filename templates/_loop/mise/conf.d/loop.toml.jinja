@@ -190,7 +190,8 @@ uv run "$labels"
 [tasks."test:affected"]
 description = "The loop's `Affected tests:` command: the whole-repo lints, then the pytest tests affected by the change since GATE_BASE, which scripts/affected_tests.py selects."
 # GATE_BASE is the commit the gatekeeper selects against, else origin/{{ default_branch }}; a base git can't resolve (no GATE_BASE and no origin/{{ default_branch }} yet) runs every test.
-# The selector prints one target per line, and nothing when every changed path is non-product: then no test runs, since pytest given no target runs the whole suite.
+# The selector reads the working tree against the base's merge base, uncommitted and untracked files included, since pytest runs the working tree.
+# It prints one target per line, and nothing when every changed path is non-product: then no test runs, since pytest given no target runs the whole suite.
 run = '''
 mise run --skip-tools check:lint
 base="${GATE_BASE:-origin/{{ default_branch }}}"
