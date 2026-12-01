@@ -73,7 +73,11 @@ class Flow:
         results = []
         for line in self.steps[step]:
             if line.startswith("mise run"):
-                continue  # ponytail: setup:dev and check:all fetch dependencies and run every check; run by hand, not here
+                # ponytail: setup:dev and check:all fetch dependencies and run every check; run by hand, not here. A
+                # stand-in for the lock file setup:dev writes keeps the tree as dirty as the real run leaves it.
+                if line == "mise run setup:dev":
+                    (project / "uv.lock").write_text("# stand-in for the lock file setup:dev writes\n")
+                continue
             command = line
             for placeholder, value in {**self.values, **values}.items():
                 command = command.replace(placeholder, value)

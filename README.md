@@ -968,6 +968,8 @@ git commit -m "chore: adopt the template at <tag>"
 git branch -d template-render
 mise run setup:dev
 mise run check:all
+git add -A
+git commit -m "chore: set up the adopted repo"
 ```
 
 - `git grep` prints nothing (and exits 1) once no conflict is left.
@@ -976,6 +978,10 @@ mise run check:all
   check:all` runs every check CI runs, and passes before the adoption is done. The template's linters now run on
   the repo's own code too, so expect findings there: a file the formatter would rewrite fails `lint:ruff-format`.
   A repo with no tests yet adds one first, because `check:unit` runs pytest, which exits 5 when it collects none.
+- The last commit records what the setup and the checks left behind: the lock file `setup:dev` writes (`uv.lock`,
+  or `package-lock.json` on node) and the test and fixes `check:all` asked for. Step 4 needs it, because
+  `copier update` refuses a dirty tree (exit 1). `git add -A` here is safe once the merged `.gitignore` holds the
+  repo's own lines; check `git status` first if it doesn't.
 
 **4. Prove the next update works.**
 

@@ -3,9 +3,8 @@ merge file keeps the repo's lines and takes the template's change."""
 
 from __future__ import annotations
 
-import fnmatch
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
@@ -36,7 +35,30 @@ MERGES = {
 }
 
 
+def skips(pattern: str, name: str) -> bool:
+    """Whether a `_skip_if_exists` line covers `name`. Copier reads those lines as gitignore patterns: a `/` at the
+    start or in the middle anchors the pattern to the project root, one at the end makes it a directory that covers
+    every path under it, and a pattern with no other `/` matches at any depth."""
+    # ponytail: no `**` and no negation (`!`); copier's own matcher, pathspec, is not in the test env
+    body = pattern.strip("/")
+    paths = [str(parent) for parent in PurePosixPath(name).parents][:-1] if pattern.endswith("/") else [name]
+    if "/" in pattern.rstrip("/"):  # anchored: the whole path matches, segment by segment
+        return any(PurePosixPath(path).match(body) and path.count("/") == body.count("/") for path in paths)
+    return any(PurePosixPath(path).match(body) for path in paths)
+
+
 class ExistingFilesTest(unittest.TestCase):
+    def test_skips_reads_patterns_the_way_copier_does(self) -> None:
+        for pattern, name, expected in [
+            ("/README.md", "README.md", True), ("/README.md", "docs/README.md", False),
+            ("/src/", "src/own/__init__.py", True), ("/src/", "tests/src/x.py", False), ("/src/", "src.py", False),
+            ("docs/agents/*.md", "docs/agents/loop.md", True), ("docs/agents/*.md", "x/docs/agents/loop.md", False),
+            ("docs/agents/*.md", "docs/agents/old/loop.md", False),
+            ("README.md", "docs/README.md", True), ("build/", "a/build/x", True), ("build/", "build", False),
+        ]:
+            with self.subTest(pattern=pattern, name=name):
+                self.assertEqual(expected, skips(pattern, name))
+
     def test_every_skip_if_exists_path_the_template_renders_is_a_seed_row(self) -> None:
         # ponytail: conditional patterns ({% if %}) are left out; a seed behind one needs its row added by hand
         patterns = [p for p in yaml.safe_load((ROOT / "copier.yml").read_text())["_skip_if_exists"] if "{%" not in p]
@@ -47,7 +69,7 @@ class ExistingFilesTest(unittest.TestCase):
         git(project, "commit", "-q", "--allow-empty", "-m", "empty")
         Flow(template_repo(scratch(), "template", TAG)).run(self, 1, project)
         rendered = git(project, "ls-tree", "-r", "--name-only", "template-render").split()
-        seeds = {name for name in rendered if any(fnmatch.fnmatch(name, pattern) for pattern in patterns)}
+        seeds = {name for name in rendered if any(skips(pattern, name) for pattern in patterns)}
         self.assertTrue(seeds)
         self.assertEqual(set(SEEDS), seeds, "each _skip_if_exists path the template renders has a row in SEEDS")
 
