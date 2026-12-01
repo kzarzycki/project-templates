@@ -57,6 +57,9 @@ class WorkflowPolicyTest(unittest.TestCase):
         for label, path in self.every_workflow():
             for name, job in load(path)["jobs"].items():
                 with self.subTest(workflow=label, job=name):
+                    if "uses" in job:  # GitHub refuses timeout-minutes on a job that calls a workflow; the called jobs set theirs
+                        self.assertNotIn("timeout-minutes", job)
+                        continue
                     self.assertIsInstance(job.get("timeout-minutes"), int)
 
     def test_every_workflow_cancels_superseded_runs_except_release_and_deploy(self) -> None:
@@ -64,6 +67,9 @@ class WorkflowPolicyTest(unittest.TestCase):
             data = load(path)
             with self.subTest(workflow=label):
                 if any(word in path.stem.lower() or word in str(data.get("name", "")).lower() for word in RELEASE_WORDS):
+                    continue
+                if data["on"] == {"workflow_call": None}:  # it runs inside its caller's run, which the caller's group cancels
+                    self.assertNotIn("concurrency", data)
                     continue
                 self.assertIn("cancel-in-progress", data.get("concurrency", {}))
 
@@ -110,7 +116,7 @@ class WorkflowPolicyTest(unittest.TestCase):
         git = lambda *args: subprocess.run(["git", *args], cwd=project, check=True, capture_output=True, text=True)
         git("init", "-q")
         git("add", "-A")
-        ci = project / ".github/workflows/ci.yml"
+        ci = project / ".github/workflows/loop-checks.yml"
         task = lambda: subprocess.run([MISE, "run", "check:lint"], cwd=project, capture_output=True, text=True)
         subprocess.run([MISE, "trust", "-q"], cwd=project, check=True, capture_output=True)
         subprocess.run([MISE, "install"], cwd=project, check=True, capture_output=True)

@@ -43,6 +43,9 @@ fi
 #     the tasks see the fresh render, not the project's pin, so a migration in copier.yml runs it after the merge.
 [ "$operation" = update ] || bash "$(dirname "$0")/_pack_pin.sh" preset kzarzycki/agent-skills/engineering || true
 
+# 1c. a ci.yml the template wrote before loop-checks.yml calls it from the job `loop` (_ci_caller.py says how).
+python3 "$(dirname "$0")/_ci_caller.py" "$(dirname "$0")/templates/_base/_ci_loop_job.yml" || log "ci.yml not checked: python3 failed"
+
 # 2. pinned tools. The dependencies, the hooks (each a mise task) and the first commit
 #    run through the toolchain mise pins, so install it first. Without mise, tools are
 #    whatever is on PATH.
@@ -93,23 +96,6 @@ elif with_tools pre-commit --version >/dev/null 2>&1; then
   with_tools pre-commit install -f --allow-missing-config --install-hooks >/dev/null 2>&1 && log "pre-commit installed" || true
 else
   log "pre-commit not found — run 'uv tool install pre-commit && pre-commit install'"
-fi
-
-# 4b. an existing repo's own PR template wins. Copier's exists check follows the filesystem, so on a
-#     case-sensitive one (Linux) a tracked `pull_request_template.md` and our `PULL_REQUEST_TEMPLATE.md` sit
-#     side by side, and GitHub picks one. On copy only: an update must not delete a file we wrote before.
-#     ponytail: sees tracked files only; a template the repo has not committed yet is not detected (a pre-copy
-#     hook that records the repo's files would also see untracked ones). On a case-insensitive filesystem (macOS)
-#     `ours` and a tracked `.github/pull_request_template.md` are one file: `-ef` stops us deleting the repo's own.
-if [ "$operation" = copy ] && [ "$fresh_repo" != true ]; then
-  ours=.github/PULL_REQUEST_TEMPLATE.md
-  if [ -f "$ours" ] && ! git ls-files --error-unmatch "$ours" >/dev/null 2>&1; then
-    theirs="$(git ls-files | grep -iE '^(docs/|\.github/)?pull_request_template\.md$' | head -n 1 || true)"
-    if [ -n "$theirs" ] && ! [ "$ours" -ef "$theirs" ]; then
-      rm "$ours"
-      log "kept the existing PR template $theirs"
-    fi
-  fi
 fi
 
 # 5. first commit — ONLY on a repo we created. On adoption we never auto-commit:

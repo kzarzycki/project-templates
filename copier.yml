@@ -168,11 +168,13 @@ _exclude:
   - "_pack_pin.sh"
   - "_ruleset_keep.sh"
   - "_apm_keep.sh"
+  - "_ci_caller.py"
   - "{% if license == 'none' %}LICENSE{% endif %}"
   - "{% if not include_mise %}mise.toml{% endif %}"
   - "{% if not (include_mise and include_agent_layer) %}apm.yml{% endif %}"
   - "{% if not (include_mise and include_agent_layer and include_fnox) %}fnox.toml{% endif %}"
   - "{% if not include_ci %}.github/workflows/ci.yml{% endif %}"
+  - "{% if not include_ci %}.github/workflows/loop-checks.yml{% endif %}"
   - "{% if not include_ci %}.github/check-paths.yml{% endif %}"
   - "{% if not include_example %}main.tf{% endif %}"
   - "{% if not include_example %}versions.tf{% endif %}"
@@ -189,7 +191,30 @@ _exclude:
 # Seeds the project owns once written: an update creates a missing one but never merges
 # template changes into one the project filled in.
 _skip_if_exists:
+  # Files a repo rewrites wholesale (#184): product text, starter code, its own CI and values. A part every
+  # repo shares stays in a side file the template keeps current: .config/ruff-base.toml, which pyproject.toml
+  # extends, and .github/workflows/loop-checks.yml, which ci.yml's job `loop` calls.
+  - "/README.md"
+  - "/LICENSE"
+  - "/pyproject.toml"
+  - "/.env.example"
+  - "/fnox.toml"
+  - "docs/adr/0001-record-architecture-decisions.md"
+  - ".github/workflows/ci.yml"
+  - ".github/check-paths.yml"
+  # Starter code (include_example); an adopting repo answers false and gets none.
+  - "/src/"
+  - "/tests/test_smoke.py"
+  - "/tests/smoke.test.ts"
+  - "/models/example/"
+  - "/main.tf"
+  - "/versions.tf"
+  - "/Package.swift"
+  - "/Sources/"
+  - "/Tests/"
+  - "{% if project_type == 'apple/xcode' %}/{{ gate_script }}{% endif %}"  # the gate script, at the path the repo answered
   - "docs/agents/*.md"
+  - ".github/PULL_REQUEST_TEMPLATE.md"  # a repo's own template wins, on copy and update (#176, #184)
 
 # Projects generated before the template stopped setting the pack's version keep their ref across the
 # update (the script says how); a project at or past this version never runs them.

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   # A PR or a push is narrowed when loop.md names an `Affected tests:` command and not `Gate: full`: the
-  # `affected` job then runs in place of the parts ci.yml plans. The nightly and a queue entry keep the full parts.
+  # `affected` job then runs in place of the parts loop-checks.yml plans. The nightly and a queue entry keep the full parts.
   narrowed:
     if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}!github.event.pull_request.draft }}{% endraw %}
     runs-on: ubuntu-latest
@@ -126,7 +126,7 @@ jobs:
         run: uv run .agents/skills/engineering-loop/scripts/nightly.py red --last-green "$LAST_GREEN" --red "$RED" --run "$RUN_URL"
 
   # The loop's one required check: it fails when the narrowed run or the nightly failed, and passes when
-  # neither ran (a full-check run is gated by CI's own `check`). Always, so it reports even when a job above was cancelled.
+  # neither ran (a full-check run is gated by CI's own `loop / check`). Always, so it reports even when a job above was cancelled.
   loop-check:
     needs: [narrowed, affected, nightly]
     if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}always() && !github.event.pull_request.draft }}{% endraw %}

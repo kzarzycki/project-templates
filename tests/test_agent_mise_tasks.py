@@ -1156,7 +1156,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual([f"{self.bin}/check-json a.json"], self.commands())
 
     def test_ci_check_passes_only_when_plan_and_parts_passed_and_names_a_failed_part(self) -> None:
-        self.fake_github(failed_jobs=["check:unit", "plan"])
+        self.fake_github(failed_jobs=["loop / check:unit", "loop / plan"])  # ci.yml's job `loop` calls them
         self.env.update({"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"})
 
         for plan, parts, planned, code in (("success", "success", '["check:unit"]', 0),
