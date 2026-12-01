@@ -23,10 +23,6 @@
 {% if project_type != 'authoring/content' -%}
 {% set filters = filters + [(test_part, test_skip)] -%}
 {% endif -%}
-{# agent:sync --frozen checks generated Markdown such as CLAUDE.md and the skills under .claude/. -#}
-{% if include_agent_layer and agent_layer_mode != 'vendored' -%}
-{% set filters = filters + [('check:agents', ['!README.md', '!CHANGELOG.md', '!docs/**', '!LICENSE'])] -%}
-{% endif -%}
 {% for part, skip in filters %}
 "{{ part }}":
   - "**"

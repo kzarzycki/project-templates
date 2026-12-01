@@ -63,15 +63,6 @@ include_agent_layer:
   when: "{{ include_mise }}"
   help: Add project-owned coding agent configuration and mise tasks?
 
-agent_layer_mode:
-  type: str
-  default: compiled
-  when: "{{ include_mise and include_agent_layer }}"
-  help: How are the root agent instructions and the pack's skills kept?
-  choices:
-    "compiled: AGENTS.md compiled from .apm/instructions, checked by check:agents": compiled
-    "vendored: hand-written CLAUDE.md, committed skills, agent:intake for local edits": vendored
-
 include_engineering_workflow:
   type: bool
   default: true
@@ -176,10 +167,10 @@ _exclude:
   - "_post_gen.sh"
   - "_pack_pin.sh"
   - "_ruleset_keep.sh"
+  - "_apm_keep.sh"
   - "{% if license == 'none' %}LICENSE{% endif %}"
   - "{% if not include_mise %}mise.toml{% endif %}"
   - "{% if not (include_mise and include_agent_layer) %}apm.yml{% endif %}"
-  - "{% if not (include_mise and include_agent_layer) or agent_layer_mode == 'vendored' %}.apm{% endif %}"
   - "{% if not (include_mise and include_agent_layer and include_fnox) %}fnox.toml{% endif %}"
   - "{% if not include_ci %}.github/workflows/ci.yml{% endif %}"
   - "{% if not include_ci %}.github/check-paths.yml{% endif %}"
@@ -199,8 +190,6 @@ _exclude:
 # template changes into one the project filled in.
 _skip_if_exists:
   - "docs/agents/*.md"
-  - "{% if agent_layer_mode == 'vendored' %}CLAUDE.md{% endif %}"
-  - "{% if agent_layer_mode == 'vendored' %}AGENTS.md{% endif %}"
 
 # Projects generated before the template stopped setting the pack's version keep their ref across the
 # update (the script says how); a project at or past this version never runs them.
@@ -222,6 +211,14 @@ _migrations:
   # Every update, after the merge: renovate.json's pack preset follows the pins' release line. A migration and not a
   # task, since copier runs tasks on the fresh render before it puts the project's own apm.yml back.
   - "bash '{{ _copier_conf.src_path }}/_pack_pin.sh' preset kzarzycki/agent-skills/engineering"
+
+  # agent_layer_mode=compiled is gone (#182): a compiled project's .apm/instructions survive the update.
+  # No version, so it runs on every update: a project on a -dev tag (vX.Y.0-dev.N sorts below every
+  # version a migration could name in between) still gets it. The script does nothing without the folder.
+  - command: "bash '{{ _copier_conf.src_path }}/_apm_keep.sh' keep"
+    when: "{{ _stage == 'before' }}"
+  - command: "bash '{{ _copier_conf.src_path }}/_apm_keep.sh' restore"
+    when: "{{ _stage == 'after' }}"
 
 _tasks:
   - "bash '{{ _copier_conf.src_path }}/_post_gen.sh' '{{ project_type }}' '{{ language | default('', true) }}' '{{ _copier_operation }}' '{{ default_branch }}'"

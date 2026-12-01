@@ -27,13 +27,13 @@ def fake_executable(directory: Path, name: str) -> None:
     )
     if name == "apm":
         script += (
-            'if [ "${1:-}" = "compile" ] && '
-            '[ -n "${FAKE_APM_COMPILED_PATH:-}" ]; then\n'
-            '  printf "changed by compile\\n" > "$FAKE_APM_COMPILED_PATH"\n'
+            'if [ "${1:-}" = "prune" ] && '
+            '[ -n "${FAKE_APM_PRUNE_WRITES:-}" ]; then\n'
+            '  printf "changed by prune\\n" > "$FAKE_APM_PRUNE_WRITES"\n'
             "fi\n"
-            'if [ "${1:-}" = "compile" ] && '
-            '[ -n "${FAKE_APM_ORPHAN_PATH:-}" ]; then\n'
-            '  rm -f "$FAKE_APM_ORPHAN_PATH"\n'
+            'if [ "${1:-}" = "prune" ] && '
+            '[ -n "${FAKE_APM_PRUNE_REMOVES:-}" ]; then\n'
+            '  rm -f "$FAKE_APM_PRUNE_REMOVES"\n'
             "fi\n"
             'if [ "${1:-}" = "audit" ]; then exit "${FAKE_APM_AUDIT_EXIT:-0}"; fi\n'
             # A release deployed over an edited file, then the update fails or its caller dies.
@@ -59,6 +59,8 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.log = self.bin / "commands.log"
         for name in ("apm", "fnox", "claude", "codex"):
             fake_executable(self.bin, name)
+        # agent:sync runs agent:intake -- --check through mise.
+        (self.bin / "mise").symlink_to(MISE)
         # The tasks run the pack's scripts with `uv run`; this one runs a fake script with python3, logging nothing.
         uv = self.bin / "uv"
         uv.write_text('#!/bin/sh\n[ "$1" = run ] || exit 2\nshift\nexec python3 "$@"\n')
@@ -116,8 +118,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(
             [
                 f"{self.bin}/apm install --target claude,codex",
-                f"{self.bin}/apm compile --clean",
-                f"{self.bin}/apm compile --validate",
+                f"{self.bin}/apm prune",
                 f"{self.bin}/apm audit --ci --no-policy --no-drift",
                 f"{self.bin}/fnox check --all --non-interactive --if-missing error",
             ],
@@ -167,8 +168,7 @@ class AgentMiseTasksTest(unittest.TestCase):
             [
                 f"{self.bin}/apm update --yes --target claude,codex",
                 f"{self.bin}/apm install --target claude,codex",
-                f"{self.bin}/apm compile --clean",
-                f"{self.bin}/apm compile --validate",
+                f"{self.bin}/apm prune",
                 f"{self.bin}/apm audit --ci --no-policy --no-drift",
                 f"{self.bin}/fnox check --all --non-interactive --if-missing error",
             ],
@@ -185,41 +185,41 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(
             [
                 f"{self.bin}/apm install --frozen --target claude,codex",
-                f"{self.bin}/apm compile --clean",
-                f"{self.bin}/apm compile --validate",
+                f"{self.bin}/apm prune",
                 f"{self.bin}/apm audit --ci --no-policy",
                 f"{self.bin}/fnox check --all --non-interactive --if-missing error",
             ],
             self.commands(),
         )
 
-    def test_sync_frozen_rejects_compilation_changes(self) -> None:
+    def test_sync_frozen_rejects_a_deployed_file_the_sync_changes_or_removes(self) -> None:
         (self.project / "apm.lock.yaml").touch()
-        compiled = self.project / "src/AGENTS.md"
-        compiled.parent.mkdir(parents=True, exist_ok=True)
-        compiled.write_text('model = "before"\n')
+        deployed = self.project / ".claude/skills/wayfinder/SKILL.md"
+        deployed.parent.mkdir(parents=True, exist_ok=True)
+        deployed.write_text("as committed\n")
         self.initialize_git()
-        self.env["FAKE_APM_COMPILED_PATH"] = str(compiled)
+        for variable in ("FAKE_APM_PRUNE_WRITES", "FAKE_APM_PRUNE_REMOVES"):
+            with self.subTest(variable):
+                subprocess.run(["git", "checkout", "-q", "--", "."], cwd=self.project, check=True)
+                self.env.pop("FAKE_APM_PRUNE_WRITES", None)
+                self.env[variable] = str(deployed)
+
+                result = self.run_task("agent:sync", "--frozen")
+
+                self.assertEqual(1, result.returncode)
+                self.assertIn("frozen agent configuration changed", result.stderr)
+                self.assertIn(".claude/skills/wayfinder/SKILL.md", result.stderr)
+
+    def test_sync_frozen_leaves_the_root_instructions_to_the_project(self) -> None:
+        # CLAUDE.md and AGENTS.md are the project's own: an uncommitted edit is not agent configuration drift.
+        (self.project / "apm.lock.yaml").touch()
+        self.initialize_git()
+        for name in ("CLAUDE.md", "AGENTS.md"):
+            (self.project / name).write_text("edited, not committed\n")
 
         result = self.run_task("agent:sync", "--frozen")
 
-        self.assertEqual(1, result.returncode)
-        self.assertIn("frozen agent configuration changed", result.stderr)
-        self.assertIn("src/AGENTS.md", result.stderr)
-
-    def test_sync_frozen_rejects_removed_nested_orphan(self) -> None:
-        (self.project / "apm.lock.yaml").touch()
-        orphan = self.project / "src/AGENTS.md"
-        orphan.parent.mkdir(parents=True, exist_ok=True)
-        orphan.write_text("generated before source removal\n")
-        self.initialize_git()
-        self.env["FAKE_APM_ORPHAN_PATH"] = str(orphan)
-
-        result = self.run_task("agent:sync", "--frozen")
-
-        self.assertEqual(1, result.returncode)
-        self.assertIn("frozen agent configuration changed", result.stderr)
-        self.assertIn("src/AGENTS.md", result.stderr)
+        self.assertEqual(0, result.returncode, result.stderr)
 
     def test_sync_rejects_unknown_or_combined_modes_without_running_apm(self) -> None:
         for arguments in (("--unknown",), ("--refresh", "--frozen")):
@@ -267,25 +267,9 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(f"{self.bin}/codex --help", self.commands()[0])
 
-    def test_check_agents_runs_the_frozen_sync_once_locked(self) -> None:
-        (self.bin / "mise").symlink_to(MISE)
-
-        before = self.run_task("check:agents")
-        self.assertEqual(0, before.returncode, before.stderr)
-        self.assertIn("no apm.lock.yaml yet", before.stderr)
-        self.assertEqual([], self.commands())
-
-        (self.project / "apm.lock.yaml").touch()
-        self.initialize_git()
-        locked = self.run_task("check:agents")
-        self.assertEqual(0, locked.returncode, locked.stderr)
-        self.assertEqual(f"{self.bin}/apm install --frozen --target claude,codex", self.commands()[0])
-
-    def use_vendored_project(self) -> None:
-        self.project = render(agent_layer_mode="vendored", include_fnox=False)
+    def use_project_without_fnox(self) -> None:
+        self.project = render(include_fnox=False)
         self.env["MISE_TRUSTED_CONFIG_PATHS"] = str(self.project)
-        # agent:sync runs agent:intake -- --check through mise.
-        (self.bin / "mise").symlink_to(MISE)
 
     def drift(self, *paths: str) -> None:
         """A lock whose recorded hash of each path is the pack's copy, so the file on disk differs from it.
@@ -299,23 +283,8 @@ class AgentMiseTasksTest(unittest.TestCase):
             + "".join(f"    {path}: sha256:{pristine}\n" for path in paths)
         )
 
-    def test_vendored_sync_installs_and_prunes_without_compiling(self) -> None:
-        self.use_vendored_project()
-
-        result = self.run_task("agent:sync")
-
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(
-            [
-                f"{self.bin}/apm install --target claude,codex",
-                f"{self.bin}/apm prune",
-                f"{self.bin}/apm audit --ci --no-policy --no-drift",
-            ],
-            self.commands(),
-        )
-
-    def test_vendored_sync_refuses_over_a_drifted_file_naming_it_and_intake(self) -> None:
-        self.use_vendored_project()
+    def test_sync_refuses_over_a_drifted_file_naming_it_and_intake(self) -> None:
+        self.use_project_without_fnox()
         self.drift(".claude/skills/wayfinder/SKILL.md")
 
         for arguments in ((), ("--refresh",), ("--frozen",)):
@@ -329,8 +298,8 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertIn("mise run agent:intake", result.stderr)
                 self.assertEqual([], self.commands())
 
-    def test_vendored_sync_refuses_while_a_patch_is_unresolved(self) -> None:
-        self.use_vendored_project()
+    def test_sync_refuses_while_a_patch_is_unresolved(self) -> None:
+        self.use_project_without_fnox()
         path = ".claude/skills/wayfinder/SKILL.md"
         self.drift(path)
         skill = self.project / path
@@ -356,8 +325,8 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertIn(f"{self.bin}/apm install --target claude,codex", self.commands())
         self.assertFalse((self.project / ".agent-intake").exists())
 
-    def test_vendored_sync_refuses_an_edit_made_after_intake(self) -> None:
-        self.use_vendored_project()
+    def test_sync_refuses_an_edit_made_after_intake(self) -> None:
+        self.use_project_without_fnox()
         path = ".claude/skills/wayfinder/SKILL.md"
         self.drift(path)
         skill = self.project / path
@@ -373,7 +342,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertIn(f"{path} differs from the pack's copy", result.stderr)
 
     def test_intake_refuses_a_lock_without_the_hash_its_drift_check_needs(self) -> None:
-        self.use_vendored_project()
+        self.use_project_without_fnox()
         path = ".claude/skills/wayfinder/SKILL.md"
         self.drift(path)
         lock = self.project / "apm.lock.yaml"
@@ -391,7 +360,7 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertEqual([], self.commands())
 
     def test_intake_refuses_a_lock_hash_line_it_cannot_read(self) -> None:
-        self.use_vendored_project()
+        self.use_project_without_fnox()
         self.drift(".claude/skills/wayfinder/SKILL.md")
         lock = self.project / "apm.lock.yaml"
         lock.write_text(lock.read_text().replace("sha256:", "md5:"))
@@ -417,8 +386,8 @@ class AgentMiseTasksTest(unittest.TestCase):
         (self.project / ".agent-intake/intaken").write_text(f"{hashlib.sha256(edit).hexdigest()}  {path}\n")
         return skill
 
-    def test_vendored_sync_refuses_to_remove_a_dropped_file_edited_again(self) -> None:
-        self.use_vendored_project()
+    def test_sync_refuses_to_remove_a_dropped_file_edited_again(self) -> None:
+        self.use_project_without_fnox()
         skill = self.dropped_edit(b"edited\n", b"edited again\n")
 
         result = self.run_task("agent:sync")
@@ -428,8 +397,8 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(b"edited again\n", skill.read_bytes())
         self.assertNotIn(f"{self.bin}/apm install --target claude,codex", self.commands())
 
-    def test_vendored_sync_keeps_the_intake_state_until_its_audit_passes(self) -> None:
-        self.use_vendored_project()
+    def test_sync_keeps_the_intake_state_until_its_audit_passes(self) -> None:
+        self.use_project_without_fnox()
         skill = self.dropped_edit(b"edited\n", b"edited\n")
         self.env["FAKE_APM_AUDIT_EXIT"] = "1"
 
@@ -445,8 +414,8 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(0, synced.returncode, synced.stderr)
         self.assertFalse((self.project / ".agent-intake").exists())
 
-    def test_vendored_sync_removes_nothing_for_a_ledger_path_outside_the_deployed_skills(self) -> None:
-        self.use_vendored_project()
+    def test_sync_removes_nothing_for_a_ledger_path_outside_the_deployed_skills(self) -> None:
+        self.use_project_without_fnox()
         dropped = self.dropped_edit(b"keep\n", b"keep\n")  # a valid removal, held back by the bad one
         outside = Path(tempfile.mkdtemp(prefix="agent-intake-outside-"))
         skills = self.project / ".claude/skills"
@@ -496,7 +465,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         return path, skill
 
     def test_intake_refresh_puts_the_edits_back_when_the_update_fails_after_deploying(self) -> None:
-        self.use_vendored_project()
+        self.use_project_without_fnox()
         path, skill = self.edited_skill()
         self.env["FAKE_APM_UPDATE_EXIT"] = "7"
 
@@ -509,7 +478,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertIn(f"{path} differs from the pack's copy", self.run_task("agent:sync").stderr)
 
     def test_intake_refresh_puts_the_edits_back_over_the_release_it_deployed(self) -> None:
-        self.use_vendored_project()
+        self.use_project_without_fnox()
         path, skill = self.edited_skill()
 
         result = self.run_task("agent:intake", "--refresh")
@@ -529,7 +498,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         return saved
 
     def test_intake_refresh_keeps_the_edits_on_disk_through_an_interrupted_update(self) -> None:
-        self.use_vendored_project()
+        self.use_project_without_fnox()
         path, skill = self.edited_skill()
         kept = self.project / ".agent-intake" / f"{path}.saved"
         saved = self.interrupted_refresh()
@@ -567,7 +536,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertFalse(saved.exists())
 
     def test_intake_keeps_an_edit_made_after_an_interrupted_refresh_beside_the_saved_one(self) -> None:
-        self.use_vendored_project()
+        self.use_project_without_fnox()
         path, skill = self.edited_skill()
         kept = self.project / ".agent-intake" / f"{path}.saved"
         saved = self.interrupted_refresh()
@@ -591,7 +560,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertFalse(saved.exists())
 
     def test_intake_names_how_to_keep_a_saved_deletion_after_an_interrupted_refresh(self) -> None:
-        self.use_vendored_project()
+        self.use_project_without_fnox()
         path, skill = self.edited_skill()
         skill.unlink()  # the edit is a deletion
         kept = self.project / ".agent-intake" / f"{path}.saved"
@@ -647,6 +616,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         )
         gh.chmod(0o755)
         renovate = self.bin / "mise"  # the task runs Renovate through `mise exec`
+        renovate.unlink()  # setUp's link to the real mise: writing through it would overwrite mise itself
         renovate.write_text('#!/bin/sh\nenv | grep ^RENOVATE_ | grep -v TOKEN | sort > "$COMMAND_LOG.env"\necho "$@" >> "$COMMAND_LOG"\n'
                             'case "$*" in *config-validator*) exit "${VALIDATOR_EXIT:-0}" ;; esac\n')
         renovate.chmod(0o755)
@@ -675,7 +645,6 @@ class AgentMiseTasksTest(unittest.TestCase):
     def test_check_unit_measures_changed_lines_against_the_commit_ci_passes(self) -> None:
         for name in ("uv",):
             fake_executable(self.bin, name)
-        (self.bin / "mise").symlink_to(MISE)
         self.initialize_git()
         base = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.project, check=True, capture_output=True, text=True
@@ -945,7 +914,6 @@ class AgentMiseTasksTest(unittest.TestCase):
 
     def ci_parts_repo(self) -> str:
         """The project as a git repo with mise and a python3 that has tomllib on PATH; the first commit's SHA."""
-        (self.bin / "mise").symlink_to(MISE)
         (self.bin / "python3").symlink_to(sys.executable)  # macOS's /usr/bin/python3 3.9 has no tomllib
         self.initialize_git()
         return self.git("rev-parse", "HEAD")
@@ -981,7 +949,7 @@ class AgentMiseTasksTest(unittest.TestCase):
     def test_ci_parts_runs_every_part_without_a_base_it_can_compare_with(self) -> None:
         output = self.bin / "github-output"
         self.env["GITHUB_OUTPUT"] = str(output)
-        everything = ["check:agents", "check:lint", "check:secrets", "check:unit"]
+        everything = ["check:lint", "check:secrets", "check:unit"]
         self.ci_parts_repo()
         self.change_from("HEAD", {"README.md": "# changed\n"})
 
@@ -993,7 +961,7 @@ class AgentMiseTasksTest(unittest.TestCase):
     def test_ci_parts_selects_parts_by_the_files_changed_since_the_merge_base(self) -> None:
         (self.project / "uv.lock").write_text(self.PYTHON_LOCK)
         base = self.ci_parts_repo()
-        everything = ["check:agents", "check:lint", "check:secrets", "check:unit"]
+        everything = ["check:lint", "check:secrets", "check:unit"]
         prose = ["check:lint", "check:secrets"]
         module = (self.project / "src/agent_layer_test/__init__.py").read_text()
         self.assertTrue(module)  # git detects a rename only of a file with content
@@ -1012,7 +980,7 @@ class AgentMiseTasksTest(unittest.TestCase):
             ("a file moved out of src into docs", {"src/agent_layer_test/__init__.py": None,
                                                    "docs/moved.py": module}, everything),
             ("docs only", {"docs/notes.md": "notes\n", "docs/diagram.svg": "<svg/>\n"}, prose),
-            ("a nested Markdown file", {"src/agent_layer_test/NOTES.md": "notes\n"}, ["check:agents", *prose]),
+            ("a nested Markdown file", {"src/agent_layer_test/NOTES.md": "notes\n"}, prose),
             ("version and another key", {**bump, "pyproject.toml": bump["pyproject.toml"].replace(
                 'description = "', 'description = "Now ')}, everything),
             ("version of a dependency", {"uv.lock": self.PYTHON_LOCK.replace('"9.1.0"', '"9.2.0"')}, everything),
@@ -1051,7 +1019,7 @@ class AgentMiseTasksTest(unittest.TestCase):
 
         bump = {"package.json": self.edit("package.json", '"version": "0.1.0"', '"version": "0.2.0"'),
                 "package-lock.json": locked(**{"version": "0.2.0", "root//version": "0.2.0"})}
-        everything = ["check:agents", "check:lint", "check:secrets", "check:unit"]
+        everything = ["check:lint", "check:secrets", "check:unit"]
         for name, edits, expected in (
             ("version bump", bump, ["check:lint", "check:secrets"]),
             ("a dependency's version", {**bump, "package-lock.json": locked(
@@ -1069,17 +1037,17 @@ class AgentMiseTasksTest(unittest.TestCase):
         (self.project / ".github/check-paths.yml").write_text(
             "# a comment\n"
             '"check:unit":\n  - "src/**"\n  - mise.toml # a plain path\n  - "!src/**/*.md"\n'
-            "check:agents:\n  - '*.toml'\n"
+            "check:secrets:\n  - '*.toml'\n"
         )
         base = self.ci_parts_repo()
         for name, edits, expected in (
-            ("dir/** matches below it", {"src/a/b/c.py": "x\n"}, ["check:lint", "check:secrets", "check:unit"]),
-            ("! excludes what a glob matched", {"src/a/NOTES.md": "x\n"}, ["check:lint", "check:secrets"]),
+            ("dir/** matches below it", {"src/a/b/c.py": "x\n"}, ["check:lint", "check:unit"]),
+            ("! excludes what a glob matched", {"src/a/NOTES.md": "x\n"}, ["check:lint"]),
             ("a plain path", {"mise.toml": self.edit("mise.toml", "[tasks", "# edited\n[tasks")},
-             ["check:agents", "check:lint", "check:secrets", "check:unit"]),
-            ("* stays within one folder", {"sub/x.toml": "x = 1\n"}, ["check:lint", "check:secrets"]),
-            ("* at the top", {"x.toml": "x = 1\n"}, ["check:agents", "check:lint", "check:secrets"]),
-            ("nothing changed", {}, ["check:lint", "check:secrets"]),
+             ["check:lint", "check:secrets", "check:unit"]),
+            ("* stays within one folder", {"sub/x.toml": "x = 1\n"}, ["check:lint"]),
+            ("* at the top", {"x.toml": "x = 1\n"}, ["check:lint", "check:secrets"]),
+            ("nothing changed", {}, ["check:lint"]),
         ):
             with self.subTest(name):
                 self.change_from(base, edits)
@@ -1090,9 +1058,9 @@ class AgentMiseTasksTest(unittest.TestCase):
         base = self.ci_parts_repo()
 
         for name, edits, expected in (
-            ("a source file", {"src/a.py": "x = 1\n"}, ["check:agents", "check:lint", "check:secrets", "check:unit"]),
+            ("a source file", {"src/a.py": "x = 1\n"}, ["check:lint", "check:secrets", "check:unit"]),
             ("an excluded Markdown file under src", {"src/notes.md": "x\n"},
-             ["check:agents", "check:lint", "check:secrets"]),
+             ["check:lint", "check:secrets"]),
         ):
             with self.subTest(name):
                 self.change_from(base, edits)
@@ -1116,13 +1084,12 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertIn("check-paths.yml:1:", result.stderr)
 
     def test_ci_parts_on_a_push_the_merge_queue_tested_lists_no_part(self) -> None:
-        (self.bin / "mise").symlink_to(MISE)
         gh = self.bin / "gh"
         gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$COMMAND_LOG"\n[ -n "$GH_COUNT" ] || exit 1\necho "$GH_COUNT"\n')
         gh.chmod(0o755)
         self.env.update({"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "abc",
                          "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/ci.yml@refs/heads/main"})
-        everything = ["check:agents", "check:lint", "check:secrets", "check:unit"]
+        everything = ["check:lint", "check:secrets", "check:unit"]
         # A wrong skip leaves main untested, so anything but a found run, the lookup failing included, runs every part.
         for event, count, expected in (("push", "1", []), ("push", "0", everything), ("push", "", everything),
                                        ("push", "null", everything), ("push", "false", everything),
@@ -1139,7 +1106,6 @@ class AgentMiseTasksTest(unittest.TestCase):
         )
 
     def test_ci_parts_in_a_monorepo_root_lists_the_roots_own_parts_by_their_bare_names(self) -> None:
-        (self.bin / "mise").symlink_to(MISE)
         config = self.project / "mise.toml"
         config.write_text("monorepo_root = true\n" + config.read_text() + '\n[monorepo]\nconfig_roots = ["sub"]\n')
         (self.project / "sub").mkdir()
@@ -1148,7 +1114,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         result = self.run_task("ci:parts")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(["check:agents", "check:lint", "check:secrets", "check:unit"], json.loads(result.stdout))
+        self.assertEqual(["check:lint", "check:secrets", "check:unit"], json.loads(result.stdout))
 
     def test_lint_json_skips_the_paths_lint_json_skip_names(self) -> None:
         fake_executable(self.bin, "check-json")
@@ -1191,7 +1157,6 @@ class AgentMiseTasksTest(unittest.TestCase):
         return result, json.loads(state.read_text())
 
     def test_ci_approvals_posts_the_merge_result_as_the_loop_approvals_status(self) -> None:
-        (self.bin / "mise").symlink_to(MISE)
         for code, state, exit_code in ((0, "success", 0), (3, "pending", 0), (2, "failure", 1)):
             with self.subTest(code=code):
                 (self.bin / "github.json").unlink(missing_ok=True)
@@ -1207,7 +1172,6 @@ class AgentMiseTasksTest(unittest.TestCase):
 
     def test_ci_approvals_never_merges_a_green_pr(self) -> None:
         # loop:land gates every landable PR as one batch under a lock; a merge here would skip that gate.
-        (self.bin / "mise").symlink_to(MISE)
         for auto in (True, False):
             with self.subTest(allow_auto_merge=auto):
                 self.fake_github(pr=["abc123", "false", "owner"], allow_auto_merge=auto)
@@ -1234,7 +1198,6 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual("land 7 --wait", waited.stdout.strip())
 
     def test_ci_approvals_on_a_push_removes_the_merge_approval_first(self) -> None:
-        (self.bin / "mise").symlink_to(MISE)
         for label_delete, code, states in ((None, 0, ["pending"]), ("404", 0, ["pending"]), ("403", 1, ["failure"])):
             with self.subTest(label_delete=label_delete):
                 self.fake_github(pr=["abc123", "false", "owner"], label_delete=label_delete)
@@ -1247,7 +1210,6 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertIn("HTTP 403", result.stderr)
 
     def test_ci_approvals_passes_dependabot_and_skips_a_draft_and_a_queue_commit_only_with_the_queue(self) -> None:
-        (self.bin / "mise").symlink_to(MISE)
         _, unqueued = self.approvals_run(2, EVENT="merge_group", QUEUE_HEAD="q1", PR="")
         self.assertEqual([], unqueued["statuses"])  # without the queue no merge_group run reaches here
 

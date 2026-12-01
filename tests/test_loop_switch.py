@@ -24,7 +24,7 @@ LOOP_TEXT = re.compile(r"engineering[- ]loop|gatekeeper|approvals|\bloop:|loop\.
 # The files the loop owns: nothing of these paths is in a project made with the loop off.
 LOOP_PATHS = (
     "docs/agents", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
-    ".github/workflows/loop-ci.yml", ".mise", ".apm/instructions/loop.instructions.md",
+    ".github/workflows/loop-ci.yml", ".mise",
 )
 # scripts/gate-slot is the host gate every project has; it honors the loop's slot variable when the loop sets it.
 NOT_SCANNED = {".copier-answers.yml", "scripts/gate-slot", "Scripts/gate-slot", "gradlew"}
@@ -186,8 +186,7 @@ class LoopSwitchTest(unittest.TestCase):
 class MigrationTest(unittest.TestCase):
     """A project made from the template before this change moves with one plain copier update."""
 
-    NEW = {".github/workflows/loop-ci.yml", ".mise/conf.d/loop.toml", ".apm/instructions/loop.instructions.md",
-           ".github/rulesets/loop-merge-queue.json"}
+    NEW = {".github/workflows/loop-ci.yml", ".mise/conf.d/loop.toml", ".github/rulesets/loop-merge-queue.json"}
     MOVED = ".github/rulesets/main.json"  # the loop's ruleset before #172: copier removes it on update
 
     def setUp(self) -> None:
@@ -201,7 +200,7 @@ class MigrationTest(unittest.TestCase):
         subprocess.run(["tar", "x", "-C", str(old)], input=archive, check=True)
         self.template = publish(old, self.dir / "template", "v0.14.2")
 
-    def migrate(self, own_ruleset: str | None = None, **answers: str) -> tuple[Path, Path]:
+    def migrate(self, own: dict[str, str] | None = None, **answers: str) -> tuple[Path, Path]:
         """A project from the old release, then the template moved to this tree and one plain update."""
         project = self.dir / "project"
         copier("copy", "--trust", "--defaults", "--skip-tasks", "-d", "project_name=migrate", "-d", "project_type=software/python",
@@ -210,9 +209,10 @@ class MigrationTest(unittest.TestCase):
         commit(project, "generated from the old release")
         old_project = self.dir / "as-generated"
         shutil.copytree(project, old_project, ignore=IGNORE)
-        if own_ruleset is not None:
-            (project / self.MOVED).write_text(own_ruleset)
-            commit(project, "our own main ruleset")
+        if own:
+            for name, text in own.items():
+                (project / name).write_text(text)
+            commit(project, "our own edits")
         for entry in self.template.iterdir():
             if entry.name != ".git":
                 shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
@@ -251,9 +251,23 @@ class MigrationTest(unittest.TestCase):
     def test_a_main_ruleset_the_project_made_its_own_stays(self) -> None:
         """#172: a main.json whose content is the project's, not the loop's, survives the update."""
         own = json.dumps({"name": "own-main", "target": "branch", "rules": []})
-        _, project = self.migrate(own_ruleset=own)
+        _, project = self.migrate(own={self.MOVED: own})
         self.assertEqual(own, (project / self.MOVED).read_text())
         self.assertTrue((project / ".github/rulesets/loop-merge-queue.json").exists())
+
+    def test_a_compiled_project_keeps_its_apm_instructions_and_drops_the_mode(self) -> None:
+        """#182: agent_layer_mode=compiled is gone; the update keeps the project's .apm/instructions."""
+        instructions = ".apm/instructions/project.instructions.md"
+        own = "---\napplyTo: \"**\"\n---\n\nOur own instruction.\n"
+        old, project = self.migrate(own={instructions: own})
+        self.assertIn("agent_layer_mode: compiled", (old / ".copier-answers.yml").read_text())
+        self.assertEqual(own, (project / instructions).read_text())
+        self.assertFalse((project / ".apm/instructions.own").exists())
+        self.assertNotIn("agent_layer_mode", yaml.safe_load((project / ".copier-answers.yml").read_text()))
+        mise = (project / "mise.toml").read_text()
+        self.assertNotIn("check:agents", mise)
+        self.assertIn('[tasks."agent:intake"]', mise)
+        self.assertIn("`CLAUDE.md`", (project / "AGENTS.md").read_text())
 
     def test_a_loop_off_project_stays_off(self) -> None:
         old, project = self.migrate(engineering_loop="false")

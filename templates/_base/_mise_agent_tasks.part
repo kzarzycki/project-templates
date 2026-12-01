@@ -4,14 +4,8 @@ python = "3.14"
 {% endif -%}
 {% if include_agent_layer -%}
 {% set apm_version = "0.33.0" %}
-{% set vendored = agent_layer_mode == "vendored" -%}
-{# The files sync writes; in vendored mode the root CLAUDE.md and AGENTS.md are the project's. -#}
-{% set frozen_paths -%}
-{% if vendored %}apm.yml apm.lock.yaml .agents .claude .codex{% else %}\
-    apm.yml apm.lock.yaml .apm AGENTS.md CLAUDE.md \
-    ':(glob)**/AGENTS.md' ':(glob)**/CLAUDE.md' \
-    .agents .claude .codex .github/instructions{% endif %}
-{%- endset -%}
+{# The files sync writes; the root CLAUDE.md and AGENTS.md are the project's. -#}
+{% set frozen_paths = "apm.yml apm.lock.yaml .agents .claude .codex" -%}
 "github:microsoft/apm" = "{{ apm_version }}"
 {% endif -%}
 {% if include_agent_layer and include_fnox -%}
@@ -62,11 +56,9 @@ if [ -z "$agent_targets" ]; then
   echo "error: apm.yml must activate at least one coding agent target" >&2
   exit 2
 fi
-{% if vendored -%}
 # The deployed skills are committed files anyone may edit: an install would silently revert an
 # edit, so sync refuses until agent:intake has taken each one in.
 mise run --skip-tools agent:intake -- --check
-{% endif -%}
 if [ "$mode" = frozen ]; then
   frozen_changes="$(git status --porcelain=v1 --untracked-files=all -- {{ frozen_paths }})"
   if [ -n "$frozen_changes" ]; then
@@ -85,12 +77,7 @@ case "$mode" in
     ;;
   frozen) apm install --frozen --target "$agent_targets" ;;
 esac
-{% if vendored -%}
 apm prune
-{% else -%}
-apm compile --clean
-apm compile --validate
-{% endif -%}
 # The audit's drift check replays the install into a scratch dir and diffs it against the working
 # tree. Only frozen mode needs that (a committed tree against the lock); after an install this task
 # just ran, it would compare the install with itself and cost about half the audit.
@@ -114,13 +101,10 @@ if [ "$mode" = frozen ]; then
     exit 1
   fi
 fi
-{% if vendored -%}
 # Every edit was ported or dropped and sync converged: the intake state goes only now, so a failed
 # sync keeps it.
 rm -rf .agent-intake
-{% endif -%}
 """
-{% if vendored -%}
 
 [tasks."agent:intake"]
 description = "Turns each local edit of a deployed skill file into a patch against the pack's copy, to port into the pack or drop."
@@ -432,7 +416,7 @@ else:
 report()
 PY
 """
-{% endif %}
+
 # Launcher tasks are coding-agent-specific. Add one only when the coding agent
 # has a stable CLI.
 [tasks."agent:claude"]
