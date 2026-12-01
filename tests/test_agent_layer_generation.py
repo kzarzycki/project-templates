@@ -1608,6 +1608,26 @@ class AgentLayerGenerationTest(unittest.TestCase):
                             self.assertTrue(evaluate(condition, entry(branch)))
                             self.assertFalse(evaluate(condition, entry(other)))
 
+    def test_approvals_acts_on_a_relay_that_ran_and_on_ci_only_for_a_pr_into_the_default_branch(self) -> None:
+        # #187: a relay run whose job skipped (a review on a release PR) still completes and fires workflow_run.
+        for include_ci in (True, False):
+            for branch, other in (("main", "dev"), ("dev", "main")):
+                with self.subTest(include_ci=include_ci, default_branch=branch):
+                    approvals = yaml.safe_load((render(include_ci=include_ci, default_branch=branch) / ".github/workflows/approvals.yml").read_text())
+                    condition = approvals["jobs"]["approvals"]["if"]
+                    completed = lambda name, event, conclusion, base: {"event_name": "workflow_run", "event": {"workflow_run": {
+                        "name": name, "event": event, "conclusion": conclusion, "pull_requests": [{"number": 17, "base": {"ref": base}}]}}}
+                    self.assertTrue(evaluate(condition, completed("Approvals relay", "pull_request_review", "success", branch)))
+                    self.assertFalse(evaluate(condition, completed("Approvals relay", "pull_request_review", "skipped", other)))
+                    self.assertFalse(evaluate(condition, completed("Approvals relay", "pull_request_review", "cancelled", branch)))
+                    if include_ci:
+                        # CI's completion counts whatever its conclusion (a red check is news too), but only for the loop's PRs.
+                        for conclusion in ("success", "failure"):
+                            self.assertTrue(evaluate(condition, completed("CI", "pull_request", conclusion, branch)))
+                        self.assertFalse(evaluate(condition, completed("CI", "pull_request", "success", other)))
+                        fork = {"event_name": "workflow_run", "event": {"workflow_run": {"name": "CI", "event": "pull_request", "conclusion": "success", "pull_requests": []}}}
+                        self.assertFalse(evaluate(condition, fork))  # no PR in the payload: ci:approvals had nothing to post anyway
+
     def test_merge_queue_true_alone_renders_the_queue_rule_and_merge_group_triggers(self) -> None:
         # The default has no queue; answering true renders the queue rule and its triggers.
         default, queue = render(), render(merge_queue=True)
@@ -1735,7 +1755,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         events = {
             "local-ci record": ({"event_name": "issue_comment", "event": {"issue": {"number": 17, "pull_request": {"url": "x"}}, "comment": {"body": "Local check passed\nHead: abc"}}}, True),
             "label": ({"event_name": "pull_request_target", "actor": "owner", "event": {"pull_request": pr}}, True),
-            "review": ({"event_name": "workflow_run", "event": {"workflow_run": {"event": "pull_request_review", "name": "Approvals relay", "pull_requests": [pr]}}}, True),
+            "review": ({"event_name": "workflow_run", "event": {"workflow_run": {"event": "pull_request_review", "name": "Approvals relay", "conclusion": "success", "pull_requests": [pr]}}}, True),
             "other comment": ({"event_name": "issue_comment", "event": {"issue": {"number": 17, "pull_request": {"url": "x"}}, "comment": {"body": "Thanks, checking this now"}}}, False),
             "draft label": ({"event_name": "pull_request_target", "actor": "owner", "event": {"pull_request": {"number": 17, "draft": True}}}, False),
             "dependabot label": ({"event_name": "pull_request_target", "actor": "dependabot[bot]", "event": {"pull_request": pr}}, False),
@@ -2040,7 +2060,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         pr = {"number": 17, "draft": False}
         events = {
             "label": ({"event_name": "pull_request_target", "actor": "owner", "event": {"pull_request": pr}}, True),
-            "review": ({"event_name": "workflow_run", "event": {"workflow_run": {"event": "pull_request_review", "name": "Approvals relay", "pull_requests": [pr]}}}, True),
+            "review": ({"event_name": "workflow_run", "event": {"workflow_run": {"event": "pull_request_review", "name": "Approvals relay", "conclusion": "success", "pull_requests": [pr]}}}, True),
             "draft label": ({"event_name": "pull_request_target", "actor": "owner", "event": {"pull_request": {"number": 17, "draft": True}}}, False),
             "dependabot label": ({"event_name": "pull_request_target", "actor": "dependabot[bot]", "event": {"pull_request": pr}}, False),
             "push run": ({"event_name": "workflow_run", "event": {"pull_request": pr, "workflow_run": {"event": "push"}}}, False),
@@ -2050,12 +2070,12 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 self.assertEqual(runs, bool(evaluate(job["if"], github)))
                 group = evaluate(approvals["concurrency"]["group"], {**github, "run_id": name})
                 self.assertEqual("approvals-17" if runs else f"approvals-skipped-{name}", group)
-        ci_completion = {"event_name": "workflow_run", "event": {"workflow_run": {"event": "pull_request", "name": "CI"}}}
+        ci_completion = {"event_name": "workflow_run", "event": {"workflow_run": {"event": "pull_request", "name": "CI", "conclusion": "success", "pull_requests": [{"number": 17, "base": {"ref": "main"}}]}}}
         queue_ci = {"event_name": "workflow_run", "event": {"workflow_run": {"event": "merge_group", "name": "CI"}}}
         self.assertFalse(evaluate(job["if"], queue_ci))  # the queue's own CI run posts nothing; the relay's does
         self.assertTrue(evaluate(job["if"], ci_completion))
         # Two queue entries have no PR; each gets a group of its own, so one never cancels the other's status.
-        queued = lambda sha: {"event_name": "workflow_run", "sha": "main-sha", "event": {"workflow_run": {"event": "merge_group", "name": "Approvals relay", "head_sha": sha}}}
+        queued = lambda sha: {"event_name": "workflow_run", "sha": "main-sha", "event": {"workflow_run": {"event": "merge_group", "name": "Approvals relay", "conclusion": "success", "head_sha": sha}}}
         self.assertTrue(evaluate(job["if"], queued("q1")))
         self.assertNotEqual(evaluate(approvals["concurrency"]["group"], queued("q1")), evaluate(approvals["concurrency"]["group"], queued("q2")))
         self.assertIn("github.event.workflow_run.pull_requests[0].number", approvals["concurrency"]["group"])
@@ -2538,8 +2558,8 @@ class PackVersionOwnershipTest(unittest.TestCase):
     def test_a_next_pin_moves_renovate_to_the_packs_next_preset_and_a_stable_pin_leaves_the_line_alone(self) -> None:
         # #187: the stable preset's pattern matches no `-next` ref, so a -next pin under it never gets a bump.
         stable, next_ = "github>kzarzycki/agent-skills//renovate/stable", "github>kzarzycki/agent-skills//renovate/next"
-        preset = lambda project: subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "preset"], cwd=project,
-                                                capture_output=True, text=True, check=True)
+        preset = lambda project: subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "preset", "kzarzycki/agent-skills/engineering"],
+                                                cwd=project, capture_output=True, text=True, check=True)
         extends = lambda project: json.loads((project / "renovate.json").read_text())["extends"]
 
         on_next = render(include_mise=True, include_agent_layer=True, engineering_capability_ref="engineering-v0.36.6-next")
@@ -2558,6 +2578,19 @@ class PackVersionOwnershipTest(unittest.TestCase):
         renovate.write_text(renovate.read_text().replace(stable, next_))
         preset(on_stable)
         self.assertIn(next_, extends(on_stable))
+
+    def test_another_packages_next_pin_leaves_a_stable_pack_on_the_stable_preset(self) -> None:
+        # The preset follows the pack's own pin, the ref directly under its `- git:` line, not any ref in apm.yml.
+        project = render(include_mise=True, include_agent_layer=True, engineering_capability_ref="engineering-v0.36.2")
+        manifest = project / "apm.yml"
+        pack = "    - git: kzarzycki/agent-skills/engineering\n      ref: engineering-v0.36.2\n"
+        self.assertIn(pack, manifest.read_text())
+        manifest.write_text(manifest.read_text().replace(pack, pack + "    - git: example/tools/linting\n      ref: linting-v1.2.0-next\n"))
+        subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "preset", "kzarzycki/agent-skills/engineering"], cwd=project,
+                       capture_output=True, text=True, check=True)
+        extends = json.loads((project / "renovate.json").read_text())["extends"]
+        self.assertIn("github>kzarzycki/agent-skills//renovate/stable", extends)
+        self.assertNotIn("github>kzarzycki/agent-skills//renovate/next", extends)
 
     def test_an_update_moves_a_next_pinned_projects_preset_after_the_merge(self) -> None:
         # Copier runs its tasks on the fresh render, before the project's own apm.yml is back, so the step is a migration.
@@ -2578,7 +2611,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
 
     def test_post_gen_follows_the_pins_preset_on_copy(self) -> None:
         lines = (ROOT / "_post_gen.sh").read_text().splitlines()
-        self.assertIn('[ "$operation" = update ] || bash "$(dirname "$0")/_pack_pin.sh" preset || true', lines)
+        self.assertIn('[ "$operation" = update ] || bash "$(dirname "$0")/_pack_pin.sh" preset kzarzycki/agent-skills/engineering || true', lines)
 
     def test_post_gen_runs_the_first_pin(self) -> None:
         post_gen = (ROOT / "_post_gen.sh").read_text()

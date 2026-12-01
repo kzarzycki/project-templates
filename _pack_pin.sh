@@ -15,9 +15,10 @@
 #                             restore (after the merge) the ref is read back from apm.yml as the project last
 #                                     committed it. A pack entry that is not the plain two-line form is left
 #                                     alone. Idempotent.
-#   preset                  renovate.json follows the pins' release line: a `-next` ref in apm.yml moves the pack's
-#                           preset from renovate/stable to renovate/next, since the stable preset's pattern matches no
-#                           `-next` ref and Renovate would never propose its bumps. A stable ref leaves the line alone:
+#   preset <pack>           renovate.json follows the pack pin's release line: a `-next` ref directly under the pack's
+#                           `- git: <pack>` line moves the preset from renovate/stable to renovate/next, since the stable
+#                           preset's pattern matches no `-next` ref and Renovate would never propose its bumps. Another
+#                           package's ref doesn't count. A stable ref leaves the line alone:
 #                           following next from a stable pin is the project's choice (README). Called by _post_gen.sh
 #                           on copy, and by a copier migration after every update's merge: copier runs its tasks on
 #                           the fresh render before it puts the project's own changes back, so only a migration sees
@@ -43,19 +44,24 @@ if [ "$mode" = first ]; then
   exit 0
 fi
 
-if [ "$mode" = preset ]; then
-  [ -f renovate.json ] || exit 0
-  grep -Eq '^ +ref: *[A-Za-z0-9_.-]+-v[0-9]+\.[0-9]+\.[0-9]+-next' apm.yml || exit 0
-  grep -q '//renovate/stable"' renovate.json || exit 0
-  sed 's|//renovate/stable"|//renovate/next"|' renovate.json > renovate.json.new
-  mv renovate.json.new renovate.json
-  echo "  → renovate.json follows the pack's next line, as apm.yml's -next pin does"
-  exit 0
-fi
-
 pack="${2:?the pack source}"
+# The ref on the line under `- git: <pack>`, in the apm.yml on stdin; empty when the pack has none.
+pack_ref() {
+  awk -v pack="$pack" '
+    held { if ($0 ~ /^      ref:/) { sub(/^      ref:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit } held = 0 }
+    $0 == "    - git: " pack { held = 1 }
+  '
+}
 
 case "$mode" in
+  preset)
+    [ -f renovate.json ] || exit 0
+    [[ "$(pack_ref < apm.yml)" =~ -v[0-9]+\.[0-9]+\.[0-9]+-next$ ]] || exit 0
+    grep -q '//renovate/stable"' renovate.json || exit 0
+    sed 's|//renovate/stable"|//renovate/next"|' renovate.json > renovate.json.new
+    mv renovate.json.new renovate.json
+    echo "  → renovate.json follows the pack's next line, as its -next pin in apm.yml does"
+    ;;
   strip)
     awk -v pack="$pack" '
       skip { skip = 0; if ($0 ~ /^      ref:/) next }
@@ -67,10 +73,7 @@ case "$mode" in
     git add apm.yml 2>/dev/null || true
     ;;
   restore)
-    ref=$(git show HEAD:apm.yml 2>/dev/null | awk -v pack="$pack" '
-      held { if ($0 ~ /^      ref:/) { sub(/^      ref:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit } held = 0 }
-      $0 == "    - git: " pack { held = 1 }
-    ') || true
+    ref=$(git show HEAD:apm.yml 2>/dev/null | pack_ref) || true
     [ -n "$ref" ] || exit 0
     awk -v pack="$pack" -v ref="$ref" '
       skip { skip = 0; if ($0 ~ /^      ref:/) next }
@@ -79,5 +82,5 @@ case "$mode" in
     ' apm.yml > apm.yml.new
     mv apm.yml.new apm.yml
     ;;
-  *) echo "usage: $0 first|preset|strip|restore <pack>" >&2; exit 2 ;;
+  *) echo "usage: $0 first, or $0 preset|strip|restore <pack>" >&2; exit 2 ;;
 esac
