@@ -164,8 +164,15 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         # The install after the update puts back a skill apm 0.35.0's update leaves out (#88).
         self.assertEqual(
-            [f"{self.bin}/apm update --yes --target claude,codex", f"{self.bin}/apm install --target claude,codex"],
-            self.commands()[:2],
+            [
+                f"{self.bin}/apm update --yes --target claude,codex",
+                f"{self.bin}/apm install --target claude,codex",
+                f"{self.bin}/apm compile --clean",
+                f"{self.bin}/apm compile --validate",
+                f"{self.bin}/apm audit --ci --no-policy --no-drift",
+                f"{self.bin}/fnox check --all --non-interactive --if-missing error",
+            ],
+            self.commands(),
         )
 
     def test_sync_frozen_audits_once_with_the_drift_check(self) -> None:
