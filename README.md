@@ -304,6 +304,9 @@ or text. The loop adds its own files and edits no shared one:
 the skill, since `CLAUDE.md` is yours, unless a developer's personal instructions say `Engineering loop: off` and
 gatekeeper.md allows it),
 `.mise/conf.d/loop.toml` (its mise tasks, including `ci:narrowed`),
+in a Python project `scripts/affected_tests.py` (the pytest selector `test:affected` runs; it reads
+`build_inputs` and `non_product` from gatekeeper.md's `select:` and `test_roots` and `sweeps` from
+`[tool.affected_tests]` in `pyproject.toml`, and its docstring has every rule),
 `.github/workflows/loop-ci.yml` (the narrowed run, the nightly and the `loop-check`
 required check, which the loop's ruleset lists), the approvals workflows and the
 ruleset. CI's own `plan` job calls a `ci:narrowed` task when the project has one. A project that
