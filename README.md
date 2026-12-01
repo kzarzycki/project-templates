@@ -972,7 +972,8 @@ mise run check:all
 - `git grep` prints nothing (and exits 1) once no conflict is left.
 - `git add -u` stages only files git already tracks, so nothing untracked lands in the commit.
 - `mise run setup:dev` installs the dependencies and the git hooks that `--skip-tasks` skipped. `mise run
-  check:all` runs every check CI runs, and passes before the adoption is done.
+  check:all` runs every check CI runs, and passes before the adoption is done. The template's linters now run on
+  the repo's own code too, so expect findings there: a file the formatter would rewrite fails `lint:ruff-format`.
 
 **4. Prove the next update works.**
 
