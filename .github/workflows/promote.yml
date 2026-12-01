@@ -1,0 +1,132 @@
+name: Promote stable
+
+# The newest vX.Y.0-dev.N tag (release-next.yml) becomes the stable vX.Y.0 once every toolchain renders from it and
+# passes its own checks (scripts/promote.py). A red render tags nothing and the run says why. Copier's default
+# `copier copy gh:...` takes the newest stable tag, so this is what keeps that path current. Run it by hand with
+# dry_run to see the decision and run the checks without creating the tag.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run the checks, then print the stable tag instead of creating it"
+        type: boolean
+        default: false
+
+# One promotion at a time, and a run is never cancelled halfway.
+concurrency:
+  group: promote-stable
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      dev: ${{ steps.pick.outputs.dev }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every tag
+          persist-credentials: false
+      - name: Find the dev tag to promote
+        id: pick
+        shell: bash # with pipefail, so a failing script is not hidden by tee
+        run: python3 scripts/promote.py pick | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+
+  # Renders every toolchain from the dev tag and runs the checks the generated CI runs: ci.yml's `generate` job
+  # without its assertions about the current template (tests/test_promote.py keeps the matrix equal to CI's).
+  check:
+    needs: pick
+    if: ${{ needs.pick.outputs.dev != '' }}
+    # apple/xcode's check:all runs its gate script (swift test), which needs Xcode: macOS.
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    # As ci.yml's generate job: ~2x the slowest recent successful run (1.4 min), rounded up.
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false # the run reports every toolchain that is red, not only the first
+      matrix:
+        include:
+          - { type: software/python }
+          - { type: software/node }
+          - { type: software/java }
+          - { type: data/dbt }
+          - { type: authoring/content }
+          - { type: ai/skills }
+          - { type: ai/mcp, language: python }
+          - { type: ai/mcp, language: node }
+          - { type: infra/terraform }
+          - { type: apple/xcode, os: macos-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pick.outputs.dev }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.11.29"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install: false
+      - name: Install copier + pre-commit
+        run: uv tool install copier==9.17.0 && uv tool install pre-commit==4.6.0
+      - name: Generate a ${{ matrix.type }} project from the dev tag
+        env:
+          BOOTSTRAP_TEMPLATE_SRC: ${{ github.workspace }}
+          PROJECT_TYPE: ${{ matrix.type }}
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+          args=(--name ci-proj --type "$PROJECT_TYPE" --dest _out/ci-proj)
+          [ -n "$LANGUAGE" ] && args+=(--language "$LANGUAGE")
+          args+=(include_agent_layer=true include_engineering_workflow=true include_fnox=true)
+          args+=(loop=true)
+          if [ "$PROJECT_TYPE" = "infra/terraform" ]; then
+            mise exec terraform@1.15.8 tflint@0.63.1 -- \
+              skills/bootstrap-project/scripts/bootstrap.sh "${args[@]}"
+          else
+            skills/bootstrap-project/scripts/bootstrap.sh "${args[@]}"
+          fi
+      - name: Run every check the generated CI runs
+        working-directory: _out/ci-proj
+        run: mise run check:all
+
+  promote:
+    needs: [pick, check]
+    # Runs after a red check too: scripts/promote.py then says why nothing is tagged.
+    if: ${{ !cancelled() && needs.pick.outputs.dev != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # creates the tag ref; the tags ruleset blocks moving or deleting one, not creating it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every tag
+          persist-credentials: false
+      # No `ref:`: the default branch's scripts/promote.py runs with contents: write, never the code of the dev tag.
+      - name: Tag the dev tag's commit as stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEV: ${{ needs.pick.outputs.dev }}
+          RESULT: ${{ needs.check.result }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        shell: bash # with pipefail, so a red result's exit 1 is not hidden by tee
+        # DRY_RUN is empty or the one flag, so it is left unquoted to vanish when empty
+        run: python3 scripts/promote.py tag "$DEV" "$RESULT" $DRY_RUN | tee -a "$GITHUB_STEP_SUMMARY"

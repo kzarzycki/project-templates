@@ -16,7 +16,23 @@ This repo is two things at once, read by two consumers that never collide:
 
 ```bash
 uv tool install copier pre-commit
-copier copy --trust gh:your-org/project-templates my-tool \
+curl -fsSLO https://raw.githubusercontent.com/kzarzycki/project-templates/main/new.sh
+sh new.sh my-tool --trust --data project_name=my-tool --data project_type=software/python
+```
+
+`new.sh` asks "stable or dev?" (default stable), finds the newest tag of that line and runs
+`copier copy --vcs-ref <tag>` with it. `--stable` or `--dev` skips the question, for scripts and agents.
+Every other argument goes to `copier copy`. Copier picks the tag before it reads `copier.yml`, so a template
+question cannot choose it, which is why the choice lives in a script.
+
+- **stable** (`vX.Y.Z`): a dev tag that rendered and passed every toolchain's checks. The scheduled
+  `promote.yml` run tags it, nothing by hand.
+- **dev** (`vX.Y.0-dev.N`): every green `main`, tagged by `release-next.yml`.
+
+Plain `copier copy` renders the newest stable tag, so it works without the script:
+
+```bash
+copier copy --trust gh:kzarzycki/project-templates my-tool \
   --data project_name=my-tool --data project_type=software/python
 ```
 
