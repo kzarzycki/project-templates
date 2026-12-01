@@ -20,6 +20,7 @@ ALL = (
     "tests/test_agent_layer_generation.py",  # its render() helper is imported by the other tests
     "tests/test_loop_switch.py",  # publish() and copier() are imported by test_next_tag
     "tests/test_workflow_policy.py",  # load() is imported by test_promote
+    "tests/test_adopt_merge.py",  # its Flow and adopt() are imported by test_existing_files
     "copier.yml", "_post_gen.sh", "templates/", "skills/",
     "README.md", "examples/",  # test_agent_layer_generation asserts on both
 )

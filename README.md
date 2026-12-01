@@ -880,74 +880,128 @@ progress, since a run stopped halfway leaves things half-published.
 
 ## Adopt an existing (pre-template) repo
 
-A repo that predates the template can be brought under management: `copier copy` onto its directory writes
-`.copier-answers.yml` and the governance scaffold. Eight files are the repo's own, and a plain copy would
-replace them (or stop at the first one with "Interactive session required"). `--skip` leaves a file alone when it
-already exists, so name those eight:
+A repo that predates the template adopts it with a git merge: render the template on a branch of its own, merge
+that branch into the repo's, and resolve each file both sides have. From then on the repo is an ordinary Copier
+project, and `copier update` brings in each later template change. No script does this, since every conflict
+needs a decision; point an agent at the commands and the guide below.
+
+Start on the repo's default branch with a clean tree, and git 2.42 or newer (for `git worktree add --orphan`).
+
+**0. Move the PR template to its canonical path.** A repo with its own pull request template
+(`pull_request_template.md` in any case, in the root, `docs/` or `.github/`) moves it to
+`.github/PULL_REQUEST_TEMPLATE.md` first. GitHub uses one template, and on macOS, where file names ignore case, the
+merge would see two different paths, report no conflict, and write the template's file over the repo's.
 
 ```bash
-cd existing-repo
-copier copy --trust gh:your-org/project-templates . \
-  --data project_name=existing-repo --data project_type=software/python \
-  --data include_example=false --data default_branch=main \
-  --skip CLAUDE.md --skip README.md --skip pyproject.toml --skip uv.lock --skip mise.toml \
-  --skip .gitignore --skip .github/workflows/ci.yml --skip .github/PULL_REQUEST_TEMPLATE.md
+git mv .github/pull_request_template.md .github/PULL_REQUEST_TEMPLATE.md
+git commit -m "chore: move the PR template to .github/PULL_REQUEST_TEMPLATE.md"
 ```
 
-- `default_branch` is the branch the loop and CI work on. A dev/main repo answers `dev`.
-- Name each skipped file even if the repo has no such file yet: `--skip` only protects a file that exists, so the
-  template still writes the ones that are missing.
-- The copy installs no git hooks in a repo that already exists, and it leaves the repo's own rulesets
-  alone (the loop's ruleset is `.github/rulesets/loop-merge-queue.json`). Run `mise run setup:dev` to install hooks.
-- An Xcode repo uses `--data project_type=apple/xcode --data gate_script=Scripts/gate.sh`, naming its own gate
-  script: `mise run check` then runs it.
-- A repo that already tracks a pull request template (`pull_request_template.md` in any case, in the root,
-  `docs/` or `.github/`) keeps it: the copy removes the template's own `.github/PULL_REQUEST_TEMPLATE.md`, since
-  on a case-sensitive filesystem both would exist and GitHub shows only one. A template the repo has not
-  committed yet is not seen; commit it first.
-- A tagged release is the default source. To try the newest `-dev.N` tag, add `--vcs-ref <tag>`
-  (see [Following the next stream](#following-the-next-stream)).
-
-Then merge by hand what `--skip` left out, in this order:
-
-1. **Mise tasks.** The loop's tasks are in `.mise/conf.d/loop.toml`, a file of its own that mise reads next to
-   the repo's `mise.toml`, so `mise tasks` lists `loop:approvals`, `loop:land`, `setup:github`, `ci:*` and
-   `test:affected` straight away. They sit on top of the template's own `mise.toml`, and a list of single tasks
-   misses one every time. So merge the whole file: generate a copy of the template without `--skip mise.toml` (into an
-   empty directory), then add its `[tools]` pins, its `[env]` and every `[tasks]` table to the repo's `mise.toml`.
-   Where the repo has a task of the same name, keep the repo's and check the callers below still work. What calls what:
-   - `loop:approvals`, `loop:land` and `setup:github` call `agent:sync`, which runs `apm` and `fnox` (their `[tools]`
-     pins) and installs the engineering pack's `gatekeeper` and `github-tracker` skills; without them these tasks stop
-     with a message. In `agent_layer_mode=vendored`, `agent:sync` also calls `agent:intake`.
-   - `test:affected` runs `check:lint` first, which runs every `lint:*` task. Make `check:lint` run your own linter
-     if you drop those.
-   - `loop-ci.yml` runs `setup:dev` and, in its nightly job, `check:all`. `setup:dev` runs `pre-commit install`, and the
-     pre-push hooks in `.pre-commit-config.yaml` run `test:changed` and `check:secrets`. `check` needs `check:unit`.
-   - `renovate.yml` runs `deps:renovate-weekly` every Monday. Merge it, or delete `renovate.yml` and `renovate.json`.
-2. **Workflows.** `loop-ci.yml`, `approvals.yml`, `approvals_relay.yml` and `renovate.yml` are new files and land as they
-   are (`loop-ci.yml` provides the `loop-check` check). Your `ci.yml` stays yours, with two things to align:
-   - The loop's ruleset requires checks named `check` and `lint` from it, so add jobs with those names to your CI (the
-     template's `ci.yml` has them), or edit the check names in `.github/rulesets/loop-merge-queue.json` to the ones your
-     CI reports.
-   - `approvals.yml` re-runs when a workflow named `CI` finishes (`workflows: [CI, Approvals relay]`). Name your
-     workflow `CI`, or edit that list, otherwise `loop:approvals` stays pending after your checks turn green.
-3. **Agent docs.** `docs/agents/*.md` (loop, gatekeeper, coding standards, issue tracker) are created from seeds
-   and are yours to edit from then on.
-4. **GitHub settings.** `mise run setup:github` writes the ruleset and syncs the labels, and leaves the repo's own
-   rulesets alone.
-
-Toolchain config (`pyproject.toml`, `build.gradle`) is hand-merged once.
-
-**Updating later.** `copier update` does not remember `--skip`: when the template changes a file you skipped, it
-merges that change into your own file, as a conflict where your file differs. Pass the same `--skip` list on every update and those files
-stay untouched:
+**1. Render the template on an orphan branch.**
 
 ```bash
-copier update --skip CLAUDE.md --skip README.md --skip pyproject.toml --skip uv.lock --skip mise.toml \
-  --skip .gitignore --skip .github/workflows/ci.yml --skip .github/PULL_REQUEST_TEMPLATE.md --trust
+git worktree add --orphan -b template-render ../template-render
+copier copy --defaults --skip-tasks --vcs-ref <tag> \
+  --data project_name=<name> --data project_type=software/python \
+  --data include_example=false --data default_branch=<default branch> \
+  gh:your-org/project-templates ../template-render
+git -C ../template-render add -A
+git -C ../template-render commit --no-verify -m "chore: render the template at <tag>"
+git worktree remove ../template-render
 ```
 
-`--trust` comes last: the template runs tasks on update, and copier refuses (exit 4) without it.
+- `<tag>` is a release or a `vX.Y.0-dev.N` tag (see [Following the next stream](#following-the-next-stream)).
+  `.copier-answers.yml` records it, and each update starts from it.
+- The render goes into a worktree of its own. `git checkout --orphan` in the repo would leave the repo's ignored
+  files (`.env`, build output) in the tree, and `git add -A` would commit each one the template's `.gitignore`
+  does not list.
+- `--defaults` answers every question with its default, and each `--data` sets one answer; `copier.yml` lists
+  them all. Without `--defaults`, copier asks, and in a shell with no terminal (an agent's) it exits 1 at the first
+  question.
+- `include_example=false` leaves out the starter code. `default_branch` is the branch the loop and CI work on: a
+  dev/main repo answers `dev`. An Xcode repo uses `--data project_type=apple/xcode --data
+  gate_script=Scripts/gate.sh`, naming its own gate script, which `mise run check` then runs.
+- `--skip-tasks` skips the post-generation script (git init, dependencies, hooks, a first commit), which is for a
+  new project; step 3 runs the part an adopted repo needs.
+- `--no-verify`: this commit is the template's text. The repo's own git hooks would check it against the repo's
+  rules, or miss the tools the template's hooks call.
+
+**2. Merge it into the repo's branch.**
+
+```bash
+git merge --allow-unrelated-histories template-render
+git diff --name-only --diff-filter=U
+```
+
+- The merge exits 1 and lists the conflicts. A file only the template has arrives as a staged add. A file both
+  sides have stops as a conflict (`AA`, both added) over the whole file, since the two histories share no base.
+- `git diff --name-only --diff-filter=U` lists the files left to resolve.
+- `git merge --abort` undoes the adoption.
+
+**3. Resolve every conflict, commit, set up.** Read each conflict this way:
+
+- **Keep the repo's intent.** Its commands, names, structure and wording stay. Never drop a line the repo wrote
+  because the template has a different one.
+- **Bring in the template's feature.** Every task, job, hook, pin and instruction the template adds stays, in its
+  own hunk, written as the template wrote it. The loop needs the template's `agent:sync`, `check:lint`,
+  `setup:dev`, `check:all` and `deps:renovate-weekly` tasks, the `apm` and `fnox` pins in `mise.toml`, and CI jobs
+  named `check` and `lint`, which its ruleset requires.
+- **A seed file** (below): take the repo's version, then add by hand the template's parts the loop needs. Later
+  updates skip it.
+- **A merge file**: resolve per hunk, so later updates stay clean. A repo section goes in its own place, for
+  example after the intro of `CLAUDE.md`; do not interleave its lines with the template's.
+- **Unsure which side a line is from**: `git show template-render:<path>` is the template's text,
+  `git show HEAD:<path>` the repo's.
+
+| Files | Rule |
+|---|---|
+| The paths `_skip_if_exists` lists in `copier.yml`, such as `docs/agents/*.md` | Seed: copier writes the file once if it is missing, then never touches it. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
+| Every other file the template renders | Merge: `copier update` brings each template change in and keeps the repo's edits. An update never brings back a file the repo deleted. |
+
+Then:
+
+```bash
+git grep -n '^<<<<<<<'
+git add -u
+git commit -m "chore: adopt the template at <tag>"
+git branch -d template-render
+mise run setup:dev
+mise run check:all
+```
+
+- `git grep` prints nothing (and exits 1) once no conflict is left.
+- `git add -u` stages only files git already tracks, so nothing untracked lands in the commit.
+- `mise run setup:dev` installs the dependencies and the git hooks that `--skip-tasks` skipped. `mise run
+  check:all` runs every check CI runs, and passes before the adoption is done.
+
+**4. Prove the next update works.**
+
+```bash
+copier update --defaults --trust --conflict inline --vcs-ref <next tag>
+git grep -n '^<<<<<<< before updating'
+```
+
+- `--trust`: the template runs migrations and tasks on update, and copier refuses (exit 4) without it.
+- `--defaults` keeps the recorded answers, and a question the newer template adds takes its default.
+- `--conflict inline` writes `<<<<<<< before updating` / `=======` / `>>>>>>> after updating` into a file only
+  where the repo and the template changed the same lines. Resolve those the same way as in step 3, then commit.
+
+**Why per hunk.** A file conflicts again exactly when a template change touches lines the repo's file also changed,
+or lines right next to them, which is how git merges. Runs on `CLAUDE.md` across two later tags, each adding a
+template line ([`tests/test_adopt_merge.py`](tests/test_adopt_merge.py)):
+
+- **Whole file the repo's** (`git checkout --ours`): it differs from the template on every line, so every later
+  template change to the file conflicts again, around the whole file.
+- **The template's text, the repo's lines as their own section after the intro**: both changes arrive clean, and the
+  section stays.
+- **The repo's lines at the end of the file**: the first change arrives clean; the second, which the template
+  appends at the same spot, conflicts.
+- **The repo rewords one line**: a template change to that line conflicts on that line only. Resolved toward the
+  repo, a change to another line arrives clean and the wording stays; a change to the reworded line again conflicts
+  again.
+
+Keeping a whole file as the repo's is allowed: it costs one resolution, toward the repo again, at each update that
+changes the file.
 
 ## How the template is organized
 

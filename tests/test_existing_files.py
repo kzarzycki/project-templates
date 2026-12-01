@@ -1,0 +1,96 @@
+"""#186 rule 2, table-driven: after the README's adopt flow and an update, a seed is the repo's byte for byte and a
+merge file keeps the repo's lines and takes the template's change."""
+
+from __future__ import annotations
+
+import fnmatch
+import unittest
+from pathlib import Path
+
+import yaml
+
+from tests.test_adopt_merge import NEXT, OWN, TAG, Flow, adopt, commit, git, section_after_intro
+from tests.test_agent_layer_generation import ROOT, retag_template, template_repo
+from tests.test_loop_switch import scratch
+
+AGENTS = "templates/_loop/agents"
+# Seeds: the repo rewrites them wholesale. `own` is the repo's text before adopting it, or None when the repo has no
+# such file and the template writes it at adoption (the repo rewrites it afterwards).
+SEEDS = {
+    "docs/agents/loop.md": (f"{AGENTS}/loop.md.jinja", "# Our loop\n\nOur own text.\n"),
+    "docs/agents/coding-standards.md": (f"{AGENTS}/coding-standards.md.jinja", "# Our standards\n"),
+    "docs/agents/gatekeeper.md": (f"{AGENTS}/gatekeeper.md.jinja", None),
+    "docs/agents/issue-tracker.md": (f"{AGENTS}/issue-tracker.md.jinja", None),
+}
+# Merge files: the repo adds its lines in a hunk of their own. (template source, (old, new) the next tag makes there,
+# the repo's lines, how the guide resolves the adopt conflict from the template's text and the repo's.)
+MERGES = {
+    "CLAUDE.md": (
+        "templates/_base/_claude_conventions.md.jinja", ("- **Branches:**", "- **Template change.**\n- **Branches:**"),
+        "Own rule.", lambda template, own: section_after_intro(template),
+    ),
+    ".gitignore": (
+        "templates/_base/_gitignore.part", ("fnox.local.toml\n", "fnox.local.toml\ntemplate-change/\n"),
+        "secrets.json", lambda template, own: f"# This repo\n{own}\n{template}",
+    ),
+}
+
+
+class ExistingFilesTest(unittest.TestCase):
+    def test_every_skip_if_exists_path_the_template_renders_is_a_seed_row(self) -> None:
+        # ponytail: conditional patterns ({% if %}) are left out; a seed behind one needs its row added by hand
+        patterns = [p for p in yaml.safe_load((ROOT / "copier.yml").read_text())["_skip_if_exists"] if "{%" not in p]
+        self.assertTrue(patterns)
+        project = scratch() / "repo"
+        project.mkdir()
+        git(project, "init", "-q", "-b", "main")
+        git(project, "commit", "-q", "--allow-empty", "-m", "empty")
+        Flow(template_repo(scratch(), "template", TAG)).run(self, 1, project)
+        rendered = git(project, "ls-tree", "-r", "--name-only", "template-render").split()
+        seeds = {name for name in rendered if any(fnmatch.fnmatch(name, pattern) for pattern in patterns)}
+        self.assertTrue(seeds)
+        self.assertEqual(set(SEEDS), seeds, "each _skip_if_exists path the template renders has a row in SEEDS")
+
+    def test_seeds_stay_the_repos_and_merge_files_keep_its_lines_after_adopt_and_update(self) -> None:
+        template = template_repo(scratch(), "template", TAG)
+        project = scratch() / "project"
+        project.mkdir()
+        flow = Flow(template)
+        files = {**OWN, **{path: own for path, (_, own) in SEEDS.items() if own is not None}}
+
+        def resolve(repo: Path, path: str) -> None:
+            if path in MERGES:
+                own = git(repo, "show", f"HEAD:{path}")
+                (repo / path).write_text(MERGES[path][3](git(repo, "show", f"template-render:{path}"), own))
+            else:
+                git(repo, "checkout", "--ours", "--", path)
+
+        adopt(self, flow, project, files, resolve)
+        for path, (_, own) in SEEDS.items():
+            with self.subTest(path, after="adopt"):
+                self.assertTrue((project / path).exists(), "written at adoption when the repo had none")
+                if own is not None:
+                    self.assertEqual(own, (project / path).read_text())
+        # the repo rewrites the seeds the template wrote for it
+        for path, (_, own) in SEEDS.items():
+            if own is None:
+                (project / path).write_text(f"# Ours: {path}\n")
+        commit(project, "chore: our own agent docs")
+        before = {path: (project / path).read_bytes() for path in SEEDS}
+        patch = {source: ("\n", "\n\nTemplate change.\n") for source, _ in SEEDS.values()}
+        patch.update({source: change for source, change, _, _ in MERGES.values()})
+        retag_template(template, NEXT, patch)
+        flow.run(self, 4, project, **{"<next tag>": NEXT})
+        for path in SEEDS:
+            with self.subTest(path, after="update"):
+                self.assertEqual(before[path], (project / path).read_bytes())
+        for path, (_, (_, new), own, _) in MERGES.items():
+            with self.subTest(path, after="update"):
+                text = (project / path).read_text()
+                self.assertNotIn("<<<<<<<", text)
+                self.assertIn(own, text)
+                self.assertIn(new, text)
+
+
+if __name__ == "__main__":
+    unittest.main()
