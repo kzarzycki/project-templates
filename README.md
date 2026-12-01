@@ -182,7 +182,11 @@ The first default sync creates `apm.lock.yaml`, installs the selected skills
 for both supported coding-agent targets, and audits the result. Commit the
 manifest, the lock and the deployed Claude/Codex files. Later default
 syncs converge against that lock. Use `--refresh` to seek compatible dependency
-updates and `--frozen` in CI to reject stale committed state.
+updates. `--frozen` installs exactly what the lock records and fails if that
+changes the lock or a deployed file under `.agents`, `.claude` or `.codex`. Without the pack there is no
+dependency and no lock, so it has nothing to check and passes. A dependency
+with no committed lock fails it. The generated CI doesn't run it. Add it to a
+CI step to catch a deployed file that drifted from the lock.
 
 `apm.yml` is the single source of configured APM targets. Claude Code and Codex
 are the only coding agents currently implemented and acceptance-tested. GitHub
@@ -732,8 +736,9 @@ the old default: every project keeps its instructions by hand, as `vendored` did
   pointer to `CLAUDE.md` (both added). Keep the pointer and move any line you
   still need into `CLAUDE.md`. From then on both files merge like any other.
 - `.apm/instructions` stays: Copier would delete the files it once rendered
-  there without comparing their content, so the update sets the folder aside
-  and puts it back. Nothing compiles it any more: move what it says into
+  there without comparing their content, so after the merge the update puts
+  the folder back as the project last committed it. Files you added there stay
+  as they are. Nothing compiles it any more: move what it says into
   `CLAUDE.md`, then delete it and the nested `AGENTS.md` and `CLAUDE.md` files
   `apm compile` wrote.
 - `check:agents` goes. `agent:sync` runs `apm prune` in place of

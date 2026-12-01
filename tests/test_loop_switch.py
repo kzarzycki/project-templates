@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -200,8 +201,8 @@ class MigrationTest(unittest.TestCase):
         subprocess.run(["tar", "x", "-C", str(old)], input=archive, check=True)
         self.template = publish(old, self.dir / "template", "v0.14.2")
 
-    def migrate(self, own: dict[str, str] | None = None, **answers: str) -> tuple[Path, Path]:
-        """A project from the old release, then the template moved to this tree and one plain update."""
+    def migrate(self, own: dict[str, str] | None = None, edit: Callable[[Path], None] | None = None, **answers: str) -> tuple[Path, Path]:
+        """A project from the old release, then the template moved to this tree (and `edit`) and one plain update."""
         project = self.dir / "project"
         copier("copy", "--trust", "--defaults", "--skip-tasks", "-d", "project_name=migrate", "-d", "project_type=software/python",
                *[arg for key, value in answers.items() for arg in ("-d", f"{key}={value}")], str(self.template), str(project))
@@ -211,6 +212,7 @@ class MigrationTest(unittest.TestCase):
         shutil.copytree(project, old_project, ignore=IGNORE)
         if own:
             for name, text in own.items():
+                (project / name).parent.mkdir(parents=True, exist_ok=True)
                 (project / name).write_text(text)
             commit(project, "our own edits")
         for entry in self.template.iterdir():
@@ -222,6 +224,8 @@ class MigrationTest(unittest.TestCase):
                     shutil.copytree(entry, self.template / entry.name, ignore=IGNORE)
                 else:
                     shutil.copy2(entry, self.template / entry.name)
+        if edit:
+            edit(self.template)
         subprocess.run(["git", "add", "-A"], cwd=self.template, check=True)
         subprocess.run([*GIT, "commit", "--no-verify", "-qm", "v2"], cwd=self.template, check=True)
         subprocess.run(["git", "tag", "v0.15.0"], cwd=self.template, check=True)
@@ -255,19 +259,68 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(own, (project / self.MOVED).read_text())
         self.assertTrue((project / ".github/rulesets/loop-merge-queue.json").exists())
 
+    INSTRUCTIONS = ".apm/instructions/project.instructions.md"
+    OWN = "---\napplyTo: \"**\"\n---\n\nOur own instruction.\n"
+
+    def assert_apm_kept(self, old: Path, project: Path, own: dict[str, str]) -> None:
+        """Every .apm file the project had before the update is there, unchanged, and nothing else is left behind."""
+        before = {name: text for name, text in files(old).items() if name.startswith(".apm/")}
+        before.update({name: text.encode() for name, text in own.items()})
+        self.assertIn(self.INSTRUCTIONS, before)  # the file the old release rendered, which copier deletes
+        self.assertEqual(before, {name: text for name, text in files(project).items() if name.startswith(".apm/")})
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", ".apm"],
+                                cwd=project, check=True, capture_output=True, text=True).stdout
+        self.assertEqual("", status)
+
     def test_a_compiled_project_keeps_its_apm_instructions_and_drops_the_mode(self) -> None:
         """#182: agent_layer_mode=compiled is gone; the update keeps the project's .apm/instructions."""
-        instructions = ".apm/instructions/project.instructions.md"
-        own = "---\napplyTo: \"**\"\n---\n\nOur own instruction.\n"
-        old, project = self.migrate(own={instructions: own})
+        own = {self.INSTRUCTIONS: self.OWN}
+        old, project = self.migrate(own=own)
         self.assertIn("agent_layer_mode: compiled", (old / ".copier-answers.yml").read_text())
-        self.assertEqual(own, (project / instructions).read_text())
-        self.assertFalse((project / ".apm/instructions.own").exists())
+        self.assert_apm_kept(old, project, own)
         self.assertNotIn("agent_layer_mode", yaml.safe_load((project / ".copier-answers.yml").read_text()))
         mise = (project / "mise.toml").read_text()
         self.assertNotIn("check:agents", mise)
         self.assertIn('[tasks."agent:intake"]', mise)
         self.assertIn("`CLAUDE.md`", (project / "AGENTS.md").read_text())
+
+    def test_a_compiled_project_keeps_the_instructions_it_added_beside_the_templates(self) -> None:
+        """The folder outlives the update when the project put its own files in it, flat or in a subfolder."""
+        for added in (".apm/instructions/source.instructions.md", ".apm/instructions/sub/nested.instructions.md"):
+            with self.subTest(added=added):
+                self.setUp()  # a fresh scratch folder and template for each
+                own = {self.INSTRUCTIONS: self.OWN, added: "---\napplyTo: \"src/**\"\n---\n\nOurs too.\n"}
+                old, project = self.migrate(own=own)
+                self.assert_apm_kept(old, project, own)
+
+    def test_a_compiled_project_keeps_its_apm_instructions_across_a_second_update(self) -> None:
+        """The migration has no version, so it runs again on every later update: still nothing lost or left over."""
+        own = {self.INSTRUCTIONS: self.OWN}
+        old, project = self.migrate(own=own)
+        commit(project, "first update")
+        commit(self.template, "v3")
+        subprocess.run(["git", "tag", "v0.15.1"], cwd=self.template, check=True)
+        copier("update", "--trust", "--defaults", "--skip-tasks", cwd=project)
+        self.assertEqual("v0.15.1", yaml.safe_load((project / ".copier-answers.yml").read_text())["_commit"])
+        self.assert_apm_kept(old, project, own)
+
+    def test_an_update_that_fails_after_the_merge_leaves_only_what_git_undoes(self) -> None:
+        """A migration ahead of this one fails, so the update stops before the folder is put back."""
+        def fail_first(template: Path) -> None:
+            config = template / "copier.yml"
+            anchor = "  # agent_layer_mode=compiled is gone (#182)"
+            self.assertIn(anchor, config.read_text())
+            config.write_text(config.read_text().replace(anchor, '  - "exit 42"\n' + anchor))
+
+        own = {self.INSTRUCTIONS: self.OWN}
+        project = self.dir / "project"
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.migrate(own=own, edit=fail_first)
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", ".apm"],
+                                cwd=project, check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertTrue(all(line[:2].strip() == "D" for line in status), status)  # copier's deletions, tracked in HEAD
+        subprocess.run(["git", "checkout", "-q", "HEAD", "--", "."], cwd=project, check=True)
+        self.assertEqual(self.OWN, (project / self.INSTRUCTIONS).read_text())
 
     def test_a_loop_off_project_stays_off(self) -> None:
         old, project = self.migrate(engineering_loop="false")

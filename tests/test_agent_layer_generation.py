@@ -521,7 +521,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertIn("## What & why", template)
         self.assertNotIn("Merge Danger", template)
 
-    def test_disabled_engineering_workflow_converges(self) -> None:
+    def test_disabled_engineering_workflow_converges_and_freezes(self) -> None:
         project = render(
             include_mise=True,
             include_agent_layer=True,
@@ -536,9 +536,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(0, first.returncode, first.stdout + first.stderr)  # no pack: nothing to deploy or commit
 
         second = run_agent_sync(project, env)
+        frozen = run_agent_sync(project, env, "--frozen")  # no pack, so apm writes no lock: nothing to verify
         self.assertEqual(0, second.returncode, second.stdout + second.stderr)
-        # ponytail: with no pack apm install writes no apm.lock.yaml, so --frozen has nothing to verify and
-        # refuses; nothing in the template runs it. Settle it in the sync task if a no-pack project needs one.
+        self.assertEqual(0, frozen.returncode, frozen.stdout + frozen.stderr)
         self.assertFalse((project / "apm.lock.yaml").exists())
         self.assertEqual(
             "",
@@ -1168,8 +1168,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 landed = sorted(str(p.relative_to(project)) for p in project.rglob("_*") if not p.name.startswith("__"))
                 self.assertEqual(landed, [])
 
-    def test_copier_update_merges_the_root_instructions_and_keeps_a_deleted_one_deleted(self) -> None:
-        # #186 rule 2: CLAUDE.md and AGENTS.md merge like any other file, with no skip entry.
+    def test_copier_update_merges_the_root_instructions_and_keeps_deleted_ones_deleted(self) -> None:
+        # #186 rule 2: CLAUDE.md and AGENTS.md merge like any other file, with no skip entry, and a deleted one stays deleted.
         scratch = Path(tempfile.mkdtemp(prefix="instructions-update-"))
         atexit.register(shutil.rmtree, scratch, True)
         template = scratch / "template"
@@ -1180,38 +1180,50 @@ class AgentLayerGenerationTest(unittest.TestCase):
         subprocess.run([*git, "commit", "--no-verify", "-qm", "v1"], cwd=template, check=True)
         subprocess.run(["git", "tag", "v1.0.0"], cwd=template, check=True)
 
-        project = scratch / "project"
-        subprocess.run(
-            ["copier", "copy", "--trust", "--defaults", "--skip-tasks",
-             "--data", "project_name=agent-layer-test", "--data", "project_type=software/python",
-             str(template), str(project)],
-            check=True, capture_output=True, text=True,
-        )
-        # The project adds its own section after the intro and deletes AGENTS.md.
-        claude = project / "CLAUDE.md"
         own = "## Our rules\n\nHand-written instructions.\n"
-        claude.write_text(claude.read_text().replace("## Conventions", own + "\n## Conventions", 1))
-        (project / "AGENTS.md").unlink()
-        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
-        subprocess.run([*git, "commit", "--no-verify", "-qm", "own"], cwd=project, check=True)
+        projects = {}
+        for name in ("edited", "deleted"):
+            project = projects[name] = scratch / name
+            subprocess.run(
+                ["copier", "copy", "--trust", "--defaults", "--skip-tasks",
+                 "--data", "project_name=agent-layer-test", "--data", "project_type=software/python",
+                 str(template), str(project)],
+                check=True, capture_output=True, text=True,
+            )
+            if name == "edited":  # its own section after the intro, in both files
+                for file in ("CLAUDE.md", "AGENTS.md"):
+                    text = (project / file).read_text()
+                    anchor = "## Conventions" if file == "CLAUDE.md" else "This project's agent instructions"
+                    self.assertIn(anchor, text)
+                    (project / file).write_text(text.replace(anchor, own + "\n" + anchor, 1))
+            else:
+                (project / "CLAUDE.md").unlink()
+                (project / "AGENTS.md").unlink()
+            subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+            subprocess.run([*git, "commit", "--no-verify", "-qm", "own"], cwd=project, check=True)
 
-        conventions = template / "templates/_base/_claude_conventions.md.jinja"
-        conventions.write_text(conventions.read_text() + "- **New:** a template change.\n")
+        # The next release changes what both files render.
+        for partial, line in (("_claude_conventions.md.jinja", "- **New:** a template change.\n"),
+                              ("_agents_pointer.md.jinja", "\nAlso new: a template change.\n")):
+            (template / "templates/_base" / partial).write_text((template / "templates/_base" / partial).read_text() + line)
         subprocess.run(["git", "add", "-A"], cwd=template, check=True)
         subprocess.run([*git, "commit", "--no-verify", "-qm", "v2"], cwd=template, check=True)
         subprocess.run(["git", "tag", "v2.0.0"], cwd=template, check=True)
-        subprocess.run(
-            ["copier", "update", "--trust", "--defaults", "--skip-tasks", "--conflict", "inline"],
-            cwd=project, check=True, capture_output=True, text=True,
-        )
+        for project in projects.values():
+            subprocess.run(
+                ["copier", "update", "--trust", "--defaults", "--skip-tasks", "--conflict", "inline"],
+                cwd=project, check=True, capture_output=True, text=True,
+            )
+            self.assertIn("_commit: v2.0.0", (project / ".copier-answers.yml").read_text())
 
-        self.assertIn("_commit: v2.0.0", (project / ".copier-answers.yml").read_text())
-        merged = claude.read_text()
-        self.assertIn(own, merged)
-        self.assertIn("- **New:** a template change.", merged)
-        self.assertNotIn("<<<<<<<", merged)
-        self.assertFalse((project / "AGENTS.md").exists())
+        for file, line in (("CLAUDE.md", "- **New:** a template change."), ("AGENTS.md", "Also new: a template change.")):
+            with self.subTest(file=file):
+                merged = (projects["edited"] / file).read_text()
+                self.assertIn(own, merged)
+                self.assertIn(line, merged)
+                self.assertNotIn("<<<<<<<", merged)
+                self.assertFalse((projects["deleted"] / file).exists())
 
     def test_loop_render_seeds_approvals_ci_skeletons_and_loop_line(self) -> None:
         project = render()

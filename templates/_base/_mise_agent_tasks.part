@@ -75,7 +75,11 @@ case "$mode" in
     # apm 0.35.0's update can leave out a skill that ships scripts/; an install puts it back.
     apm install --target "$agent_targets"
     ;;
-  frozen) apm install --frozen --target "$agent_targets" ;;
+  frozen)
+    # apm writes no lock for a manifest that installs nothing, and --frozen refuses without one. A plain install
+    # proves there is nothing: the check below refuses the lock or any file it writes.
+    if [ -f apm.lock.yaml ]; then apm install --frozen --target "$agent_targets"; else apm install --target "$agent_targets"; fi
+    ;;
 esac
 apm prune
 # The audit's drift check replays the install into a scratch dir and diffs it against the working

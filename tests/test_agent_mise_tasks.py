@@ -35,6 +35,10 @@ def fake_executable(directory: Path, name: str) -> None:
             '[ -n "${FAKE_APM_PRUNE_REMOVES:-}" ]; then\n'
             '  rm -f "$FAKE_APM_PRUNE_REMOVES"\n'
             "fi\n"
+            'if [ "${1:-}" = "install" ] && '
+            '[ -n "${FAKE_APM_INSTALL_WRITES:-}" ]; then\n'
+            '  printf "written by install\\n" > "$FAKE_APM_INSTALL_WRITES"\n'
+            "fi\n"
             'if [ "${1:-}" = "audit" ]; then exit "${FAKE_APM_AUDIT_EXIT:-0}"; fi\n'
             # A release deployed over an edited file, then the update fails or its caller dies.
             'if [ "${1:-}" = "update" ] && '
@@ -191,6 +195,30 @@ class AgentMiseTasksTest(unittest.TestCase):
             ],
             self.commands(),
         )
+
+    def test_sync_frozen_without_a_lock_passes_only_when_apm_has_nothing_to_install(self) -> None:
+        # apm writes no lock for a manifest that installs nothing, and its --frozen refuses without one.
+        self.initialize_git()
+
+        result = self.run_task("agent:sync", "--frozen")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(
+            [
+                f"{self.bin}/apm install --target claude,codex",
+                f"{self.bin}/apm prune",
+                f"{self.bin}/apm audit --ci --no-policy",  # frozen: the one audit keeps its drift check (#194)
+                f"{self.bin}/fnox check --all --non-interactive --if-missing error",
+            ],
+            self.commands(),
+        )
+
+        self.env["FAKE_APM_INSTALL_WRITES"] = str(self.project / "apm.lock.yaml")  # a dependency, never locked
+        result = self.run_task("agent:sync", "--frozen")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("frozen agent configuration changed", result.stderr)
+        self.assertIn("?? apm.lock.yaml", result.stderr)
 
     def test_sync_frozen_rejects_a_deployed_file_the_sync_changes_or_removes(self) -> None:
         (self.project / "apm.lock.yaml").touch()

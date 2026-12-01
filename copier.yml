@@ -213,12 +213,9 @@ _migrations:
   - "bash '{{ _copier_conf.src_path }}/_pack_pin.sh' preset kzarzycki/agent-skills/engineering"
 
   # agent_layer_mode=compiled is gone (#182): a compiled project's .apm/instructions survive the update.
-  # No version, so it runs on every update: a project on a -dev tag (vX.Y.0-dev.N sorts below every
-  # version a migration could name in between) still gets it. The script does nothing without the folder.
-  - command: "bash '{{ _copier_conf.src_path }}/_apm_keep.sh' keep"
-    when: "{{ _stage == 'before' }}"
-  - command: "bash '{{ _copier_conf.src_path }}/_apm_keep.sh' restore"
-    when: "{{ _stage == 'after' }}"
+  # No version, so it runs after every update's merge: a project on a -dev tag (vX.Y.0-dev.N sorts below every
+  # version a migration could name in between) still gets it. The script does nothing without the folder in HEAD.
+  - "bash '{{ _copier_conf.src_path }}/_apm_keep.sh'"
 
 _tasks:
   - "bash '{{ _copier_conf.src_path }}/_post_gen.sh' '{{ project_type }}' '{{ language | default('', true) }}' '{{ _copier_operation }}' '{{ default_branch }}'"
