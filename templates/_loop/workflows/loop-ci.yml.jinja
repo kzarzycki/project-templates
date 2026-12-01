@@ -1,6 +1,8 @@
 name: Loop CI
 on:
+  # Only PRs into the loop's branch: a release PR between long-lived branches (dev to main) is not the loop's.
   pull_request:
+    branches: [{{ default_branch }}]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [{{ default_branch }}]

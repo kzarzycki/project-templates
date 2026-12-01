@@ -219,5 +219,9 @@ _migrations:
     after:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' restore"
 
+  # Every update, after the merge: renovate.json's pack preset follows the pins' release line. A migration and not a
+  # task, since copier runs tasks on the fresh render before it puts the project's own apm.yml back.
+  - "bash '{{ _copier_conf.src_path }}/_pack_pin.sh' preset"
+
 _tasks:
   - "bash '{{ _copier_conf.src_path }}/_post_gen.sh' '{{ project_type }}' '{{ language | default('', true) }}' '{{ _copier_operation }}' '{{ default_branch }}'"
