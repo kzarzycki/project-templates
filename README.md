@@ -934,7 +934,8 @@ git diff --name-only --diff-filter=U
 ```
 
 - The merge exits 1 and lists the conflicts. A file only the template has arrives as a staged add. A file both
-  sides have stops as a conflict (`AA`, both added) over the whole file, since the two histories share no base.
+  sides have stops as a conflict (`AA`, both added) over most of the file, since the two histories share no base:
+  only lines both sides share, such as a leading `[tools]` in `mise.toml`, stay outside the markers.
 - `git diff --name-only --diff-filter=U` lists the files left to resolve.
 - `git merge --abort` undoes the adoption.
 
@@ -955,7 +956,7 @@ git diff --name-only --diff-filter=U
 
 | Files | Rule |
 |---|---|
-| The paths `_skip_if_exists` lists in `copier.yml`, such as `docs/agents/*.md` | Seed: copier writes the file once if it is missing, then never touches it. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
+| The paths `_skip_if_exists` lists in `copier.yml`, such as `docs/agents/*.md` | Seed: `copy` and `update` write one only when it is missing, and never touch one the repo has. A seed the repo deletes comes back at the next update. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
 | Every other file the template renders | Merge: `copier update` brings each template change in and keeps the repo's edits. An update never brings back a file the repo deleted. |
 
 Then:
@@ -974,6 +975,7 @@ mise run check:all
 - `mise run setup:dev` installs the dependencies and the git hooks that `--skip-tasks` skipped. `mise run
   check:all` runs every check CI runs, and passes before the adoption is done. The template's linters now run on
   the repo's own code too, so expect findings there: a file the formatter would rewrite fails `lint:ruff-format`.
+  A repo with no tests yet adds one first, because `check:unit` runs pytest, which exits 5 when it collects none.
 
 **4. Prove the next update works.**
 
