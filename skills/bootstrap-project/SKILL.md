@@ -97,9 +97,10 @@ mise run agent:codex
 ```
 
 The bootstrap wrapper only renders the files. It does not install APM or fnox,
-resolve a provider, compile coding agent files, or launch a coding agent. The
-first default sync creates the APM lock; commit that lock with the manifest,
-`.apm` sources, and generated Claude/Codex files. The generated project owns its
+resolve a provider, install skills, or launch a coding agent. The
+first default sync creates the APM lock; commit that lock with the manifest
+and the deployed Claude/Codex files. `CLAUDE.md` and `AGENTS.md` are the
+project's own, and nothing compiles them. The generated project owns its
 instructions, skills, MCP definitions, endpoints, fnox profiles/providers, CLI
 dependencies, and coding-agent-specific additions.
 Native CLI authentication stays native; a working `gh auth login` does not need a

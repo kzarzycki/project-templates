@@ -32,8 +32,8 @@ class VersionContractTest(unittest.TestCase):
         # Copier runs a migration only for old _commit < version <= new _commit; 0.6.0 once sat below every real tag.
         latest_release = (0, 14, 2)  # v0.14.2, the newest tag when the migration was written; bump only with a later migration
         # Below the next minor too: a -dev tag of 0.15.0 sorts below 0.15.0 and would skip a migration set to it.
-        # A plain command has no version: copier runs it after every update's merge (_pack_pin.sh preset).
-        migrations = [m for m in yaml.safe_load(self.text("copier.yml"))["_migrations"] if isinstance(m, dict)]
+        # A migration with no version (a plain command, or `when:` on a stage) runs on every update, so no tag skips it.
+        migrations = [m for m in yaml.safe_load(self.text("copier.yml"))["_migrations"] if isinstance(m, dict) and "version" in m]
         self.assertGreaterEqual(len(migrations), 2)
         for migration in migrations:
             version = tuple(map(int, migration["version"].split(".")))

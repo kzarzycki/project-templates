@@ -317,9 +317,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text()
         copier = (ROOT / "copier.yml").read_text()
         skill = (ROOT / "skills/bootstrap-project/SKILL.md").read_text()
-        instruction = (
-            ROOT / "templates/_base/_project_instructions.md.jinja"
-        ).read_text()
         readme_flat = " ".join(readme.split())
 
         self.assertIn(
@@ -346,8 +343,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
             copier,
         )
         self.assertIn("coding-agent integration", skill)
-        self.assertIn("coding agent instructions", instruction)
-        self.assertNotIn("shared by Claude Code and Codex", instruction)
 
     def test_update_docs_state_legacy_agent_answers_are_breaking(self) -> None:
         readme = (ROOT / "README.md").read_text()
@@ -443,14 +438,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
         self.assertTrue((project / "apm.yml").is_file())
         self.assertTrue((project / "fnox.toml").is_file())
-        self.assertTrue(
-            (project / ".apm/instructions/project.instructions.md").is_file()
-        )
-        instruction = (
-            project / ".apm/instructions/project.instructions.md"
-        ).read_text()
-        self.assertIn("description: Project-wide instructions", instruction)
-        self.assertIn('applyTo: "**"', instruction)
+        self.assertFalse((project / ".apm").exists())  # nothing compiles instructions: CLAUDE.md is the project's
+        self.assertIn("`CLAUDE.md`", (project / "AGENTS.md").read_text())
         self.assertFalse((project / ".agents-toolkit").exists())
         self.assertFalse((project / "scripts/agent-layer").exists())
 
@@ -513,9 +502,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
             ["## Summary", "## Evidence", "## Merge Danger"],
             [line for line in template.splitlines() if line.startswith("## ")],
         )
-        self.assertNotIn("loop:approvals", template)  # that sentence is in the loop's own instructions
-        instructions = (project / ".apm/instructions/loop.instructions.md").read_text()
-        self.assertIn("`loop:approvals` rejects a PR whose description has no `## Evidence` section.", instructions)
+        self.assertNotIn("loop:approvals", template)
 
     def test_engineering_workflow_can_be_disabled(self) -> None:
         project = render(
@@ -546,13 +533,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
         commit_project(project, "render disabled workflow")
 
         first = run_agent_sync(project, env)
-        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
-        commit_project(project, "converge disabled workflow")
+        self.assertEqual(0, first.returncode, first.stdout + first.stderr)  # no pack: nothing to deploy or commit
 
         second = run_agent_sync(project, env)
-        frozen = run_agent_sync(project, env, "--frozen")
+        frozen = run_agent_sync(project, env, "--frozen")  # no pack, so apm writes no lock: nothing to verify
         self.assertEqual(0, second.returncode, second.stdout + second.stderr)
         self.assertEqual(0, frozen.returncode, frozen.stdout + frozen.stderr)
+        self.assertFalse((project / "apm.lock.yaml").exists())
         self.assertEqual(
             "",
             subprocess.run(
@@ -643,9 +630,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
             ".agents/skills/wayfinder/SKILL.md",
         ):
             self.assertEqual(expected_skill, (project / installed).read_bytes())
-        self.assertTrue(
-            any((project / ".github/instructions").glob("*.instructions.md"))
-        )
 
     def test_engineering_workflow_converges_offline_for_claude_and_codex(self) -> None:
         fixture = Path(tempfile.mkdtemp(prefix="engineering-fixture-"))
@@ -692,15 +676,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
         )
         env["GIT_CONFIG_GLOBAL"] = str(git_config)
 
-        scoped_instruction = project / ".apm/instructions/source.instructions.md"
-        scoped_instruction.write_text(
-            "---\n"
-            "description: Source-tree instructions\n"
-            'applyTo: "src/**"\n'
-            "---\n\n"
-            "Read the source tree before editing it.\n"
-        )
-
         subprocess.run(["git", "init", "-q"], cwd=project, check=True)
         commit_project(project, "render")
 
@@ -720,8 +695,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         ):
             self.assertEqual(expected_v020, (project / installed).read_text())
         self.assertTrue((project / "apm.lock.yaml").is_file())
-        nested_agents = next((project / "src").rglob("AGENTS.md"))
-        self.assertTrue(nested_agents.is_file())
+        self.assertEqual([], list((project / "src").rglob("AGENTS.md")))  # nothing compiles nested files
         self.assertIn(
             "engineering-v0.2.0",
             (project / "apm.lock.yaml").read_text(),
@@ -739,33 +713,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 "--no-verify",
                 "-qm",
                 "converge",
-            ],
-            cwd=project,
-            check=True,
-        )
-
-        scoped_instruction.unlink()
-        cleanup = subprocess.run(
-            [MISE, "run", "--skip-tools", "agent-sync"],
-            cwd=project,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(0, cleanup.returncode, cleanup.stdout + cleanup.stderr)
-        self.assertFalse(nested_agents.exists())
-        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
-        subprocess.run(
-            [
-                "git",
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "commit",
-                "--no-verify",
-                "-qm",
-                "remove scoped instructions",
             ],
             cwd=project,
             check=True,
@@ -899,10 +846,11 @@ class AgentLayerGenerationTest(unittest.TestCase):
             text=True,
         )
         self.assertNotEqual(0, stale.returncode)
-        self.assertIn("frozen agent configuration changed", stale.stderr)
+        # A committed skill file that differs from the lock's hash is an edit: intake takes it, not the install.
+        self.assertIn(".agents/skills/wayfinder/SKILL.md differs from the pack's copy", stale.stderr)
 
-        # A committed hand edit passes that first check. The install puts the pack's bytes back, the audit's
-        # drift check then sees nothing, and the closing git status check is what fails the task (#194).
+        # Committed, the hand edit passes the git status check before the install, and intake still refuses it:
+        # the install would put the pack's bytes back over it (#194).
         commit_project(project, "hand edit")
         committed = subprocess.run(
             [MISE, "run", "--skip-tools", "agent-sync", "--", "--frozen"],
@@ -912,12 +860,10 @@ class AgentLayerGenerationTest(unittest.TestCase):
             text=True,
         )
         self.assertNotEqual(0, committed.returncode)
-        self.assertIn("frozen agent configuration changed", committed.stderr)
-        self.assertIn(".agents/skills/wayfinder/SKILL.md", committed.stderr)
+        self.assertIn(".agents/skills/wayfinder/SKILL.md differs from the pack's copy", committed.stderr)
 
     def test_vendored_layer_takes_a_local_skill_edit_through_intake_offline(self) -> None:
         project = render(
-            agent_layer_mode="vendored",
             engineering_capability_source="https://fixture.invalid/test/engineering.git",
             engineering_capability_ref="^0.2.0",
             include_fnox=False,
@@ -1013,7 +959,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
     def test_vendored_intake_sees_the_edits_once_apm_yml_ref_is_ahead_of_the_lock(self) -> None:
         project = render(
-            agent_layer_mode="vendored",
             engineering_capability_source="https://fixture.invalid/test/engineering.git",
             engineering_capability_ref="^0.2.0",
             include_fnox=False,
@@ -1067,7 +1012,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
     def test_vendored_refresh_keeps_an_edit_to_a_file_the_release_removes_as_a_patch_from_dev_null(self) -> None:
         project = render(
-            agent_layer_mode="vendored",
             engineering_capability_source="https://fixture.invalid/test/engineering.git",
             engineering_capability_ref="^0.2.0",
             include_fnox=False,
@@ -1123,7 +1067,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
     def skill_the_release_removes(self) -> tuple[Path, dict[str, str], Path, str]:
         """An edited skill, taken in, that the next minor replaces with another skill; refreshed onto it."""
         project = render(
-            agent_layer_mode="vendored",
             engineering_capability_source="https://fixture.invalid/test/engineering.git",
             engineering_capability_ref="^0.2.0",
             include_fnox=False,
@@ -1188,10 +1131,10 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(0, dropped.returncode, dropped.stdout + dropped.stderr)
         self.assertFalse(skill.parent.exists())
 
-    def test_vendored_render_keeps_hand_written_root_files_and_compiles_nothing(self) -> None:
+    def test_render_keeps_hand_written_root_files_and_compiles_nothing(self) -> None:
         for project_type, answers in LEAVES:
             with self.subTest(project_type=project_type, **answers):
-                project = render(project_type, agent_layer_mode="vendored", **answers)
+                project = render(project_type, **answers)
 
                 self.assertFalse((project / ".apm").exists())
                 tasks = mise_config(project)["tasks"]
@@ -1212,14 +1155,22 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 for path in ("CLAUDE.md", "AGENTS.md", ".github/instructions/project.instructions.md"):
                     self.assertNotRegex(path, managed)
 
-        no_loop = render(agent_layer_mode="vendored", loop=False)
+        no_loop = render(loop=False)
         self.assertNotIn("engineering-loop", (no_loop / "CLAUDE.md").read_text())
-        compiled = render()
-        self.assertFalse((compiled / "AGENTS.md").exists())  # apm compile writes it
-        self.assertNotIn(".agent-intake/", (compiled / ".gitignore").read_text())
+        self.assertNotIn("engineering-loop", (no_loop / "AGENTS.md").read_text())
 
-    def test_copier_update_leaves_a_vendored_projects_own_root_files_byte_identical(self) -> None:
-        scratch = Path(tempfile.mkdtemp(prefix="vendored-update-"))
+    def test_no_template_helper_lands_in_a_render(self) -> None:
+        # The template's own files start with one underscore: copier's scripts at the root (_apm_keep.sh, _post_gen.sh, ...)
+        # and the partials under templates/_*. A project gets none of them; a dunder like __init__.py is project code.
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                project = render(project_type, **answers)
+                landed = sorted(str(p.relative_to(project)) for p in project.rglob("_*") if not p.name.startswith("__"))
+                self.assertEqual(landed, [])
+
+    def test_copier_update_merges_the_root_instructions_and_keeps_deleted_ones_deleted(self) -> None:
+        # #186 rule 2: CLAUDE.md and AGENTS.md merge like any other file, with no skip entry, and a deleted one stays deleted.
+        scratch = Path(tempfile.mkdtemp(prefix="instructions-update-"))
         atexit.register(shutil.rmtree, scratch, True)
         template = scratch / "template"
         shutil.copytree(ROOT, template, ignore=shutil.ignore_patterns(".git", "tmp", "apm_modules", "__pycache__", "_out"))
@@ -1229,37 +1180,50 @@ class AgentLayerGenerationTest(unittest.TestCase):
         subprocess.run([*git, "commit", "--no-verify", "-qm", "v1"], cwd=template, check=True)
         subprocess.run(["git", "tag", "v1.0.0"], cwd=template, check=True)
 
-        # An existing repo with its own CLAUDE.md adopts the template.
-        project = scratch / "project"
-        project.mkdir()
-        own = {"CLAUDE.md": b"# Our project\n\nHand-written instructions.\n", "AGENTS.md": b"Read CLAUDE.md.\n"}
-        for name, data in own.items():
-            (project / name).write_bytes(data)
-        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
-        subprocess.run([*git, "commit", "--no-verify", "-qm", "own"], cwd=project, check=True)
-        subprocess.run(
-            ["copier", "copy", "--trust", "--defaults", "--skip-tasks", "--overwrite",
-             "--data", "project_name=agent-layer-test", "--data", "project_type=software/python",
-             "--data", "agent_layer_mode=vendored", str(template), str(project)],
-            check=True, capture_output=True, text=True,
-        )
-        self.assertEqual(own, {name: (project / name).read_bytes() for name in own})
-        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
-        subprocess.run([*git, "commit", "--no-verify", "-qm", "adopt"], cwd=project, check=True)
+        own = "## Our rules\n\nHand-written instructions.\n"
+        projects = {}
+        for name in ("edited", "deleted"):
+            project = projects[name] = scratch / name
+            subprocess.run(
+                ["copier", "copy", "--trust", "--defaults", "--skip-tasks",
+                 "--data", "project_name=agent-layer-test", "--data", "project_type=software/python",
+                 str(template), str(project)],
+                check=True, capture_output=True, text=True,
+            )
+            if name == "edited":  # its own section after the intro, in both files
+                for file in ("CLAUDE.md", "AGENTS.md"):
+                    text = (project / file).read_text()
+                    anchor = "## Conventions" if file == "CLAUDE.md" else "This project's agent instructions"
+                    self.assertIn(anchor, text)
+                    (project / file).write_text(text.replace(anchor, own + "\n" + anchor, 1))
+            else:
+                (project / "CLAUDE.md").unlink()
+                (project / "AGENTS.md").unlink()
+            subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+            subprocess.run([*git, "commit", "--no-verify", "-qm", "own"], cwd=project, check=True)
 
-        conventions = template / "templates/_base/_claude_conventions.md.jinja"
-        conventions.write_text(conventions.read_text() + "- **New:** a template change.\n")
+        # The next release changes what both files render.
+        for partial, line in (("_claude_conventions.md.jinja", "- **New:** a template change.\n"),
+                              ("_agents_pointer.md.jinja", "\nAlso new: a template change.\n")):
+            (template / "templates/_base" / partial).write_text((template / "templates/_base" / partial).read_text() + line)
         subprocess.run(["git", "add", "-A"], cwd=template, check=True)
         subprocess.run([*git, "commit", "--no-verify", "-qm", "v2"], cwd=template, check=True)
         subprocess.run(["git", "tag", "v2.0.0"], cwd=template, check=True)
-        subprocess.run(
-            ["copier", "update", "--trust", "--defaults", "--skip-tasks"],
-            cwd=project, check=True, capture_output=True, text=True,
-        )
+        for project in projects.values():
+            subprocess.run(
+                ["copier", "update", "--trust", "--defaults", "--skip-tasks", "--conflict", "inline"],
+                cwd=project, check=True, capture_output=True, text=True,
+            )
+            self.assertIn("_commit: v2.0.0", (project / ".copier-answers.yml").read_text())
 
-        self.assertIn("_commit: v2.0.0", (project / ".copier-answers.yml").read_text())
-        self.assertEqual(own, {name: (project / name).read_bytes() for name in own})
+        for file, line in (("CLAUDE.md", "- **New:** a template change."), ("AGENTS.md", "Also new: a template change.")):
+            with self.subTest(file=file):
+                merged = (projects["edited"] / file).read_text()
+                self.assertIn(own, merged)
+                self.assertIn(line, merged)
+                self.assertNotIn("<<<<<<<", merged)
+                self.assertFalse((projects["deleted"] / file).exists())
 
     def test_loop_render_seeds_approvals_ci_skeletons_and_loop_line(self) -> None:
         project = render()
@@ -1268,7 +1232,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
         tasks = mise["tasks"]
         self.assertEqual(["check:lint", "check:unit"], tasks["check"]["depends"])
         self.assertEqual(["check:*"], tasks["check:all"]["depends"])
-        self.assertIn("mise run --skip-tools agent:sync -- --frozen", tasks["check:agents"]["run"])
         self.assertEqual("mise run --skip-tools --jobs 1 --continue-on-error 'lint:*'", tasks["check:lint"]["run"])
         workflow = (project / ".github/workflows/ci.yml").read_text()
         self.assertEqual(["plan", "part", "lint", "check"], list(yaml.safe_load(workflow)["jobs"]))
@@ -1426,13 +1389,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
             )
         self.assertIn(
             "Every change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions say `Engineering loop: off`",
-            (project / ".apm/instructions/loop.instructions.md").read_text(),
+            (project / "docs/agents/loop.md").read_text(),
         )
-        self.assertNotIn("engineering-loop", (project / ".apm/instructions/project.instructions.md").read_text())
+        self.assertNotIn("engineering-loop", (project / "CLAUDE.md").read_text())
 
     def test_every_leaf_lands_through_a_ruleset_requiring_its_own_jobs(self) -> None:
         contract = {
-            "check", "check:all", "check:lint", "check:unit", "check:secrets", "check:agents",
+            "check", "check:all", "check:lint", "check:unit", "check:secrets",
             "test:fast", "test:unit", "test:changed", "ci:parts", "ci:check", "ci:approvals",
             "loop:approvals", "loop:land", "setup:dev", "setup:github", "agent:sync", "agent:claude", "agent:codex",
         }
@@ -1486,13 +1449,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 self.assertEqual([], [step["uses"] for step in plan["steps"] if "paths-filter" in step.get("uses", "")])
                 self.assertEqual(0, plan["steps"][0]["with"]["fetch-depth"])  # the base and the merge base
                 self.assertEqual(jobs["part"]["steps"][-1]["env"]["BASE_REF"], plan["steps"][-1]["env"]["BASE_REF"])
-                # The test part and check:agents skip prose; check:lint and check:secrets always run.
+                # The test part skips prose; check:lint and check:secrets always run.
                 code = ["**", "!**/*.md", "!docs/**", "!LICENSE"]
-                agents = ["**", "!README.md", "!CHANGELOG.md", "!docs/**", "!LICENSE"]
+                skill = ["**", "!README.md", "!CHANGELOG.md", "!docs/**", "!LICENSE"]
                 tests = {"data/dbt": {"check:unit": ["**", "!*.md", "!docs/**", "!LICENSE"]},
-                         "ai/skills": {"check:unit": agents}, "ai/mcp": {"check:smoke": code},
+                         "ai/skills": {"check:unit": skill}, "ai/mcp": {"check:smoke": code},
                          "authoring/content": {}}.get(project_type, {"check:unit": code})
-                self.assertEqual({**tests, "check:agents": agents},
+                self.assertEqual(tests,
                                  yaml.safe_load((project / ".github/check-paths.yml").read_text()))
 
                 # The tracker's components as the pack's labels.py reads them: each an `area:` label with its text.
@@ -1720,10 +1683,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 self.assertFalse((project / ".github/workflows/approvals.yml").exists())
                 self.assertFalse((project / ".github/workflows/gate.yml").exists())
                 self.assertFalse((project / ".github/rulesets").exists())
-                self.assertNotIn(
-                    "engineering-loop",
-                    (project / ".apm/instructions/project.instructions.md").read_text(),
-                )
+                for name in ("CLAUDE.md", "AGENTS.md"):
+                    self.assertNotIn("engineering-loop", (project / name).read_text(), name)
 
     def test_without_ci_only_approvals_is_written_and_merges_wait_for_it_alone(self) -> None:
         ship = b"name: Ship\non: workflow_dispatch\njobs: {}\n"  # the repo's own workflow, not valid for any linter
@@ -2275,17 +2236,14 @@ class AgentLayerGenerationTest(unittest.TestCase):
             ".claude/rules/project.md",
             ".agents/skills/audit-third-party-software/scripts/extract_strings_urls.py",
             ".codex/config.toml",
-            ".github/instructions/project.instructions.md",
-            "AGENTS.md",
-            "src/AGENTS.md",
-            "src/CLAUDE.md",
         ):
             self.assertRegex(path, managed, f"{path} must be left to APM")
 
-        # Project-owned files stay linted — including the root CLAUDE.md, which
-        # the template authors rather than APM compiling it.
+        # Project-owned files stay linted, the instruction files included: the project writes them, not APM.
         for path in (
             "CLAUDE.md",
+            "AGENTS.md",
+            "src/AGENTS.md",
             "README.md",
             "docs/index.md",
             "src/lego_sorter/__init__.py",

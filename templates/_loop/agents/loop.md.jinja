@@ -1,7 +1,7 @@
 # Loop facts
-{% if agent_layer_mode | default('compiled') == 'vendored' %}
+
 Every change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions say `Engineering loop: off` and `docs/agents/gatekeeper.md` sets `opt_out: true` under `loop`. Its project facts are in `docs/agents/`.
-{% endif %}
+
 The `engineering-loop` skill reads this file at every step but the gate.
 Replace each prompt with this project's fact; keep the headings. The policy is in `gatekeeper.md`.
 
