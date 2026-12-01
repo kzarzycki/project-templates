@@ -118,7 +118,7 @@ class AgentMiseTasksTest(unittest.TestCase):
                 f"{self.bin}/apm install --target claude,codex",
                 f"{self.bin}/apm compile --clean",
                 f"{self.bin}/apm compile --validate",
-                f"{self.bin}/apm audit --ci --no-policy",
+                f"{self.bin}/apm audit --ci --no-policy --no-drift",
                 f"{self.bin}/fnox check --all --non-interactive --if-missing error",
             ],
             self.commands(),
@@ -168,7 +168,7 @@ class AgentMiseTasksTest(unittest.TestCase):
             self.commands()[:2],
         )
 
-    def test_sync_frozen_checks_integrity_before_and_after_compile(self) -> None:
+    def test_sync_frozen_audits_once_with_the_drift_check(self) -> None:
         (self.project / "apm.lock.yaml").touch()
         self.initialize_git()
 
@@ -178,7 +178,6 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(
             [
                 f"{self.bin}/apm install --frozen --target claude,codex",
-                f"{self.bin}/apm audit --ci --no-policy",
                 f"{self.bin}/apm compile --clean",
                 f"{self.bin}/apm compile --validate",
                 f"{self.bin}/apm audit --ci --no-policy",
@@ -303,7 +302,7 @@ class AgentMiseTasksTest(unittest.TestCase):
             [
                 f"{self.bin}/apm install --target claude,codex",
                 f"{self.bin}/apm prune",
-                f"{self.bin}/apm audit --ci --no-policy",
+                f"{self.bin}/apm audit --ci --no-policy --no-drift",
             ],
             self.commands(),
         )
