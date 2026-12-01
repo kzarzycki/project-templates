@@ -901,6 +901,20 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertNotEqual(0, stale.returncode)
         self.assertIn("frozen agent configuration changed", stale.stderr)
 
+        # A committed hand edit passes that first check. The install puts the pack's bytes back, the audit's
+        # drift check then sees nothing, and the closing git status check is what fails the task (#194).
+        commit_project(project, "hand edit")
+        committed = subprocess.run(
+            [MISE, "run", "--skip-tools", "agent-sync", "--", "--frozen"],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(0, committed.returncode)
+        self.assertIn("frozen agent configuration changed", committed.stderr)
+        self.assertIn(".agents/skills/wayfinder/SKILL.md", committed.stderr)
+
     def test_vendored_layer_takes_a_local_skill_edit_through_intake_offline(self) -> None:
         project = render(
             agent_layer_mode="vendored",

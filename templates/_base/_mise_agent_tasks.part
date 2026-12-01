@@ -83,10 +83,7 @@ case "$mode" in
     # apm 0.35.0's update can leave out a skill that ships scripts/; an install puts it back.
     apm install --target "$agent_targets"
     ;;
-  frozen)
-    apm install --frozen --target "$agent_targets"
-    apm audit --ci --no-policy
-    ;;
+  frozen) apm install --frozen --target "$agent_targets" ;;
 esac
 {% if vendored -%}
 apm prune
@@ -94,7 +91,14 @@ apm prune
 apm compile --clean
 apm compile --validate
 {% endif -%}
-apm audit --ci --no-policy
+# The audit's drift check replays the install into a scratch dir and diffs it against the working
+# tree. Only frozen mode needs that (a committed tree against the lock); after an install this task
+# just ran, it would compare the install with itself and cost about half the audit.
+if [ "$mode" = frozen ]; then
+  apm audit --ci --no-policy
+else
+  apm audit --ci --no-policy --no-drift
+fi
 # Add native-output validation for every implemented coding agent here.
 if [ -f .mcp.json ]; then python3 -m json.tool .mcp.json >/dev/null; fi
 if [ -f .codex/config.toml ]; then python3 -c 'import tomllib; tomllib.load(open(".codex/config.toml", "rb"))'; fi
