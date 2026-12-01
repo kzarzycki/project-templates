@@ -39,6 +39,9 @@ fi
 #     stable release tag once, here, at generation (never on update); the project owns it from then on
 #     (_pack_pin.sh says how).
 [ "$operation" = update ] || bash "$(dirname "$0")/_pack_pin.sh" first || true
+#     renovate.json's pack preset follows the pins' release line (a `-next` pin needs renovate/next). On update
+#     the tasks see the fresh render, not the project's pin, so a migration in copier.yml runs it after the merge.
+[ "$operation" = update ] || bash "$(dirname "$0")/_pack_pin.sh" preset kzarzycki/agent-skills/engineering || true
 
 # 2. pinned tools. The dependencies, the hooks (each a mise task) and the first commit
 #    run through the toolchain mise pins, so install it first. Without mise, tools are

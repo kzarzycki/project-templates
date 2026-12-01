@@ -19,8 +19,10 @@ permissions: {}
 
 jobs:
   relay:
-{% if github_repository %}    if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}true }}{% endraw %}
-{% endif %}    runs-on: ubuntu-latest
+    # Only a review on a PR into the loop's branch{% if merge_queue %} and that branch's queue entries{% endif %}: `pull_request_review` takes no
+    # branch filter, so the job checks the PR's base. A release PR between long-lived branches (dev to main) is not the loop's.
+    if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% if merge_queue %}({% endif %}{% raw %}github.event.pull_request.base.ref == '{% endraw %}{{ default_branch }}'{% if merge_queue %}{% raw %} || github.event.merge_group.base_ref == 'refs/heads/{% endraw %}{{ default_branch }}'){% endif %}{% raw %} }}{% endraw %}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - run: echo "relayed to the Approvals workflow"

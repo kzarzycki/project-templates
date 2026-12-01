@@ -360,7 +360,7 @@ description = "The weekly workflow's step: runs deps:renovate with the RENOVATE_
 # App secret instead. Without it nothing is opened and nothing fails.
 run = """
 if [ -z "${RENOVATE_TOKEN:-}" ]; then
-  echo "::notice title=Renovate skipped::The RENOVATE_TOKEN secret is not set, so no dependency PRs are opened. Add a token with contents and pull-requests write as a repo or org secret named RENOVATE_TOKEN; see the README, Dependency updates: Renovate."
+  echo "::notice title=Renovate skipped::The RENOVATE_TOKEN secret is not set, so no dependency PRs are opened. Add a token with contents and pull-requests write as a repo or org secret named RENOVATE_TOKEN; see https://github.com/kzarzycki/project-templates#weekly-run-in-github-actions-agent-layer"
   exit 0
 fi
 export GH_TOKEN="$RENOVATE_TOKEN"
