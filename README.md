@@ -90,8 +90,6 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   (default: the `default_branch` answer, `main` unless you set it) once that branch exists. `test:fast` (alias `test`),
   `test:unit` and `test:changed` (the pre-push hook) run the tests alone.
 - `check:secrets` scans the branch's commits with gitleaks.
-- `check:agents`, with the compiled agent layer, runs `agent:sync -- --frozen`
-  once `apm.lock.yaml` is committed. The vendored layer has none.
 - `check` runs `check:lint` and `check:unit`; `check:all` runs every `check:`
   part.
 - `setup:dev` (alias `bootstrap`) installs the dependencies and the git hooks.
@@ -137,7 +135,7 @@ a part key over a block list, or a one-line flow list (`"check:unit": ["src/**"]
 Any other line, an anchor or a multi-line value for example, fails the `plan`
 job with the line's number, rather than skipping a part on a misread filter.
 
-The rendered filters give the test part and `check:agents` everything but prose
+The rendered filters give the test part everything but prose
 in this way, so a file nobody listed still runs the tests. `check:lint` and
 `check:secrets` have no filter: they run on every change, since a README is
 where a pasted key lands. A content project's `check:unit` has none either,
@@ -180,11 +178,15 @@ mise run check
 The old names `agent-sync`, `agent-claude` and `agent-codex` still run, as
 aliases.
 
-The first default sync creates `apm.lock.yaml`, installs the selected skills,
-compiles both supported coding-agent targets, and audits the result. Commit the
-manifest, lock, `.apm` sources, and generated Claude/Codex files. Later default
+The first default sync creates `apm.lock.yaml`, installs the selected skills
+for both supported coding-agent targets, and audits the result. Commit the
+manifest, the lock and the deployed Claude/Codex files. Later default
 syncs converge against that lock. Use `--refresh` to seek compatible dependency
-updates and `--frozen` in CI to reject stale committed state.
+updates. `--frozen` installs exactly what the lock records and fails if that
+changes the lock or a deployed file under `.agents`, `.claude` or `.codex`. Without the pack there is no
+dependency and no lock, so it has nothing to check and passes. A dependency
+with no committed lock fails it. The generated CI doesn't run it. Add it to a
+CI step to catch a deployed file that drifted from the lock.
 
 `apm.yml` is the single source of configured APM targets. Claude Code and Codex
 are the only coding agents currently implemented and acceptance-tested. GitHub
@@ -195,26 +197,27 @@ To add another coding-agent integration:
 1. Add its APM mapping to `apm.yml`.
 2. Add native-output validation for its generated files.
 3. Add an optional launcher only when the product has a stable CLI.
-4. Add an acceptance fixture for the compiled configuration.
+4. Add an acceptance fixture for its generated configuration.
 5. Add product-specific setup docs.
 
-The template supplies the compiler contract and task names. Instructions,
+The template supplies the APM contract and task names. Instructions,
 skills, concrete MCP servers, CLI dependencies, endpoints, and coding-agent-specific
 additions are project-owned. `include_fnox=true` adds an empty
 `fnox.toml` for machine bindings; the project chooses its profiles and providers.
 Native CLI credentials such as `gh auth login` remain in the CLI credential
 store.
 
-### Vendored agent layer
+### Instructions and skills are committed files
 
-`agent_layer_mode=vendored` is for a repo whose people own the root instructions
-and edit skills directly. Nobody there has to know APM: the skills and
-`CLAUDE.md` are ordinary committed files.
+The people of the repo own the root instructions and edit skills directly.
+Nobody there has to know APM: the skills and `CLAUDE.md` are ordinary committed
+files.
 
-- `CLAUDE.md` is hand-written, and `AGENTS.md` points Codex at it. Copier writes
-  both only when they are missing, so a project's own files survive `copy` and
-  `update`. There is no `.apm/instructions`, no `apm compile` and no
-  `check:agents`.
+- `CLAUDE.md` is the project's, and `AGENTS.md` points Codex at it. Copier
+  writes both at generation; `copier update` merges a template change into them
+  like into any other file, so the project's own lines stay, and a file the
+  project deleted stays deleted. Nothing compiles instructions: there is no
+  `.apm/instructions` and no `apm compile`.
 - The pack's skills are committed under `.claude/skills/` and `.agents/skills/`;
   only `apm_modules/` is ignored. `apm.lock.yaml` records each deployed file's
   hash.
@@ -277,7 +280,7 @@ port it into the pack first), or delete it to keep the current file. A saved
 deletion is an empty `.saved` marker: delete both the file and the marker to
 keep the deletion.
 
-Copier does not install APM or fnox, contact a secret provider, compile coding
+Copier does not install APM or fnox, contact a secret provider, install coding
 agent configuration, or launch a coding agent. `mise install` installs the
 pinned tools after generation. Use `include_agent_layer=false` to omit the
 coding-agent integration or `include_fnox=false` to keep APM and the launch tasks
@@ -294,18 +297,17 @@ With the pack on, the question `loop` (default yes) turns on the pack's
 template's other files. The loop's files live once, in `templates/_loop/`, and each
 template links to them; a loop-off project has no loop, gatekeeper or approvals file
 or text. The loop adds its own files and edits no shared one:
-`.apm/instructions/loop.instructions.md` (the line that says every change that lands as a PR runs
-the skill, unless a developer's personal instructions say `Engineering loop: off` and
-gatekeeper.md allows it, and the Evidence sentence that was in the PR template),
+`docs/agents/` (the top of `loop.md` says every change that lands as a PR runs
+the skill, since `CLAUDE.md` is yours, unless a developer's personal instructions say `Engineering loop: off` and
+gatekeeper.md allows it),
 `.mise/conf.d/loop.toml` (its mise tasks, including `ci:narrowed`),
 `.github/workflows/loop-ci.yml` (the narrowed run, the nightly and the `loop-check`
 required check, which the loop's ruleset lists), the approvals workflows and the
 ruleset. CI's own `plan` job calls a `ci:narrowed` task when the project has one. A project that
 answered `engineering_loop` before keeps that answer as `loop` with one plain `copier update`;
-the update adds `loop-ci.yml`, `.mise/conf.d/loop.toml` and `loop.instructions.md` and the
+the update adds `loop-ci.yml` and `.mise/conf.d/loop.toml`, and the
 ruleset gains `loop-check` (run `mise run setup:github` to apply it). The loop can be turned on only in
-a project made from this template. With the vendored layer the loop's line is the top of
-`docs/agents/loop.md`, since `CLAUDE.md` is yours. The loop reads this project's
+a project made from this template. The loop reads this project's
 facts from four files, seeded with a heading and a short prompt per fact:
 
 - `docs/agents/gatekeeper.md`: a `## Policy` block of YAML the pack's `approvals.py`
@@ -542,16 +544,9 @@ Updating to v0.8.0 moves the pack to `^0.16.0`. With the loop on:
   Renames happen in place, so issues keep their labels, and a label still on an
   issue is never deleted.
 
-Updating to the next release moves APM to 0.33.0 and asks `agent_layer_mode`:
-
-- `compiled`, the default, keeps today's layer. Run `mise install`, then
-  `mise run agent:sync`, and commit what it changes.
-- `vendored` (Vendored agent layer) drops `check:agents` and the
-  `.apm/instructions` seed, adds `agent:intake` and gitignores `.agent-intake/`.
-  Copier keeps an existing `CLAUDE.md` and `AGENTS.md`, so make them the
-  hand-written ones. Delete `.apm/instructions` and the nested `AGENTS.md` and
-  `CLAUDE.md` files `apm compile` wrote, since nothing updates them any more,
-  then run `mise run agent:sync` and commit the result.
+Updating to the next release moves APM to 0.33.0: run `mise install`, then
+`mise run agent:sync`, and commit what it changes. (That release also asked
+`agent_layer_mode`; the question is gone again, see the note on `compiled` below.)
 
 The next release asks `github_repository` (default empty, which changes
 nothing). Answer `owner/name` to run the workflows only in that repository.
@@ -606,9 +601,8 @@ it adds what it wants by hand:
 - issue-tracker.md: a `## Board` section naming the board's column for each
   loop column, such as ``- `Build` is `In progress` ``, when the board's
   names differ from the loop's.
-- With the vendored layer, `CLAUDE.md` is the project's too: add the opt-out
-  clause to its loop line by hand. The compiled layer's
-  `.apm/instructions/project.instructions.md` gets it from the update.
+- `CLAUDE.md` is the project's too: add the opt-out clause to its loop line
+  by hand.
 
 Updating to the next release sets `indent_size = 4` for `*.swift` in
 `.editorconfig`, since Xcode honours the file and would otherwise indent Swift
@@ -661,9 +655,8 @@ project task calling `post_demo.sh` moves to `demo.sh`. The pack's 0.24.0 change
   `labels:`, `categories:`, `renames:` (`frontend: area:web`) and `board:`
   (`Build: In progress`), each item `name: text`. § Never on GitHub stays
   prose.
-- The loop line in `CLAUDE.md` or `.apm/instructions/project.instructions.md`
-  names `opt_out: true` instead of `Opt-out: allowed`; the compiled layer gets
-  it from the update, a vendored `CLAUDE.md` takes it by hand.
+- The loop line in `CLAUDE.md` names `opt_out: true` instead of
+  `Opt-out: allowed`; edit it by hand.
 - The tasks call the scripts with `uv run`, which installs their PyYAML, and
   the approvals workflow installs `uv` through mise.
 
@@ -733,6 +726,25 @@ loop-written `main.json` and adds the new file; a `main.json` that is not the lo
 (it doesn't name `loop-merge-queue`) is set aside during the update and put back.
 Run `mise run setup:github` afterwards: it applies the new file to the ruleset of the
 same name, so nothing changes on GitHub.
+
+Updating to the next release removes `agent_layer_mode` and its `compiled` layer,
+the old default: every project keeps its instructions by hand, as `vendored` did
+(see Instructions and skills are committed files). A project that answered
+`compiled` updates without a question, and Copier drops the answer.
+
+- `AGENTS.md`, which `apm compile` wrote, now conflicts with the template's
+  pointer to `CLAUDE.md` (both added). Keep the pointer and move any line you
+  still need into `CLAUDE.md`. From then on both files merge like any other.
+- `.apm/instructions` stays: Copier would delete the files it once rendered
+  there without comparing their content, so after the merge the update puts
+  the folder back as the project last committed it. Files you added there stay
+  as they are. Nothing compiles it any more: move what it says into
+  `CLAUDE.md`, then delete it and the nested `AGENTS.md` and `CLAUDE.md` files
+  `apm compile` wrote.
+- `check:agents` goes. `agent:sync` runs `apm prune` in place of
+  `apm compile`, and first `agent:intake -- --check`, which refuses while a
+  committed skill file differs from the pack's copy; `.agent-intake/` is
+  gitignored. Run `mise run agent:sync` and commit the result.
 
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run

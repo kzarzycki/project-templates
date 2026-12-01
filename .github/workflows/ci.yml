@@ -140,7 +140,8 @@ jobs:
           git log -1 --format='%b' | grep -q 'Co-Authored-By: Claude'
           test -f apm.yml
           test -f fnox.toml
-          test -f .apm/instructions/project.instructions.md
+          test ! -e .apm
+          grep -q 'CLAUDE.md' AGENTS.md
           test ! -e .agents-toolkit
           test ! -e scripts/agent-layer
           grep -q 'git: kzarzycki/agent-skills/engineering' apm.yml
@@ -163,7 +164,7 @@ jobs:
           test -f docs/agents/loop.md
           test -f docs/agents/issue-tracker.md
           test -f docs/agents/coding-standards.md
-          grep -q 'engineering-loop' .apm/instructions/loop.instructions.md
+          grep -q 'engineering-loop' docs/agents/loop.md
           test -f .github/workflows/loop-ci.yml
           grep -q 'loop-check' .github/rulesets/loop-merge-queue.json
       - name: Run every check the generated CI runs
