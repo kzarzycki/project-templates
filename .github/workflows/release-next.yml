@@ -1,7 +1,8 @@
 name: Release next
 
 # Every green push to main gets a v<next minor>.0-dev.<N> tag (scripts/next_tag.py), which a project can pin as
-# its copier _commit. A stable release stays a manual tag. It runs after CI so a red main is never tagged.
+# its copier _commit. promote.yml turns the newest one into the stable tag once its renders pass. It runs after CI so a
+# red main is never tagged.
 on:
   workflow_run:
     workflows: [CI]
