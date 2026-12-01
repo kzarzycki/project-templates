@@ -1159,6 +1159,15 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertNotIn("engineering-loop", (no_loop / "CLAUDE.md").read_text())
         self.assertNotIn("engineering-loop", (no_loop / "AGENTS.md").read_text())
 
+    def test_no_template_helper_lands_in_a_render(self) -> None:
+        # The template's own files start with one underscore: copier's scripts at the root (_apm_keep.sh, _post_gen.sh, ...)
+        # and the partials under templates/_*. A project gets none of them; a dunder like __init__.py is project code.
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                project = render(project_type, **answers)
+                landed = sorted(str(p.relative_to(project)) for p in project.rglob("_*") if not p.name.startswith("__"))
+                self.assertEqual(landed, [])
+
     def test_copier_update_merges_the_root_instructions_and_keeps_a_deleted_one_deleted(self) -> None:
         # #186 rule 2: CLAUDE.md and AGENTS.md merge like any other file, with no skip entry.
         scratch = Path(tempfile.mkdtemp(prefix="instructions-update-"))
