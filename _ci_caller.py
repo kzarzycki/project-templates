@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Moves a project's ci.yml onto loop-checks.yml (#184). Run by _post_gen.sh from the project root.
+
+ci.yml is a seed, so copy and update never write over one that exists. The template's merge checks now
+live in .github/workflows/loop-checks.yml, which ci.yml's job `loop` calls, and the loop's ruleset
+requires their checks as `loop / check` and `loop / lint`. A ci.yml the template wrote before that still
+runs the jobs plan, part, lint and check itself, so their checks are the bare `check` and `lint`.
+
+ci.yml's jobs become the job `loop` (templates/_base/_ci_loop_job.yml), and its other lines stay, only when
+nothing of the repo's would be lost or broken:
+- the block from the jobs' opening comment to `run: mise run ci:check` is what the template writes, the
+  same lines as the jobs of the freshly rendered loop-checks.yml, with comments, blank lines and action
+  versions (which Renovate moves) left out; and
+- no other job's `needs:` may name one of those jobs, since it would need a job that no longer exists.
+Otherwise ci.yml stays as it is, and the note says what to change by hand.
+
+ponytail: runs on every copy and update, since a migration's version cannot reach a project pinned to a
+-dev tag; delete it once no project predates loop-checks.yml. A block from before v0.15.0 differs from the
+template's current jobs, so such a project gets the note.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+CI = Path(".github/workflows/ci.yml")
+CALLED = Path(".github/workflows/loop-checks.yml")
+START = "  # The merge checks are the mise task group check:*"
+END = "        run: mise run ci:check\n"
+JOBS = ("plan", "part", "lint", "check")
+NOTE = ("ci.yml does not call loop-checks.yml and was left as it is{why}: replace its jobs plan, part, lint and check "
+        "with the job `loop` from the template's templates/_base/_ci_loop_job.yml, move any edit of yours in them to "
+        "loop-checks.yml, and change a `needs:` on them to `loop`, since the loop's ruleset requires `loop / check` "
+        "and `loop / lint`")
+
+
+def code(lines: list[str]) -> list[str]:
+    """The lines without comments, blank lines and the version of each action (`uses: a/b@<sha>` is `uses: a/b`)."""
+    found = []
+    for line in lines:
+        line = re.sub(r"(^|\s+)#( .*)?$", "", line.rstrip("\n"))
+        line = re.sub(r"(uses: [^@\s]+)@\S+", r"\1", line)
+        if line.strip():
+            found.append(line)
+    return found
+
+
+def needs(lines: list[str]) -> set[str]:
+    """The old jobs' names that a `needs:` among these lines may name, erring toward a name: a false one costs the repo
+    one manual step, a missed one a ci.yml GitHub refuses. A value runs from the `needs:` key to the next key at the
+    same or lower indent, comments left out, so every YAML form (quoted, flow over many lines, block list) counts; an
+    alias in it (`*name`) counts as a name, since the anchor's list is out of sight."""
+    text = [re.sub(r"(^|\s)#.*$", "", line.rstrip("\n")) for line in lines]
+    key = re.compile(r"""\s*["']?[\w-]+["']?\s*:(\s|$)""")
+    found = set()
+    for i, line in enumerate(text):
+        for match in re.finditer(r"""(?<![\w-])["']?needs["']?\s*:""", line):
+            indent, value = len(line) - len(line.lstrip()), [line[match.end() :]]
+            for after in text[i + 1 :]:
+                if key.match(after) and len(after) - len(after.lstrip()) <= indent:
+                    break
+                value.append(after)
+            found |= set(re.findall(rf"(?<![\w-])({'|'.join(JOBS)})(?![\w-])", "\n".join(value)))
+            found |= set(re.findall(r"\*[\w-]+", "\n".join(value)))
+    return found
+
+
+def move(job: str) -> str | None:
+    """What it did to ci.yml, or None when there was nothing to do."""
+    if not (CI.is_file() and CALLED.is_file()):
+        return None
+    lines = CI.read_text().splitlines(keepends=True)
+    if any(line.strip() == "uses: ./.github/workflows/loop-checks.yml" for line in lines):
+        return None
+    starts = [i for i, line in enumerate(lines) if line.startswith(START)]
+    ends = [i for i, line in enumerate(lines) if line == END]
+    if not (len(starts) == 1 and len(ends) == 1 and starts[0] < ends[0]):
+        return NOTE.format(why="")
+    block, rest = lines[starts[0] : ends[0] + 1], lines[: starts[0]] + lines[ends[0] + 1 :]
+    called = CALLED.read_text().splitlines(keepends=True)
+    if code(block) != code(called[called.index("jobs:\n") + 1 :]):
+        return NOTE.format(why=" (its jobs plan, part, lint and check are not the template's: the repo changed them, "
+                               "or they come from a release before v0.15.0)")
+    if named := sorted(needs(rest)):
+        return NOTE.format(why=f" (another job needs {', '.join(named)})")
+    lines[starts[0] : ends[0] + 1] = [job]
+    CI.write_text("".join(lines))
+    return "ci.yml: the template's jobs plan, part, lint and check became the job `loop`, which calls loop-checks.yml"
+
+
+if __name__ == "__main__":
+    if done := move(Path(sys.argv[1]).read_text()):
+        print(f"  → {done}")

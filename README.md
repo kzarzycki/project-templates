@@ -73,8 +73,8 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   costs no Actions minutes.
 - `check:lint` (aliases `lint`, `fmt`) runs every `lint:` task, with or
   without pre-commit installed.
-- The rendered CI also has a `lint` job, a required check in the rendered
-  ruleset, that runs `check:lint` on every PR push (and each queue entry) with
+- The rendered CI also has a `lint` job (the check `loop / lint`, required in the rendered
+  ruleset) that runs `check:lint` on every PR push (and each queue entry) with
   no tests and no build, whatever the project does to the rest of its gate, such
   as gating only in the merge queue. It sets `LINT_BASE` to the change's base, so
   `files-or-repo` lints only the files changed since the merge base, and the
@@ -106,7 +106,10 @@ named in `.github/check-paths.yml` runs only when a changed file matches its
 filter, and a part the file does not name always runs. With no base to compare
 with (a new branch's first push, a commit the checkout lacks, or `BASE_REF`
 unset when run locally) every part runs. A matrix job named after each part runs
-`mise run <part>`.
+`mise run <part>`. These jobs (`plan`, the parts, `lint` and the aggregate `check`) are in
+`.github/workflows/loop-checks.yml`, which `copier update` keeps current. `ci.yml` is the repo's
+own (a seed, below) and calls them from one job, `loop`, so GitHub names their checks
+`loop / check`, `loop / lint` and `loop / check:unit`.
 
 With the engineering loop on, a PR or a push to the default branch runs narrowed when
 `docs/agents/loop.md` has an `Affected tests: <command>` line and no `Gate: full`
@@ -338,7 +341,7 @@ every merge. § Approvals explains three settings the seed leaves off:
 `spec.auto: true`, a `signoff` section and `opt_out: true` under `loop`. The
 `.github/workflows/approvals.yml` workflow posts the merge result as the
 `loop:approvals` commit status on the PR head: pending while it waits for CI's
-`check` or a label a rule asks for, failure when a proof is missing, success once every proof
+`loop / check` or a label a rule asks for, failure when a proof is missing, success once every proof
 holds. It reruns when a label or the PR body changes and when CI completes. It
 only posts the status and never merges, so its job reads `contents` and writes
 only statuses, issues (`risk:high`) and pull requests (removing `approved:merge`
@@ -379,8 +382,11 @@ branch filter on `pull_request`. A push whose commit already has a passing
 exactly the commit it tested; the plan job looks that run up with `actions: read`,
 and on any lookup failure the path filters decide, as on any other push. With the loop on, `.github/rulesets/loop-merge-queue.json` is
 the `loop-merge-queue` ruleset on the default branch: changes only through a squashed PR with
-every review thread resolved, no bypass, and exactly two required names, CI's
-`check` job and the `loop:approvals` status. Its name stays `loop-merge-queue`,
+every review thread resolved, no bypass, and four required names: CI's
+`loop / check` and `loop / lint`, `loop-ci.yml`'s `loop-check` and the `loop:approvals` status. Those two
+names need the pack's gatekeeper at gatekeeper-v0.36.10-next or newer (the engineering pack's
+engineering-v0.36.10-next): an older one reads `loop / check` as three checks, `loop`, `/` and `check`, waits
+for checks that never report, and `loop:approvals` never completes. Its name stays `loop-merge-queue`,
 since `setup:github` finds its ruleset by that name, and a rename would leave the
 old one, queue included, in place. `merge_queue` defaults to false; answering
 true adds GitHub's merge queue (squash, all-green grouping) to the ruleset and a
@@ -421,7 +427,7 @@ workflow and no `.github/check-paths.yml`, and no `ci:parts` or `ci:check` task;
 no workflow but `approvals.yml` and `approvals_relay.yml` are written, so the repo's own workflows stay as
 they are. The ruleset requires only `loop:approvals`, and the seeded
 `docs/agents/gatekeeper.md` has `ci: false` under `loop` in its policy. The merge approval then stops looking for
-a green `check`. Its proof instead is
+a green `loop / check`. Its proof instead is
 `uv run .agents/skills/gatekeeper/scripts/gatekeeper.py record checks <pr>`, run
 on a clean checkout at the PR's head commit. It runs `mise run check:all` there and,
 when the check passes without changing the tree, posts `Local check passed` with
@@ -746,6 +752,26 @@ the old default: every project keeps its instructions by hand, as `vendored` did
   committed skill file differs from the pack's copy; `.agent-intake/` is
   gitignored. Run `mise run agent:sync` and commit the result.
 
+Updating to the next release makes the files listed under Adopt (below) seeds, and moves CI's merge
+checks to `.github/workflows/loop-checks.yml`. `ci.yml` is now a seed, so the update itself leaves it.
+The post-generation task then replaces the template's old jobs in it (`plan`, `part`, `lint`, `check`)
+with the job `loop` and keeps the repo's other lines, but only when nothing of the repo's would be lost or broken:
+
+- Those jobs must be exactly what the template wrote. An edit inside them, such as a tuned `timeout-minutes`,
+  would be dropped, and jobs from a release before v0.15.0 differ from the current ones. A changed action
+  version (Renovate's) still counts as the template's.
+- No other job's `needs:` may name one of them, since after the move it would need a job that no longer
+  exists and GitHub would run nothing of `ci.yml`. The task errs toward the note: any mention of `plan`,
+  `part`, `lint` or `check` in a `needs:` value, in any YAML form, counts.
+
+Otherwise `ci.yml` stays as it is and the task prints a note. Make the change by hand: put the job `loop`
+from `templates/_base/_ci_loop_job.yml` in place of the four jobs, move your edits in them to
+`loop-checks.yml` (it merges, so they survive later updates), and change a `needs:` on them to `loop`.
+The checks are then `loop / check` and `loop / lint`. The ruleset on GitHub still requires the bare
+`check` and `lint`, which the new `ci.yml` no longer reports, so run `mise run setup:github` from the
+update's branch before merging it; another open PR then needs a rebase onto the update to report the new names. `pyproject.toml` keeps its
+`[tool.ruff]` settings; replace them with `extend = ".config/ruff-base.toml"` to take the template's.
+
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run
 `mise run agent:intake -- --refresh`, then `agent:sync`, and commit what they
@@ -872,7 +898,8 @@ Every job in the generated workflows sets `timeout-minutes`, and `ghalint` fails
 a job that doesn't. The template can't know your run times, so the values it ships
 are generous defaults (10 minutes for the small jobs, 45 for `part` and
 `affected`). After `copier update`, set each job's `timeout-minutes` to about 2x
-its slowest recent successful run, rounded up:
+its slowest recent successful run, rounded up. The merge checks' limits are in
+`loop-checks.yml`, which merges: an edited limit conflicts only when the template changes that line.
 
 ```bash
 # Duration in minutes of each recent successful run of the CI workflow.
@@ -957,9 +984,10 @@ git diff --name-only --diff-filter=U
   because the template has a different one.
 - **Bring in the template's feature.** Every task, job, hook, pin and instruction the template adds stays, in its
   own hunk, written as the template wrote it. The loop needs the template's `agent:sync`, `check:lint`,
-  `setup:dev`, `check:all` and `deps:renovate-weekly` tasks, the `apm` and `fnox` pins in `mise.toml`, and CI jobs
-  named `check` and `lint`, which its ruleset requires.
-- **A seed file** (below): take the repo's version, then add by hand the template's parts the loop needs. Later
+  `setup:dev`, `check:all` and `deps:renovate-weekly` tasks, the `apm` and `fnox` pins in `mise.toml`, and the CI
+  job `loop`, whose checks `loop / check` and `loop / lint` its ruleset requires.
+- **A seed file** (below): take the repo's version, then add by hand the template's parts the loop needs: the job
+  `loop` in `ci.yml`, and `extend = ".config/ruff-base.toml"` under `[tool.ruff]` in `pyproject.toml`. Later
   updates skip it.
 - **A merge file**: resolve per hunk, so later updates stay clean. A repo section goes in its own place, for
   example after the intro of `CLAUDE.md`; do not interleave its lines with the template's.
@@ -968,8 +996,18 @@ git diff --name-only --diff-filter=U
 
 | Files | Rule |
 |---|---|
-| The paths `_skip_if_exists` lists in `copier.yml`, such as `docs/agents/*.md` | Seed: `copy` and `update` write one only when it is missing, and never touch one the repo has. A seed the repo deletes comes back at the next update. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
+| The paths `_skip_if_exists` lists in `copier.yml`: `README.md`, `LICENSE`, `pyproject.toml`, `.env.example`, `fnox.toml`, `docs/adr/0001-record-architecture-decisions.md`, `docs/agents/*.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/ci.yml`, `.github/check-paths.yml`, and the starter code (`src/`, `tests/test_smoke.py` and each leaf's equivalent, the apple leaf's gate script included) | Seed: `copy` and `update` write one only when it is missing, and never touch one the repo has. A seed the repo deletes comes back at the next update. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
 | Every other file the template renders | Merge: `copier update` brings each template change in and keeps the repo's edits. An update never brings back a file the repo deleted. |
+
+Two parts every repo shares stay in a side file the template keeps current, which the seed includes:
+
+- `.config/ruff-base.toml` holds ruff's rules; `pyproject.toml` reads it with
+  `extend = ".config/ruff-base.toml"` under `[tool.ruff]`. A setting in `pyproject.toml` wins, and a `select`
+  there replaces the base's (`extend-select` adds to it). A repo with its own `ruff.toml` puts the `extend`
+  line there, since that file shadows `pyproject.toml`. A rule the template adds can fail the repo's lint at
+  the next update.
+- `.github/workflows/loop-checks.yml` holds the merge checks; `ci.yml` keeps the repo's own jobs and `on:`
+  plus the job `loop` (`uses: ./.github/workflows/loop-checks.yml`), whose checks the loop's ruleset requires.
 
 Then:
 

@@ -1,0 +1,9 @@
+  # The template's merge checks (the plan, one job per check: part, lint and the aggregate check) live in
+  # loop-checks.yml, which `copier update` keeps current; this file is the repo's own and later updates leave it alone.
+  # GitHub names each called job's check `<this job> / <job>`, so a ruleset requires them as `loop / check` and `loop / lint`.
+  # Add the repo's own jobs beside this one.
+  loop:
+    uses: ./.github/workflows/loop-checks.yml
+    permissions:
+      contents: read
+      actions: read # the plan finds the merge queue's run of a push's commit; the check names the failed parts

@@ -292,6 +292,7 @@ if [ "${PLAN:-}" = success ] && [ "${PARTS:-}" = skipped ] && [ "${PLANNED:-}" =
 fi
 echo "::error::plan: ${PLAN:-unknown}, parts: ${PARTS:-unknown}"
 failed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .name')" || failed=""
+# A called job is named `<caller job> / <job>` (`loop / check:unit`): each word is matched on its own.
 for part in $failed; do
   case "$part" in check:*) echo "::error::$part failed; rerun it with: mise run $part" ;; esac
 done

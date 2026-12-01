@@ -20,6 +20,8 @@ from tests.test_agent_layer_generation import mise_config, LEAVES, MISE, render
 AFFECTED = ".agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests"
 NIGHTLY = ".agents/skills/engineering-loop/scripts/nightly.py red"
 SCRIPTS = Path(".agents/skills/gatekeeper/scripts")
+# ci.yml calls loop-checks.yml from its job `loop`: a linter reads the pair, so it checks the call too.
+CI_PAIR = (".github/workflows/ci.yml", ".github/workflows/loop-checks.yml")
 
 # The pack's reader of loop.md (gatekeeper.py at the pinned release: AFFECTED, FULL_GATE, narrowing), as far as
 # ci:narrowed uses it; the tests run the task against it, so its grammar is the pack's, not the task's.
@@ -56,8 +58,9 @@ def tasks_comment(project: Path, name: str) -> str:
     return text[start:text.index("run =", start)]
 
 
-def workflow(project_type: str, **answers: object) -> tuple[dict, str]:
-    text = (render(project_type, **answers) / ".github/workflows/ci.yml").read_text()
+def workflow(project_type: str, name: str = "ci", **answers: object) -> tuple[dict, str]:
+    """A rendered workflow: ci.yml, or loop-checks.yml (`name="loop-checks"`), the merge checks ci.yml's job `loop` calls."""
+    text = (render(project_type, **answers) / f".github/workflows/{name}.yml").read_text()
     return yaml.safe_load(text), text
 
 
@@ -124,7 +127,7 @@ class NarrowedCiTest(unittest.TestCase):
     def test_the_narrowed_run_replaces_the_parts_and_the_check_waits_for_it(self) -> None:
         for project_type, answers in LEAVES:
             with self.subTest(project_type=project_type, **answers):
-                jobs = workflow(project_type, **answers)[0]["jobs"]
+                jobs = workflow(project_type, "loop-checks", **answers)[0]["jobs"]
                 loop_jobs = loop_workflow(project_type, **answers)[0]["jobs"]
                 plan = jobs["plan"]
                 steps = plan["steps"]
@@ -335,19 +338,22 @@ class NarrowedCiTest(unittest.TestCase):
         for answers in ({"loop": False}, {"include_engineering_workflow": False}, {"include_agent_layer": False}):
             with self.subTest(**answers):
                 ci, text = workflow("software/python", **answers)
-                self.assertNotIn("affected", ci["jobs"])
-                self.assertNotIn("nightly-red", ci["jobs"])
+                called, called_text = workflow("software/python", "loop-checks", **answers)
+                self.assertEqual(["loop"], list(ci["jobs"]))
+                self.assertEqual(["plan", "part", "lint", "check"], list(called["jobs"]))
                 self.assertNotIn("schedule", ci[True])
-                self.assertNotIn("affected-tests", text)
-                self.assertNotIn("nightly.py", text)
+                for text in (text, called_text):
+                    self.assertNotIn("affected-tests", text)
+                    self.assertNotIn("nightly.py", text)
 
     def test_a_rendered_workflow_passes_actionlint_and_zizmor(self) -> None:
+        # The caller and the workflow it calls together: actionlint checks the call against the called file.
         project = render("software/python")
         tools = mise_config(project)["tools"]
         for linter, args in (("actionlint", ()), ("zizmor", ("--offline",))):
             with self.subTest(linter=linter):
                 result = subprocess.run(
-                    [MISE, "exec", f"{linter}@{tools[linter]}", "--", linter, *args, ".github/workflows/ci.yml"],
+                    [MISE, "exec", f"{linter}@{tools[linter]}", "--", linter, *args, *CI_PAIR],
                     cwd=project, capture_output=True, text=True,
                 )
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -363,8 +369,9 @@ class NarrowedCiTest(unittest.TestCase):
             tools = mise_config(project)["tools"]
             for linter, args in (("actionlint", ()), ("zizmor", ("--offline",))):
                 with self.subTest(template=project_type, linter=linter):
+                    pair = [path for path in CI_PAIR if (project / path).exists()]
                     result = subprocess.run(
-                        [MISE, "exec", f"{linter}@{tools[linter]}", "--", linter, *args, ".github/workflows/ci.yml"],
+                        [MISE, "exec", f"{linter}@{tools[linter]}", "--", linter, *args, *pair],
                         cwd=project, capture_output=True, text=True,
                     )
                     self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -377,7 +384,7 @@ class LintFloorTests(unittest.TestCase):
         for answers in ({}, {"merge_queue": True}, {"loop": False}):
             with self.subTest(**answers):
                 project = render("software/python", **answers)
-                jobs = yaml.safe_load((project / ".github/workflows/ci.yml").read_text())["jobs"]
+                jobs = yaml.safe_load((project / ".github/workflows/loop-checks.yml").read_text())["jobs"]
                 lint = jobs["lint"]
                 self.assertNotIn("needs", lint)  # not behind plan, narrowing or a part
                 self.assertEqual("${{ !github.event.pull_request.draft }}", lint["if"])
@@ -389,15 +396,16 @@ class LintFloorTests(unittest.TestCase):
                     continue  # loop off: no ruleset
                 ruleset = json.loads((project / ".github/rulesets/loop-merge-queue.json").read_text())
                 [checks] = [r["parameters"]["required_status_checks"] for r in ruleset["rules"] if r["type"] == "required_status_checks"]
-                self.assertIn("lint", [c["context"] for c in checks])
+                self.assertIn("loop / lint", [c["context"] for c in checks])  # ci.yml's job `loop` calls it
 
     def test_queue_gated_project_keeps_lint_on_pull_requests(self) -> None:
         project = render("software/python", merge_queue=True)
         ci = yaml.safe_load((project / ".github/workflows/ci.yml").read_text())
         self.assertIn("pull_request", ci[True])
         self.assertIn("merge_group", ci[True])
-        self.assertIn("github.event.merge_group.base_sha", ci["jobs"]["lint"]["env"]["LINT_BASE"])
-        self.assertNotIn("github.event_name", ci["jobs"]["lint"].get("if", ""))
+        lint = yaml.safe_load((project / ".github/workflows/loop-checks.yml").read_text())["jobs"]["lint"]
+        self.assertIn("github.event.merge_group.base_sha", lint["env"]["LINT_BASE"])
+        self.assertNotIn("github.event_name", lint.get("if", ""))
 
     def test_check_lint_has_no_path_filter(self) -> None:
         for project_type, answers in LEAVES:

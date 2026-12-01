@@ -149,7 +149,8 @@ jobs:
           grep -q '^\[tasks."agent:claude"\]$' mise.toml
           grep -q '^\[tasks."agent:codex"\]$' mise.toml
           grep -q '^\[tasks.check\]$' mise.toml
-          grep -q 'run: mise run ci:parts' .github/workflows/ci.yml
+          grep -q 'run: mise run ci:parts' .github/workflows/loop-checks.yml
+          grep -q 'uses: ./.github/workflows/loop-checks.yml' .github/workflows/ci.yml
           grep -q '^\[tasks."loop:approvals"\]$' .mise/conf.d/loop.toml
           grep -q '^\[tasks."loop:land"\]$' .mise/conf.d/loop.toml
           ! grep -q 'loop:' mise.toml

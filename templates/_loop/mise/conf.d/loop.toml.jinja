@@ -49,7 +49,7 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "sha=$found" >> "$GITHUB_OUTPUT"; fi
 
 [tasks."loop:approvals"]
 alias = "gate"
-description = "Checks the loop's proofs on GitHub: approved spec, verdict, Evidence, merge approval. merge exits 3 while it waits for check, or for the owner's approved:merge on a high-risk PR."
+description = "Checks the loop's proofs on GitHub: approved spec, verdict, Evidence, merge approval. merge exits 3 while it waits for loop / check, or for the owner's approved:merge on a high-risk PR."
 usage = '''
 arg "<point>" help="build or merge"
 arg "[pr]" help="the PR number; default: this branch's PR"
@@ -128,8 +128,9 @@ flag "--dry-run" help="Print what labels.py would change; write nothing to GitHu
 '''
 # The task owns only the ruleset named loop-merge-queue and never reads or changes another one:
 # GitHub layers every active ruleset on a branch, so the repo's own rules keep applying.
-{% if include_ci %}# The ruleset requires CI's `check` job and the `loop:approvals` status by name: rename one, update
-# the ruleset, rerun this.
+{% if include_ci %}# The ruleset requires CI's `loop / check` and `loop / lint` checks (ci.yml's job `loop` calling
+# loop-checks.yml), loop-ci.yml's `loop-check` and the `loop:approvals` status by name: rename one,
+# update the ruleset, rerun this.
 {% else %}# The ruleset requires the `loop:approvals` status by name: rename it, update the ruleset, rerun this.
 {% endif %}run = '''
 command -v gh >/dev/null || { echo "error: gh is required; install the GitHub CLI and run 'gh auth login'" >&2; exit 127; }
