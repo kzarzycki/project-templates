@@ -81,7 +81,8 @@ CI narrows a pull request's and a push to the default branch's check when this f
 in place of the check: parts, and a nightly run of the full parts opens an issue naming
 the merges since the last green when it ends red. {% if seeded %}This seed's line names `test:affected`, which
 runs the whole-repo lints, then the tests the change affects against `GATE_BASE`{% if project_type == 'software/node' or (project_type == 'ai/mcp' and language == 'node') %}
-(vitest `--changed`){% else %}; this language has no base-relative selector, so it runs
+(vitest `--changed`){% elif project_type == 'software/python' or project_type == 'ai/mcp' %}
+(`scripts/affected_tests.py`, whose docstring has its rules){% else %}; this language has no base-relative selector, so it runs
 the whole unit suite until the pack's selector (kzarzycki/agent-skills#2217) replaces it{% endif %}.
 {% else %}Write your selector's command there; this project has no seeded line. {% endif %}The line `Gate: full` returns every gate to the
 full check, so a project with a weak selector can keep it while the selector is fixed.

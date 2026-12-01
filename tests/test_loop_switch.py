@@ -28,6 +28,8 @@ LOOP_PATHS = (
     "docs/agents", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
     ".github/workflows/loop-ci.yml", ".mise",
 )
+# A loop file only one toolchain's projects get: the Python selector `test:affected` runs (#189).
+TOOLCHAIN_LOOP_FILES = {"scripts/affected_tests.py"}
 # scripts/gate-slot is the host gate every project has; it honors the loop's slot variable when the loop sets it.
 NOT_SCANNED = {".copier-answers.yml", "scripts/gate-slot", "Scripts/gate-slot", "gradlew"}
 
@@ -41,7 +43,7 @@ def files(project: Path) -> dict[str, bytes]:
 
 
 def loop_files(project: Path) -> set[str]:
-    return {name for name in files(project) if name.startswith(LOOP_PATHS)}
+    return {name for name in files(project) if name.startswith(LOOP_PATHS) or name in TOOLCHAIN_LOOP_FILES}
 
 
 def required_checks(project: Path) -> list[str]:
@@ -95,6 +97,9 @@ class LoopOffTest(unittest.TestCase):
             with self.subTest(project_type=project_type, **answers):
                 project = render(project_type, **answers)
                 found = loop_files(project)
+                python = project_type == "software/python" or answers.get("language") == "python"
+                self.assertEqual(python, "scripts/affected_tests.py" in found)
+                found -= TOOLCHAIN_LOOP_FILES
                 self.assertIn(".github/workflows/loop-ci.yml", found)
                 self.assertIn(".github/rulesets/loop-merge-queue.json", found)  # #172
                 self.assertNotIn(".github/rulesets/main.json", found)
@@ -188,7 +193,8 @@ class LoopSwitchTest(unittest.TestCase):
 class MigrationTest(unittest.TestCase):
     """A project made from the template before this change moves with one plain copier update."""
 
-    NEW = {".github/workflows/loop-ci.yml", ".mise/conf.d/loop.toml", ".github/rulesets/loop-merge-queue.json"}
+    NEW = {".github/workflows/loop-ci.yml", ".mise/conf.d/loop.toml", ".github/rulesets/loop-merge-queue.json",
+           *TOOLCHAIN_LOOP_FILES}  # the project is a Python one
     MOVED = ".github/rulesets/main.json"  # the loop's ruleset before #172: copier removes it on update
 
     def setUp(self) -> None:

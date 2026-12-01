@@ -188,9 +188,23 @@ uv run "$labels"
 '''
 {% if toolchain in ['software/python', 'python'] %}
 [tasks."test:affected"]
-description = "The loop's `Affected tests:` command: the whole-repo lints, then the tests the change affects (here every unit test)."
-# ponytail: pytest-testmon keeps its selection in a local .testmondata DB, which a fresh checkout lacks, so this runs the whole unit suite; swap in the pack's `affected-tests` selector once kzarzycki/agent-skills#2217 ships.
-run = "mise run --skip-tools check:lint && uv run pytest"
+description = "The loop's `Affected tests:` command: the whole-repo lints, then the pytest tests affected by the change since GATE_BASE, which scripts/affected_tests.py selects."
+# GATE_BASE is the commit the gatekeeper selects against, else origin/{{ default_branch }}; a base git can't resolve (no GATE_BASE and no origin/{{ default_branch }} yet) runs every test.
+# The selector reads the working tree against the base's merge base, uncommitted and untracked files included, since pytest runs the working tree.
+# It prints one target per line, and nothing when every changed path is non-product: then no test runs, since pytest given no target runs the whole suite.
+run = '''
+mise run --skip-tools check:lint
+base="${GATE_BASE:-origin/{{ default_branch }}}"
+if ! git rev-parse -q --verify "$base^{commit}" >/dev/null; then exec uv run pytest; fi
+selected="$(uv run --with PyYAML==6.0.3 python scripts/affected_tests.py "$base")"
+if [ -z "$selected" ]; then echo "test:affected: no test selected"; exit 0; fi
+# one argument per line, so a target with a space stays one
+set --
+while IFS= read -r target; do set -- "$@" "$target"; done <<EOF
+$selected
+EOF
+uv run pytest "$@"
+'''
 {% endif -%}
 {% if toolchain in ['software/node', 'node'] %}
 [tasks."test:affected"]
