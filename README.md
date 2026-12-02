@@ -1000,6 +1000,11 @@ git diff --name-only --diff-filter=U
 - **A seed file** (below): take the repo's version, then add by hand the template's parts the loop needs: the job
   `loop` in `ci.yml`, and `extend = ".config/ruff-base.toml"` under `[tool.ruff]` in `pyproject.toml`. Later
   updates skip it.
+- **The ADR seed** (`docs/adr/0001-record-architecture-decisions.md`): a repo with ADRs of its own
+  (`docs/adr/NNNN-*.md`) keeps its folder as it was, since the seed would be a second 0001, and drops the file with
+  `git rm -f docs/adr/0001-record-architecture-decisions.md`. Copier writes it again at each update, and the
+  post-generation step takes it out while another ADR is there and the repo has not committed the seed. A `copier
+  copy` run with its tasks straight into the repo leaves the folder alone the same way.
 - **A merge file**: resolve per hunk, so later updates stay clean. A repo section goes in its own place, for
   example after the intro of `CLAUDE.md`; do not interleave its lines with the template's.
 - **Unsure which side a line is from**: `git show template-render:<path>` is the template's text,
@@ -1007,7 +1012,7 @@ git diff --name-only --diff-filter=U
 
 | Files | Rule |
 |---|---|
-| The paths `_skip_if_exists` lists in `copier.yml`: `README.md`, `LICENSE`, `pyproject.toml`, `.env.example`, `fnox.toml`, `docs/adr/0001-record-architecture-decisions.md`, `docs/agents/*.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/ci.yml`, `.github/check-paths.yml`, and the starter code (`src/`, `tests/test_smoke.py` and each leaf's equivalent, the apple leaf's gate script included) | Seed: `copy` and `update` write one only when it is missing, and never touch one the repo has. A seed the repo deletes comes back at the next update. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
+| The paths `_skip_if_exists` lists in `copier.yml`: `README.md`, `LICENSE`, `pyproject.toml`, `.env.example`, `fnox.toml`, `docs/adr/0001-record-architecture-decisions.md`, `docs/agents/*.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/ci.yml`, `.github/check-paths.yml`, and the starter code (`src/`, `tests/test_smoke.py` and each leaf's equivalent, the apple leaf's gate script included) | Seed: `copy` and `update` write one only when it is missing, and never touch one the repo has. A seed the repo deletes comes back at the next update, except the ADR seed while `docs/adr/` holds another ADR. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
 | Every other file the template renders | Merge: `copier update` brings each template change in and keeps the repo's edits. An update never brings back a file the repo deleted. |
 
 Two parts every repo shares stay in a side file the template keeps current, which the seed includes:
