@@ -65,6 +65,21 @@ def run_copier(project: Path, *arguments: str) -> None:
     commit(project, arguments[0])
 
 
+def tasks_env() -> dict[str, str]:
+    """An environment where post-gen runs and installs nothing: a mise and a pre-commit that fail, so each step takes
+    its fallback, and an offline uv."""
+    fake = scratch() / "bin"
+    fake.mkdir()
+    for tool in ("mise", "pre-commit"):
+        (fake / tool).write_text("#!/bin/sh\nexit 1\n")
+        (fake / tool).chmod(0o755)
+    return {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "UV_OFFLINE": "1",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+
+TASKS_ENV = tasks_env()
+
+
 def repo(own: dict[str, str]) -> Path:
     project = scratch() / "project"
     for name, text in {"x.txt": "x\n", **own}.items():
@@ -211,6 +226,76 @@ class RuffSideFileTest(unittest.TestCase):
         self.assertFalse((project / ".config").exists())
 
 
+ADR_SEED = "docs/adr/0001-record-architecture-decisions.md"
+OWN_ADR = {"docs/adr/0001-use-postgres.md": "# 1. Use Postgres\n"}
+# v1.0.1 rewrites the seed's text, so an update has a change to bring into it.
+ADR_EDIT = {"templates/_base/_adr_0001.md": ("# 1. Record architecture decisions\n", "# 1. Record architecture decisions\n<!-- v1.0.1 -->\n")}
+
+
+def adrs(project: Path) -> dict[str, str]:
+    return {str(path.relative_to(project)): path.read_text() for path in sorted((project / "docs/adr").glob("*.md"))}
+
+
+def copier_with_tasks(cwd: Path, *arguments: str) -> None:
+    """copier with post-gen running, as a project runs it."""
+    result = subprocess.run(["copier", *arguments], cwd=cwd, env=TASKS_ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def copy_args(template: Path, destination: str = ".") -> tuple[str, ...]:
+    # include_mise=false: no apm.yml, so post-gen reads no pack tags from the network
+    return ("copy", "--defaults", "--trust", "--vcs-ref", "v1.0.0", "--data", "project_name=own", "--data", "project_type=software/python",
+            "--data", "include_mise=false", str(template), destination)
+
+
+UPDATE = ("update", "--defaults", "--trust", "--vcs-ref", "v1.0.1")
+
+
+class AdrSeedTest(unittest.TestCase):
+    """#210: the ADR seed is the first record of a project that has none. A repo that keeps its own ADRs gets no second
+    0001, on copy and at every update after it; a fresh project still starts with the seed."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.template = template_repo(scratch(), "template", "v1.0.0")
+        retag_template(cls.template, "v1.0.1", ADR_EDIT)
+
+    def test_adopting_into_a_repo_with_its_own_adrs_leaves_the_folder_as_it_was(self) -> None:
+        project = repo(OWN_ADR)
+        copier_with_tasks(project, *copy_args(self.template))
+        self.assertEqual(OWN_ADR, adrs(project))
+
+    def test_an_update_does_not_add_the_seed_to_an_adopted_repo(self) -> None:
+        # The README's adoption renders with --skip-tasks, so the repo drops the seed by hand; copier writes a missing
+        # seed again at every update, and post-gen takes it out.
+        project = repo(OWN_ADR)
+        run_copier(project, "copy", *copy_args(self.template)[1:], "--skip-tasks")
+        subprocess.run(["git", "rm", "-q", ADR_SEED], cwd=project, check=True)
+        commit(project, "the repo keeps its own ADRs")
+        copier_with_tasks(project, *UPDATE)
+        self.assertEqual(OWN_ADR, adrs(project))
+
+    def test_a_fresh_project_gets_the_seed_and_keeps_it_beside_the_adrs_it_adds(self) -> None:
+        project = scratch() / "fresh"
+        copier_with_tasks(project.parent, *copy_args(self.template, str(project)))
+        self.assertEqual({ADR_SEED: (ROOT / "templates/_base/_adr_0001.md").read_text()}, adrs(project))
+        (project / "docs/adr/0002-use-postgres.md").write_text("# 2. Use Postgres\n")
+        commit(project, "our first decision")
+        copier_with_tasks(project, *UPDATE)
+        self.assertEqual([ADR_SEED, "docs/adr/0002-use-postgres.md"], list(adrs(project)))
+
+    def test_a_file_of_the_repos_at_the_seeds_path_is_never_removed(self) -> None:
+        # The repo's own text at the seed's path, not committed yet, beside another ADR: copier skips it as a seed the
+        # repo has, and post-gen leaves it, since only the template's own text is the seed.
+        project = repo({})
+        own = {ADR_SEED: "# 1. Our own first record\n", "docs/adr/0002-use-postgres.md": "# 2. Use Postgres\n"}
+        for name, text in own.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        copier_with_tasks(project, *copy_args(self.template))
+        self.assertEqual(own, adrs(project))
+
+
 # The template at v0.15.0-dev.4, the last tag whose ci.yml ran the merge checks itself; since v0.15.0-dev.1 its jobs
 # differ from loop-checks.yml's only in comments.
 OLD_CI = "b24689deaf0c9e363fb5cb8274145346c429f9ca"
@@ -267,17 +352,10 @@ class CiCallerTest(unittest.TestCase):
         return project
 
     def test_an_update_with_its_tasks_moves_the_old_jobs_into_the_job_loop(self) -> None:
-        # The path every existing project takes: post-gen runs the caller. A fake mise and an offline uv keep the
-        # other post-gen steps to their fallbacks, so nothing is installed.
+        # The path every existing project takes: post-gen runs the caller.
         project = scratch() / "project"
         shutil.copytree(self.project, project, symlinks=True)
-        fake = scratch() / "bin"
-        fake.mkdir()
-        (fake / "mise").write_text("#!/bin/sh\nexit 1\n")
-        (fake / "mise").chmod(0o755)
-        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "UV_OFFLINE": "1",
-               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-        result = subprocess.run(["copier", "update", "--trust", "--defaults"], cwd=project, env=env,
+        result = subprocess.run(["copier", "update", "--trust", "--defaults"], cwd=project, env=TASKS_ENV,
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("became the job `loop`", result.stdout + result.stderr)
