@@ -1009,9 +1009,11 @@ class AgentMiseTasksTest(unittest.TestCase):
                               self.applied()["rules"][3]["parameters"]["required_status_checks"])
 
     def test_setup_github_warns_when_no_job_posts_a_bare_check_it_requires(self) -> None:
+        # Four-space indents, and a `check` key outside `jobs:`, which no job posts.
         (self.project / ".github/workflows/ci.yml").write_text(
-            "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n"
-            "  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make lint\n")
+            "name: CI\non: push\nenv:\n    check: strict\njobs:\n    build:\n        runs-on: ubuntu-latest\n"
+            "        steps:\n            - run: make\n    lint:\n        runs-on: ubuntu-latest\n        steps:\n"
+            "            - run: make lint\n")
         state = self.fake_github()
 
         result = self.run_task("setup:github")
@@ -1025,8 +1027,9 @@ class AgentMiseTasksTest(unittest.TestCase):
         ci = self.project / ".github/workflows/ci.yml"
         text = ci.read_text()
         self.assertIn("\n  loop:\n    uses: ./.github/workflows/loop-checks.yml\n", text)
-        ci.write_text(text.replace("\n  loop:\n", "\n  'merge-checks': # ours\n", 1))
-        state = self.fake_github()
+        ci.write_text(text.replace("\n  loop:\n    uses: ./.github/workflows/loop-checks.yml\n",
+                                   "\n  'merge-checks': # ours\n    uses: ./.github/workflows/loop-checks.yml # the merge checks\n", 1))
+        state = self.fake_github({"5": {"name": "loop-merge-queue", "rules": []}})  # an update, so the PUT carries them too
 
         result = self.run_task("setup:github")
 

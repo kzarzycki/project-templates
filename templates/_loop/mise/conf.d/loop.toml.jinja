@@ -188,10 +188,10 @@ try:
     lines = open(ci).read().splitlines()
 except FileNotFoundError:
     lines = []
-# Each job key under `jobs:` and its `uses:`. ponytail: reads block-style YAML line by line, since a bare python3 may
-# lack PyYAML; a job in flow style (`jobs: {loop: {uses: ...}}`) is not seen, so the repo gets the bare checks and the
-# line that says why.
-jobs, inside, depth, job, props = {}, False, None, None, None
+# The job keys under `jobs:`, and the ones whose `uses:` is loop-checks.yml (a step's `uses:` names an action, never
+# a workflow). ponytail: reads block-style YAML line by line, since a bare python3 may lack PyYAML; a job in flow style
+# (`jobs: {loop: {uses: ...}}`) is not seen, so the repo gets the bare checks and the line that says why.
+jobs, callers, inside, depth = [], [], False, None
 for line in lines:
     text = re.sub(r"(^|\s)#.*$", "", line).rstrip()
     if not text.strip():
@@ -199,12 +199,11 @@ for line in lines:
     indent = len(text) - len(text.lstrip())
     key, _, value = (part.strip().strip("\"\x27") for part in text.strip().partition(":"))
     if indent == 0:
-        inside = key == "jobs" and not value
+        inside = key == "jobs"
     elif inside and indent == (depth := depth or indent):
-        job, props = jobs.setdefault(key, {}), None
-    elif inside and job is not None and indent == (props := props or indent) and key == "uses":
-        job["uses"] = value
-callers = [key for key, job in jobs.items() if job.get("uses") == "./.github/workflows/loop-checks.yml"]
+        jobs.append(key)
+    elif inside and key == "uses" and value == "./.github/workflows/loop-checks.yml":
+        callers.append(jobs[-1])
 rule = next(rule for rule in ruleset["rules"] if rule["type"] == "required_status_checks")
 checks = rule["parameters"]["required_status_checks"]
 called = [check["context"].removeprefix("loop / ") for check in checks if check["context"].startswith("loop / ")]
@@ -227,7 +226,7 @@ elif called:
                   "add the job, or rerun this once ci.yml calls loop-checks.yml")
 print("required checks:", ", ".join(check["context"] for check in checks))
 json.dump(ruleset, open(out, "w"), indent=2)
-' .github/rulesets/loop-merge-queue.json .github/workflows/ci.yml "$ruleset" || exit 1
+' .github/rulesets/loop-merge-queue.json .github/workflows/ci.yml "$ruleset"
   if [ -n "$id" ]; then
     gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input "$ruleset" --jq '"updated ruleset loop-merge-queue (\(.id))"'
   else
