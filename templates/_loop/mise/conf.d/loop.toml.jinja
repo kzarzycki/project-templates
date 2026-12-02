@@ -180,7 +180,7 @@ else
   # The ruleset as applied: its merge checks named as ci.yml posts them (the comment above the task says how).
   ruleset="$(mktemp)"
   trap 'rm -f "$ruleset"' EXIT
-  python3 -c '
+  python3 - .github/rulesets/loop-merge-queue.json .github/workflows/ci.yml "$ruleset" <<'PY'
 import json, re, sys
 source, ci, out = sys.argv[1:]
 ruleset = json.load(open(source))
@@ -197,7 +197,7 @@ for line in lines:
     if not text.strip():
         continue
     indent = len(text) - len(text.lstrip())
-    key, _, value = (part.strip().strip("\"\x27") for part in text.strip().partition(":"))
+    key, _, value = (part.strip().strip("\"'") for part in text.strip().partition(":"))
     if indent == 0:
         inside = key == "jobs"
     elif inside and indent == (depth := depth or indent):
@@ -214,19 +214,19 @@ def named(check):
     return [{**check, "context": f"{caller} / {name}"} for caller in callers] or [{**check, "context": name}]
 checks[:] = [found for check in checks for found in named(check)]
 if called and callers:
-    print(f"ci.yml\x27s job `{callers[0]}` calls loop-checks.yml, so GitHub names its checks",
+    print(f"ci.yml's job `{callers[0]}` calls loop-checks.yml, so GitHub names its checks",
           " and ".join(f"`{callers[0]} / {name}`" for name in called))
 elif called:
     print("ci.yml has no job that calls loop-checks.yml (copier update leaves a ci.yml it cannot move alone), so its own",
-          "jobs post the bare", " and ".join(f"`{name}`" for name in called) + "; to run the template\x27s merge checks,",
-          "replace those jobs with the job `loop` from the template\x27s templates/_base/_ci_loop_job.yml")
+          "jobs post the bare", " and ".join(f"`{name}`" for name in called) + "; to run the template's merge checks,",
+          "replace those jobs with the job `loop` from the template's templates/_base/_ci_loop_job.yml")
     for name in called:
         if name not in jobs:
             print(f"warning: ci.yml has no job `{name}`, so no PR gets the check `{name}` and none can merge;",
                   "add the job, or rerun this once ci.yml calls loop-checks.yml")
 print("required checks:", ", ".join(check["context"] for check in checks))
 json.dump(ruleset, open(out, "w"), indent=2)
-' .github/rulesets/loop-merge-queue.json .github/workflows/ci.yml "$ruleset"
+PY
   if [ -n "$id" ]; then
     gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input "$ruleset" --jq '"updated ruleset loop-merge-queue (\(.id))"'
   else
