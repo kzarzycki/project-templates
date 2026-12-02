@@ -2,8 +2,8 @@
 """Moves a project's ci.yml onto loop-checks.yml (#184). Run by _post_gen.sh from the project root.
 
 ci.yml is a seed, so copy and update never write over one that exists. The template's merge checks now
-live in .github/workflows/loop-checks.yml, which ci.yml's job `loop` calls, and the loop's ruleset
-requires their checks as `loop / check` and `loop / lint`. A ci.yml the template wrote before that still
+live in .github/workflows/loop-checks.yml, which ci.yml's job `loop` calls, so GitHub names their checks
+`loop / check` and `loop / lint`; setup:github requires them as ci.yml posts them (#209). A ci.yml the template wrote before that still
 runs the jobs plan, part, lint and check itself, so their checks are the bare `check` and `lint`.
 
 ci.yml's jobs become the job `loop` (templates/_base/_ci_loop_job.yml), and its other lines stay, only when
@@ -32,8 +32,8 @@ END = "        run: mise run ci:check\n"
 JOBS = ("plan", "part", "lint", "check")
 NOTE = ("ci.yml does not call loop-checks.yml and was left as it is{why}: replace its jobs plan, part, lint and check "
         "with the job `loop` from the template's templates/_base/_ci_loop_job.yml, move any edit of yours in them to "
-        "loop-checks.yml, and change a `needs:` on them to `loop`, since the loop's ruleset requires `loop / check` "
-        "and `loop / lint`")
+        "loop-checks.yml, and change a `needs:` on them to `loop`, then rerun mise run setup:github, which requires the "
+        "checks as ci.yml posts them: the bare `check` and `lint` until then, `loop / check` and `loop / lint` after")
 
 
 def code(lines: list[str]) -> list[str]:

@@ -130,9 +130,12 @@ flag "--dry-run" help="Print what labels.py would change; write nothing to GitHu
 '''
 # The task owns only the ruleset named loop-merge-queue and never reads or changes another one:
 # GitHub layers every active ruleset on a branch, so the repo's own rules keep applying.
-{% if include_ci %}# The ruleset requires CI's `loop / check` and `loop / lint` checks (ci.yml's job `loop` calling
-# loop-checks.yml), loop-ci.yml's `loop-check` and the `loop:approvals` status by name: rename one,
-# update the ruleset, rerun this.
+{% if include_ci %}# The ruleset requires CI's merge checks, loop-ci.yml's `loop-check` and the `loop:approvals` status by name.
+# The merge checks are written `loop / check` and `loop / lint` and are applied as ci.yml posts them (#209): GitHub
+# names a job's check after the job's `name:`, or its key when it has none, and a called job's check `<caller> / <job>`.
+# So they go under the name (or key) of each job that calls loop-checks.yml, and they are the bare `check` and `lint`
+# of the repo's own jobs when no job calls it (a ci.yml copier update could not move). Rename another one: update
+# the ruleset, rerun this.
 {% else %}# The ruleset requires the `loop:approvals` status by name: rename it, update the ruleset, rerun this.
 {% endif %}run = '''
 command -v gh >/dev/null || { echo "error: gh is required; install the GitHub CLI and run 'gh auth login'" >&2; exit 127; }
@@ -175,10 +178,75 @@ else
     echo "deleted ruleset loop-merge-queue ($id)"
     exit 0
   fi
+  # The ruleset as applied: its merge checks named as ci.yml posts them (the comment above the task says how).
+  ruleset="$(mktemp)"
+  trap 'rm -f "$ruleset"' EXIT
+  python3 - .github/rulesets/loop-merge-queue.json .github/workflows/ci.yml "$ruleset" <<'PY'
+import json, re, sys
+source, ci, out = sys.argv[1:]
+ruleset = json.load(open(source))
+try:
+    lines = open(ci).read().splitlines()
+except FileNotFoundError:
+    lines = []
+# Each job under `jobs:`: its key, and its own `name:` and `uses:`, the lines at the job's property indent, so a
+# step's `name:` or `uses:` and the text of a `run: |` block (both deeper) never count. ponytail: reads block-style YAML
+# line by line, since a bare python3 may lack PyYAML; a job in flow style (`jobs: {loop: {uses: ...}}`) is not seen,
+# so the repo gets the bare checks and the line that says why. Upgrade: run this under `uv run --with PyYAML` and read
+# `yaml.safe_load(ci)["jobs"]`, as the pack's scripts do.
+jobs, inside, depth, props = {}, False, None, None
+for line in lines:
+    text = re.sub(r"(^|\s)#.*$", "", line).rstrip()
+    if not text.strip():
+        continue
+    indent = len(text) - len(text.lstrip())
+    key, _, value = (part.strip().strip("\"'") for part in text.strip().partition(":"))
+    if indent == 0:
+        inside = key == "jobs"
+    elif inside and indent == (depth := depth or indent):
+        job, props = jobs.setdefault(key, {}), None
+    elif inside and indent == (props := props or indent) and key in ("name", "uses"):
+        job[key] = value
+# GitHub's name for each job's checks: its `name:`, else its key.
+posted = {key: job.get("name") or key for key, job in jobs.items()}
+callers = [key for key, job in jobs.items() if job.get("uses") == "./.github/workflows/loop-checks.yml"]
+# mise renders a task as a template and the template is rendered by copier, so the script never spells the marker out.
+expression = "${" + "{"
+for key in callers:
+    if expression in posted[key]:
+        # The name is evaluated on the runner, so no name this could write is sure to match: applying a guess would
+        # leave every PR waiting for a check that never comes, so nothing is written.
+        sys.exit(f"setup:github: ci.yml's job `{key}` calls loop-checks.yml and its name: `{posted[key]}` is an expression, "
+                 "which this cannot evaluate; nothing was written. Give the job a plain name: (or none), then rerun this")
+rule = next(rule for rule in ruleset["rules"] if rule["type"] == "required_status_checks")
+checks = rule["parameters"]["required_status_checks"]
+called = [check["context"].removeprefix("loop / ") for check in checks if check["context"].startswith("loop / ")]
+def named(check):
+    name = check["context"].removeprefix("loop / ")
+    if name == check["context"]:
+        return [check]
+    return [{**check, "context": f"{posted[caller]} / {name}"} for caller in callers] or [{**check, "context": name}]
+checks[:] = [found for check in checks for found in named(check)]
+if called and callers:
+    for key in callers:
+        label = f" (name: `{posted[key]}`)" if posted[key] != key else ""
+        print(f"ci.yml's job `{key}`{label} calls loop-checks.yml, so GitHub names its checks",
+              " and ".join(f"`{posted[key]} / {name}`" for name in called))
+elif called:
+    print("ci.yml has no job that calls loop-checks.yml (copier update leaves a ci.yml it cannot move alone), so its own",
+          "jobs post the bare", " and ".join(f"`{name}`" for name in called) + "; to run the template's merge checks,",
+          "replace those jobs with the job `loop` from the template's templates/_base/_ci_loop_job.yml")
+    for name in called:
+        if name not in posted.values():
+            print(f"warning: no job in ci.yml posts the check `{name}` (a job's check is its name:, else its key), so",
+                  "no PR gets it and none can merge; add or rename the job, or rerun this once ci.yml calls loop-checks.yml")
+print("required checks:", ", ".join(check["context"] for check in checks))
+json.dump(ruleset, open(out, "w"), indent=2)
+PY
   if [ -n "$id" ]; then
-    gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input .github/rulesets/loop-merge-queue.json --jq '"updated ruleset loop-merge-queue (\(.id))"'
+    gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input "$ruleset" --jq '"updated ruleset loop-merge-queue (\(.id))"'
   else
-    gh api -X POST 'repos/{owner}/{repo}/rulesets' --input .github/rulesets/loop-merge-queue.json --jq '"created ruleset loop-merge-queue (\(.id))"'
+    gh api -X POST 'repos/{owner}/{repo}/rulesets' --input "$ruleset" --jq '"created ruleset loop-merge-queue (\(.id))"'
   fi
   # GitHub deletes the merged head branch. allow_auto_merge is left as it is: loop:land merges directly.
   delete="$(gh api 'repos/{owner}/{repo}' --jq .delete_branch_on_merge)"
