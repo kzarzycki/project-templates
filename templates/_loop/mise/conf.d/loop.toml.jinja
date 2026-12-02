@@ -114,6 +114,8 @@ first="$(printf '%s\n' "$out" | sed -n 1p)"
 case "$code" in
   0) post "$head" success "${first:-every proof holds}" ;;
   3) post "$head" pending "$first" ;;
+  # a PR with no loop trail where gatekeeper.md sets `required: false` under `loop`: the gatekeeper doesn't judge it
+  4) post "$head" success "${first:-outside the loop; its checks and labels decide}" ;;
   *) post "$head" failure "${first:-loop:approvals exited $code}"; exit 1 ;;
 esac
 # The job never merges: mise run loop:land gates every landable PR as one batch under a lock and merges

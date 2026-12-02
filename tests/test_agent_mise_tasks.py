@@ -1171,11 +1171,12 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertIn("::error::check:unit failed; rerun it with: mise run check:unit", result.stdout)
         self.assertNotIn("plan failed", result.stdout)
 
-    def approvals_run(self, code: int, **env: str) -> tuple[subprocess.CompletedProcess[str], dict]:
-        """ci:approvals against a fake approvals.py that prints one line and exits with code."""
+    def approvals_run(self, code: int, said: bool = True, **env: str) -> tuple[subprocess.CompletedProcess[str], dict]:
+        """ci:approvals against a fake approvals.py that prints one line (none when not said) and exits with code."""
         script = self.project / ".agents/skills/gatekeeper/scripts/gatekeeper.py"
         script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text(f"import sys\nprint('approvals said {code}')\nsys.exit({code})\n")
+        printed = f"print('approvals said {code}')\n" if said else ""
+        script.write_text(f"import sys\n{printed}sys.exit({code})\n")
         state = self.bin / "github.json"
         if not state.exists():
             self.fake_github(pr=["abc123", "false", "owner"], allow_auto_merge=True)
@@ -1185,14 +1186,24 @@ class AgentMiseTasksTest(unittest.TestCase):
         return result, json.loads(state.read_text())
 
     def test_ci_approvals_posts_the_merge_result_as_the_loop_approvals_status(self) -> None:
-        for code, state, exit_code in ((0, "success", 0), (3, "pending", 0), (2, "failure", 1)):
-            with self.subTest(code=code):
+        # 4 is a PR outside the loop under `required: false`: the gatekeeper doesn't judge it, so it passes;
+        # 1 (refused) and any other code fail. Without output, each state posts its own description.
+        for code, said, state, exit_code, description in (
+            (0, True, "success", 0, "approvals said 0"),
+            (3, True, "pending", 0, "approvals said 3"),
+            (4, True, "success", 0, "approvals said 4"),
+            (4, False, "success", 0, "outside the loop; its checks and labels decide"),
+            (1, True, "failure", 1, "approvals said 1"),
+            (2, True, "failure", 1, "approvals said 2"),
+            (2, False, "failure", 1, "loop:approvals exited 2"),
+        ):
+            with self.subTest(code=code, said=said):
                 (self.bin / "github.json").unlink(missing_ok=True)
-                result, github = self.approvals_run(code)
+                result, github = self.approvals_run(code, said)
                 self.assertEqual(exit_code, result.returncode, result.stdout + result.stderr)
                 self.assertEqual(
                     [{"sha": "abc123", "state": state, "context": context,
-                      "description": f"approvals said {code}", "target_url": "https://example.com/run"}
+                      "description": description, "target_url": "https://example.com/run"}
                      for context in ("loop:approvals", "gatekeeper")],
                     github["statuses"],
                 )
