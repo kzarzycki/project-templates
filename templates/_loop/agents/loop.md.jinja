@@ -1,6 +1,6 @@
 # Loop facts
 
-Every change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions say `Engineering loop: off` and `docs/agents/gatekeeper.md` sets `opt_out: true` under `loop`. Its project facts are in `docs/agents/`.
+Every change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions say `Engineering loop: off` and `docs/agents/gatekeeper.md` sets `required: false` under `loop`. Its project facts are in `docs/agents/`.
 
 The `engineering-loop` skill reads this file at every step but the gate.
 Replace each prompt with this project's fact; keep the headings. The policy is in `gatekeeper.md`.
@@ -55,7 +55,7 @@ so that merge needs no `approved:merge`, but for its `verifier` term, which the
 gate still judges at the merge. A `signoff` section, read as `risk` is, has
 the owner sign off a matching change in use after it lands: its spec says
 `Sign-off: owner` or `Sign-off: none`, and its PR links the issue with
-`Implements #<n>`, which leaves it open for the sign-off. `opt_out: true` under
+`Implements #<n>`, which leaves it open for the sign-off. `required: false` under
 `loop` lets a developer whose personal instructions say
 `Engineering loop: off` keep their PRs out of the loop: a PR with no loop trail
 passes `loop:approvals`, its author merges it, and no risk rule holds it.

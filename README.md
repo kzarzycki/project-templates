@@ -341,7 +341,7 @@ owner's `approved:merge` label; a push removes it. The seed's rule is
 anything but `Risk: low`, plus the paths no check can settle: `.github/**`,
 `CODEOWNERS`, `docs/agents/gatekeeper.md` and `docs/agents/loop.md`. `always: true` asks for the label on
 every merge. § Approvals explains three settings the seed leaves off:
-`spec.auto: true`, a `signoff` section and `opt_out: true` under `loop`. The
+`spec.auto: true`, a `signoff` section and `required: false` under `loop`. The
 `.github/workflows/approvals.yml` workflow posts the merge result as the
 `loop:approvals` commit status on the PR head: pending while it waits for CI's
 `loop / check` or a label a rule asks for, failure when a proof is missing, success once every proof
@@ -650,7 +650,7 @@ project task calling `post_demo.sh` moves to `demo.sh`. The pack's 0.24.0 change
   `- spec:`, `- merge:` and `- risk:` lines, as a fresh render writes it.
   `spec: auto unless risk` becomes `spec:` `auto:` with `bug`, `follow-up` and
   `sub-issue`; `merge: auto unless risk` goes; `CI: none`, `cap: <n>` and
-  `Opt-out: allowed` become `ci: false`, `cap: <n>` and `opt_out: true` under
+  `Opt-out: allowed` become `ci: false`, `cap: <n>` and `required: false` under
   `loop:`; § Practice's lines become `practice:` keys (`spec: brainstorming`);
   each `risk:`, `plan:` and `signoff:` condition becomes that section's
   `paths` and `labels`, one per line, `component billing` written
@@ -664,7 +664,7 @@ project task calling `post_demo.sh` moves to `demo.sh`. The pack's 0.24.0 change
   `labels:`, `categories:`, `renames:` (`frontend: area:web`) and `board:`
   (`Build: In progress`), each item `name: text`. § Never on GitHub stays
   prose.
-- The loop line in `CLAUDE.md` names `opt_out: true` instead of
+- The loop line in `CLAUDE.md` names `required: false` instead of
   `Opt-out: allowed`; edit it by hand.
 - The tasks call the scripts with `uv run`, which installs their PyYAML, and
   the approvals workflow installs `uv` through mise.
