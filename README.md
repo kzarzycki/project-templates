@@ -978,11 +978,13 @@ git worktree remove ../template-render
 **2. Merge it into the repo's branch.**
 
 ```bash
-git merge --allow-unrelated-histories template-render
+git merge --allow-unrelated-histories --no-commit template-render
 git diff --name-only --diff-filter=U
 ```
 
-- The merge exits 1 and lists the conflicts. A file only the template has arrives as a staged add. A file both
+- `--no-commit` stops the merge before its commit, even when no file conflicts, so step 3 sees every file the
+  template adds and its commit concludes the merge. The merge exits 1 when a file conflicts, as most adoptions
+  do, and 0 when none does. A file only the template has arrives as a staged add. A file both
   sides have stops as a conflict (`AA`, both added) over most of the file, since the two histories share no base:
   only lines both sides share, such as a leading `[tools]` in `mise.toml`, stay outside the markers.
 - `git diff --name-only --diff-filter=U` lists the files left to resolve.
@@ -1001,10 +1003,11 @@ git diff --name-only --diff-filter=U
   `loop` in `ci.yml`, and `extend = ".config/ruff-base.toml"` under `[tool.ruff]` in `pyproject.toml`. Later
   updates skip it.
 - **The ADR seed** (`docs/adr/0001-record-architecture-decisions.md`): a repo with ADRs of its own
-  (`docs/adr/NNNN-*.md`) keeps its folder as it was, since the seed would be a second 0001, and drops the file with
-  `git rm -f docs/adr/0001-record-architecture-decisions.md`. Copier writes it again at each update, and the
-  post-generation step takes it out while another ADR is there and the repo has not committed the seed. A `copier
-  copy` run with its tasks straight into the repo leaves the folder alone the same way.
+  (`docs/adr/NNNN-*.md`, in any subfolder) keeps its folder as it was, since the seed would be a second 0001. Drop
+  it before the commit below with `git rm -f docs/adr/0001-record-architecture-decisions.md`. It arrives as a staged
+  add, not a conflict, so the list of files to resolve does not show it. Copier writes it again at each update,
+  and the post-generation step takes it out while another ADR is there and the repo has not committed the seed. A
+  `copier copy` run with its tasks straight into the repo leaves the folder alone the same way.
 - **A merge file**: resolve per hunk, so later updates stay clean. A repo section goes in its own place, for
   example after the intro of `CLAUDE.md`; do not interleave its lines with the template's.
 - **Unsure which side a line is from**: `git show template-render:<path>` is the template's text,
