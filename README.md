@@ -110,9 +110,11 @@ unset when run locally) every part runs. A matrix job named after each part runs
 `.github/workflows/loop-checks.yml`, which `copier update` keeps current. `ci.yml` is the repo's
 own (a seed, below) and calls them from one job, `loop`, so GitHub names their checks
 `loop / check`, `loop / lint` and `loop / check:unit`. `mise run setup:github` reads `ci.yml` when it
-applies the ruleset and requires the checks as `ci.yml` posts them: `<job> / check` and `<job> / lint` under
-the key of the job that calls `loop-checks.yml`, or the bare `check` and `lint` of the repo's own jobs when
-no job calls it. It prints the names it required and why, so a mismatch shows when the ruleset is applied
+applies the ruleset and requires the checks as `ci.yml` posts them. GitHub names a job's check after the job's
+`name:`, or its key when it has none, so the checks are `<name or key> / check` and `<name or key> / lint` for
+each job that calls `loop-checks.yml`, or the bare `check` and `lint` of the repo's own jobs when no job calls
+it. A caller whose `name:` is an expression (`${{ ... }}`) stops the task before it writes anything, since only
+the runner knows that name. It prints the names it required and why, so a mismatch shows when the ruleset is applied
 and not when the first PR waits for a check that never comes.
 
 With the engineering loop on, a PR or a push to the default branch runs narrowed when
@@ -771,13 +773,13 @@ with the job `loop` and keeps the repo's other lines, but only when nothing of t
   exists and GitHub would run nothing of `ci.yml`. The task errs toward the note: any mention of `plan`,
   `part`, `lint` or `check` in a `needs:` value, in any YAML form, counts.
 
-Otherwise `ci.yml` stays as it is and the task prints a note. Make the change by hand: put the job `loop`
-from `templates/_base/_ci_loop_job.yml` in place of the four jobs, move your edits in them to
-`loop-checks.yml` (it merges, so they survive later updates), and change a `needs:` on them to `loop`.
-Until then `setup:github` requires the bare `check` and `lint` your own jobs post, since it reads the names
-from `ci.yml`. The checks are then `loop / check` and `loop / lint`. The ruleset on GitHub still requires the bare
-`check` and `lint`, which the new `ci.yml` no longer reports, so run `mise run setup:github` from the
-update's branch before merging it; another open PR then needs a rebase onto the update to report the new names. `pyproject.toml` keeps its
+Otherwise `ci.yml` stays as it is and the task prints a note. Its own jobs keep posting the bare `check` and
+`lint`, and `setup:github` requires those names, since it reads them from `ci.yml`. To take the template's
+merge checks, make the change by hand: put the job `loop` from `templates/_base/_ci_loop_job.yml` in place of
+the four jobs, move your edits in them to `loop-checks.yml` (it merges, so they survive later updates), and
+change a `needs:` on them to `loop`. The new `ci.yml` posts `loop / check` and `loop / lint`, which the ruleset
+on GitHub does not require yet, so run `mise run setup:github` from that branch before merging it. Another
+open PR then needs a rebase onto the change to report the new names. `pyproject.toml` keeps its
 `[tool.ruff]` settings; replace them with `extend = ".config/ruff-base.toml"` to take the template's.
 
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
