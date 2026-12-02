@@ -1071,7 +1071,8 @@ class AgentMiseTasksTest(unittest.TestCase):
              ("Merge checks / check", "Merge checks / lint"),
              ["ci.yml's job `loop` (name: `Merge checks`) calls loop-checks.yml, so GitHub names its checks"
               " `Merge checks / check` and `Merge checks / lint`"], []),
-            ("every caller is named", "  a:\n" + call + "  b:\n    name: B\n" + call,
+            # b's properties sit deeper than a's: each job's own indent counts
+            ("every caller is named", "  a:\n" + call + "  b:\n      name: B\n  " + call,
              ("a / check", "B / check", "a / lint", "B / lint"),
              ["ci.yml's job `a` calls loop-checks.yml, so GitHub names its checks `a / check` and `a / lint`",
               "ci.yml's job `b` (name: `B`) calls loop-checks.yml, so GitHub names its checks `B / check` and `B / lint`"], []),
