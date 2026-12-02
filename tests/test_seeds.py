@@ -242,9 +242,9 @@ def copier_with_tasks(cwd: Path, *arguments: str) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def copy_args(template: Path, destination: str = ".") -> tuple[str, ...]:
+def copy_args(template: Path, destination: str = ".", tag: str = "v1.0.0") -> tuple[str, ...]:
     # include_mise=false: no apm.yml, so post-gen reads no pack tags from the network
-    return ("copy", "--defaults", "--trust", "--vcs-ref", "v1.0.0", "--data", "project_name=own", "--data", "project_type=software/python",
+    return ("copy", "--defaults", "--trust", "--vcs-ref", tag, "--data", "project_name=own", "--data", "project_type=software/python",
             "--data", "include_mise=false", str(template), destination)
 
 
@@ -259,6 +259,7 @@ class AdrSeedTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.template = template_repo(scratch(), "template", "v1.0.0")
         retag_template(cls.template, "v1.0.1", ADR_EDIT)
+        retag_template(cls.template, "v1.0.2", {"README.md": ("# ", "# New ")})  # the seed's text as v1.0.1 left it
 
     def test_adopting_into_a_repo_with_its_own_adrs_leaves_the_folder_as_it_was(self) -> None:
         # MADR numbers its first record 0000, so any NNNN counts as the repo's own
@@ -279,12 +280,14 @@ class AdrSeedTest(unittest.TestCase):
         self.assertEqual(OWN_ADR, adrs(project))
 
     def test_a_fresh_project_gets_the_seed_and_keeps_it_beside_the_adrs_it_adds(self) -> None:
+        # The update leaves the seed's text as it was, as most do, so only the commit tells the project's seed apart.
         project = scratch() / "fresh"
-        copier_with_tasks(project.parent, *copy_args(self.template, str(project)))
-        self.assertEqual({ADR_SEED: (ROOT / "templates/_base/_adr_0001.md").read_text()}, adrs(project))
+        copier_with_tasks(project.parent, *copy_args(self.template, str(project), "v1.0.1"))
+        source = (ROOT / "templates/_base/_adr_0001.md").read_text().replace(*ADR_EDIT["templates/_base/_adr_0001.md"])
+        self.assertEqual({ADR_SEED: source}, adrs(project))
         (project / "docs/adr/0002-use-postgres.md").write_text("# 2. Use Postgres\n")
         commit(project, "our first decision")
-        copier_with_tasks(project, *UPDATE)
+        copier_with_tasks(project, "update", "--defaults", "--trust", "--vcs-ref", "v1.0.2")
         self.assertEqual([ADR_SEED, "docs/adr/0002-use-postgres.md"], list(adrs(project)))
 
     def test_a_file_of_the_repos_at_the_seeds_path_is_never_removed(self) -> None:
