@@ -73,8 +73,8 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   costs no Actions minutes.
 - `check:lint` (aliases `lint`, `fmt`) runs every `lint:` task, with or
   without pre-commit installed.
-- The rendered CI also has a `lint` job (the check `loop / lint`, required in the rendered
-  ruleset) that runs `check:lint` on every PR push (and each queue entry) with
+- The rendered CI also has a `lint` job (the check `loop / lint`, which `setup:github` requires
+  under the name `ci.yml` gives it) that runs `check:lint` on every PR push (and each queue entry) with
   no tests and no build, whatever the project does to the rest of its gate, such
   as gating only in the merge queue. It sets `LINT_BASE` to the change's base, so
   `files-or-repo` lints only the files changed since the merge base, and the
@@ -109,7 +109,11 @@ unset when run locally) every part runs. A matrix job named after each part runs
 `mise run <part>`. These jobs (`plan`, the parts, `lint` and the aggregate `check`) are in
 `.github/workflows/loop-checks.yml`, which `copier update` keeps current. `ci.yml` is the repo's
 own (a seed, below) and calls them from one job, `loop`, so GitHub names their checks
-`loop / check`, `loop / lint` and `loop / check:unit`.
+`loop / check`, `loop / lint` and `loop / check:unit`. `mise run setup:github` reads `ci.yml` when it
+applies the ruleset and requires the checks as `ci.yml` posts them: `<job> / check` and `<job> / lint` under
+the key of the job that calls `loop-checks.yml`, or the bare `check` and `lint` of the repo's own jobs when
+no job calls it. It prints the names it required and why, so a mismatch shows when the ruleset is applied
+and not when the first PR waits for a check that never comes.
 
 With the engineering loop on, a PR or a push to the default branch runs narrowed when
 `docs/agents/loop.md` has an `Affected tests: <command>` line and no `Gate: full`
@@ -386,7 +390,7 @@ exactly the commit it tested; the plan job looks that run up with `actions: read
 and on any lookup failure the path filters decide, as on any other push. With the loop on, `.github/rulesets/loop-merge-queue.json` is
 the `loop-merge-queue` ruleset on the default branch: changes only through a squashed PR with
 every review thread resolved, no bypass, and four required names: CI's
-`loop / check` and `loop / lint`, `loop-ci.yml`'s `loop-check` and the `loop:approvals` status. Those two
+`loop / check` and `loop / lint` (as `ci.yml` names them, above), `loop-ci.yml`'s `loop-check` and the `loop:approvals` status. Those two
 names need the pack's gatekeeper at gatekeeper-v0.36.10-next or newer (the engineering pack's
 engineering-v0.36.10-next): an older one reads `loop / check` as three checks, `loop`, `/` and `check`, waits
 for checks that never report, and `loop:approvals` never completes. Its name stays `loop-merge-queue`,
@@ -770,7 +774,8 @@ with the job `loop` and keeps the repo's other lines, but only when nothing of t
 Otherwise `ci.yml` stays as it is and the task prints a note. Make the change by hand: put the job `loop`
 from `templates/_base/_ci_loop_job.yml` in place of the four jobs, move your edits in them to
 `loop-checks.yml` (it merges, so they survive later updates), and change a `needs:` on them to `loop`.
-The checks are then `loop / check` and `loop / lint`. The ruleset on GitHub still requires the bare
+Until then `setup:github` requires the bare `check` and `lint` your own jobs post, since it reads the names
+from `ci.yml`. The checks are then `loop / check` and `loop / lint`. The ruleset on GitHub still requires the bare
 `check` and `lint`, which the new `ci.yml` no longer reports, so run `mise run setup:github` from the
 update's branch before merging it; another open PR then needs a rebase onto the update to report the new names. `pyproject.toml` keeps its
 `[tool.ruff]` settings; replace them with `extend = ".config/ruff-base.toml"` to take the template's.
@@ -988,7 +993,8 @@ git diff --name-only --diff-filter=U
 - **Bring in the template's feature.** Every task, job, hook, pin and instruction the template adds stays, in its
   own hunk, written as the template wrote it. The loop needs the template's `agent:sync`, `check:lint`,
   `setup:dev`, `check:all` and `deps:renovate-weekly` tasks, the `apm` and `fnox` pins in `mise.toml`, and the CI
-  job `loop`, whose checks `loop / check` and `loop / lint` its ruleset requires.
+  job `loop`, whose checks `loop / check` and `loop / lint` `setup:github` requires while `ci.yml` calls
+  `loop-checks.yml` from it.
 - **A seed file** (below): take the repo's version, then add by hand the template's parts the loop needs: the job
   `loop` in `ci.yml`, and `extend = ".config/ruff-base.toml"` under `[tool.ruff]` in `pyproject.toml`. Later
   updates skip it.

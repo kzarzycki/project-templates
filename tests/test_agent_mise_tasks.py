@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -10,11 +11,46 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_agent_layer_generation import render
+from tests.test_agent_layer_generation import ROOT, render
+from tests.test_loop_switch import GIT, IGNORE, commit, copier, publish, scratch
+from tests.test_seeds import caller
 
 
 MISE = shutil.which("mise")
 assert MISE is not None
+
+
+# The template at v0.16.0-dev.1, before ci.yml became a seed (#184): a project rendered there runs the merge checks in
+# its own jobs plan, part, lint and check, which post the bare `check` and `lint` (#209).
+DEV1 = "63b4df9b692dd21dcb3f30a1897661c056da224e"
+CI_CHECK_END = "        run: mise run ci:check\n"  # the last line of the old job `check`
+
+
+@functools.cache
+def dev1_project() -> Path:
+    """A software/python project rendered at v0.16.0-dev.1 and committed; its template repo holds this tree as the next tag."""
+    work = scratch()
+    old = work / "old"
+    old.mkdir()
+    try:
+        archive = subprocess.run(["git", "archive", DEV1], cwd=ROOT, check=True, capture_output=True).stdout
+    except subprocess.CalledProcessError:
+        raise unittest.SkipTest(f"{DEV1[:7]} is not in this clone's history (a shallow checkout)")
+    subprocess.run(["tar", "x", "-C", str(old)], input=archive, check=True)
+    template = publish(old, work / "template", "v0.16.0-dev.1")
+    project = work / "project"
+    copier("copy", "--trust", "--defaults", "--skip-tasks", "-d", "project_name=dev1", "-d", "project_type=software/python",
+           str(template), str(project))
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    commit(project, "generated from v0.16.0-dev.1")
+    for entry in template.iterdir():
+        if entry.name != ".git":
+            shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+    shutil.copytree(ROOT, template, ignore=IGNORE, dirs_exist_ok=True)
+    subprocess.run(["git", "add", "-A"], cwd=template, check=True)
+    subprocess.run([*GIT, "commit", "--no-verify", "-qm", "this tree"], cwd=template, check=True)
+    subprocess.run(["git", "tag", "v0.16.0-dev.99"], cwd=template, check=True)
+    return project
 
 
 def fake_executable(directory: Path, name: str) -> None:
@@ -930,6 +966,88 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.fake_github({"5": {"name": "loop-merge-queue", "rules": []}}, allow_auto_merge=True, delete_404=True)
         raced = self.run_task("setup:github", "--revert")  # another run deleted it between list and DELETE
         self.assertEqual(0, raced.returncode, raced.stderr)
+
+    def use_dev1_project(self, edit: tuple[str, str] | None = None) -> str:
+        """Run the tasks in a copy of dev1_project() with `edit` (old, new) committed in ci.yml, updated to this tree with
+        post-gen's _ci_caller.py run as an update runs it; returns the caller's note."""
+        project = scratch() / "project"
+        shutil.copytree(dev1_project(), project, symlinks=True)
+        if edit:
+            ci = project / ".github/workflows/ci.yml"
+            self.assertIn(edit[0], ci.read_text())
+            ci.write_text(ci.read_text().replace(edit[0], edit[1], 1))
+            commit(project, "our edit")
+        copier("update", "--trust", "--defaults", "--skip-tasks", cwd=project)
+        self.project = project
+        self.env["MISE_TRUSTED_CONFIG_PATHS"] = str(project)
+        return caller(project)
+
+    def required(self, state: Path) -> list[str]:
+        """The contexts of the one ruleset the stub gh holds."""
+        [ruleset] = json.loads(state.read_text())["rulesets"].values()
+        rule = next(rule for rule in ruleset["rules"] if rule["type"] == "required_status_checks")
+        return [check["context"] for check in rule["parameters"]["required_status_checks"]]
+
+    def test_setup_github_requires_the_bare_checks_of_a_ci_yml_the_update_could_not_move(self) -> None:
+        # #209: ci.yml keeps its own jobs lint and check, which post `check` and `lint`; `loop / check` never comes.
+        own = "\n  own:\n    needs: check\n    runs-on: ubuntu-latest\n    steps:\n      - run: mise run own\n"
+        for why, edit in (("an edit", ("    timeout-minutes: 45\n", "    timeout-minutes: 60\n")),
+                          ("a needs: on check", (CI_CHECK_END, CI_CHECK_END + own))):
+            with self.subTest(why):
+                self.assertIn("was left as it is", self.use_dev1_project(edit))
+                state = self.fake_github()
+
+                result = self.run_task("setup:github")
+
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(["check", "lint", "loop-check", "loop:approvals"], self.required(state))
+                self.assertIn("ci.yml has no job that calls loop-checks.yml", result.stdout)
+                self.assertIn("required checks: check, lint, loop-check, loop:approvals", result.stdout)
+                self.assertNotIn("warning", result.stdout + result.stderr)
+                # the template's file is left as it is: the task derives the contexts each time it applies them
+                self.assertIn({"context": "loop / check", "integration_id": 15368},
+                              self.applied()["rules"][3]["parameters"]["required_status_checks"])
+
+    def test_setup_github_warns_when_no_job_posts_a_bare_check_it_requires(self) -> None:
+        (self.project / ".github/workflows/ci.yml").write_text(
+            "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n"
+            "  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make lint\n")
+        state = self.fake_github()
+
+        result = self.run_task("setup:github")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["check", "lint", "loop-check", "loop:approvals"], self.required(state))
+        self.assertIn("warning: ci.yml has no job `check`", result.stdout)
+        self.assertNotIn("no job `lint`", result.stdout)
+
+    def test_setup_github_requires_the_checks_under_the_key_of_the_job_that_calls_loop_checks(self) -> None:
+        ci = self.project / ".github/workflows/ci.yml"
+        text = ci.read_text()
+        self.assertIn("\n  loop:\n    uses: ./.github/workflows/loop-checks.yml\n", text)
+        ci.write_text(text.replace("\n  loop:\n", "\n  'merge-checks': # ours\n", 1))
+        state = self.fake_github()
+
+        result = self.run_task("setup:github")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["merge-checks / check", "merge-checks / lint", "loop-check", "loop:approvals"], self.required(state))
+        self.assertIn("ci.yml's job `merge-checks` calls loop-checks.yml", result.stdout)
+        self.assertIn("required checks: merge-checks / check, merge-checks / lint, loop-check, loop:approvals", result.stdout)
+
+    def test_setup_github_requires_loop_check_and_loop_lint_for_a_fresh_and_a_pristine_updated_project(self) -> None:
+        for project in ("fresh", "pristine, updated from v0.16.0-dev.1"):
+            with self.subTest(project):
+                if project != "fresh":
+                    self.assertIn("became the job `loop`", self.use_dev1_project())
+                state = self.fake_github()
+
+                result = self.run_task("setup:github")
+
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(["loop / check", "loop / lint", "loop-check", "loop:approvals"], self.required(state))
+                self.assertIn("ci.yml's job `loop` calls loop-checks.yml", result.stdout)
+                self.assertIn("required checks: loop / check, loop / lint, loop-check, loop:approvals", result.stdout)
 
     def ci_parts(self, base: str | None) -> list[str]:
         """ci:parts with BASE_REF set to base (unset when None); the parts it lists."""
