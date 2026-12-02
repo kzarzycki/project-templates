@@ -982,11 +982,16 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.env["MISE_TRUSTED_CONFIG_PATHS"] = str(project)
         return caller(project)
 
-    def required(self, state: Path) -> list[str]:
-        """The contexts of the one ruleset the stub gh holds."""
+    def required(self, state: Path) -> list[dict]:
+        """The required checks of the one ruleset the stub gh holds, whole: each context with its integration_id."""
         [ruleset] = json.loads(state.read_text())["rulesets"].values()
         rule = next(rule for rule in ruleset["rules"] if rule["type"] == "required_status_checks")
-        return [check["context"] for check in rule["parameters"]["required_status_checks"]]
+        return rule["parameters"]["required_status_checks"]
+
+    @staticmethod
+    def checks(*merge: str) -> list[dict]:
+        """The ruleset's required checks with `merge` as the merge checks: Actions' checks (integration 15368), then the status."""
+        return [*({"context": name, "integration_id": 15368} for name in (*merge, "loop-check")), {"context": "loop:approvals"}]
 
     def test_setup_github_requires_the_bare_checks_of_a_ci_yml_the_update_could_not_move(self) -> None:
         # #209: ci.yml keeps its own jobs lint and check, which post `check` and `lint`; `loop / check` never comes.
@@ -1000,7 +1005,7 @@ class AgentMiseTasksTest(unittest.TestCase):
                 result = self.run_task("setup:github")
 
                 self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual(["check", "lint", "loop-check", "loop:approvals"], self.required(state))
+                self.assertEqual(self.checks("check", "lint"), self.required(state))
                 self.assertIn("ci.yml has no job that calls loop-checks.yml", result.stdout)
                 self.assertIn("required checks: check, lint, loop-check, loop:approvals", result.stdout)
                 self.assertNotIn("warning", result.stdout + result.stderr)
@@ -1019,9 +1024,9 @@ class AgentMiseTasksTest(unittest.TestCase):
         result = self.run_task("setup:github")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(["check", "lint", "loop-check", "loop:approvals"], self.required(state))
-        self.assertIn("warning: ci.yml has no job `check`", result.stdout)
-        self.assertNotIn("no job `lint`", result.stdout)
+        self.assertEqual(self.checks("check", "lint"), self.required(state))
+        self.assertIn("warning: no job in ci.yml posts the check `check`", result.stdout)
+        self.assertNotIn("posts the check `lint`", result.stdout)
 
     def test_setup_github_requires_the_checks_under_the_key_of_the_job_that_calls_loop_checks(self) -> None:
         ci = self.project / ".github/workflows/ci.yml"
@@ -1034,7 +1039,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         result = self.run_task("setup:github")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(["merge-checks / check", "merge-checks / lint", "loop-check", "loop:approvals"], self.required(state))
+        self.assertEqual(self.checks("merge-checks / check", "merge-checks / lint"), self.required(state))
         self.assertIn("ci.yml's job `merge-checks` calls loop-checks.yml", result.stdout)
         self.assertIn("required checks: merge-checks / check, merge-checks / lint, loop-check, loop:approvals", result.stdout)
 
@@ -1048,9 +1053,93 @@ class AgentMiseTasksTest(unittest.TestCase):
                 result = self.run_task("setup:github")
 
                 self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual(["loop / check", "loop / lint", "loop-check", "loop:approvals"], self.required(state))
+                self.assertEqual(self.checks("loop / check", "loop / lint"), self.required(state))
                 self.assertIn("ci.yml's job `loop` calls loop-checks.yml", result.stdout)
                 self.assertIn("required checks: loop / check, loop / lint, loop-check, loop:approvals", result.stdout)
+
+    def test_setup_github_names_the_checks_as_github_does_after_each_jobs_name_or_key(self) -> None:
+        # GitHub names a job's check after its own `name:`, else its key; a step's name: or uses: and a run: block's
+        # text are not the job's. Each case: ci.yml's jobs, the merge checks required, the lines printed, the warnings.
+        head = "name: CI\non: push\njobs:\n"
+        call = "    uses: ./.github/workflows/loop-checks.yml\n"
+        build = ("  build:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout\n        uses: actions/checkout@v6\n"
+                 "      - name: check\n        uses: ./.github/workflows/loop-checks.yml\n"
+                 "      - run: |\n          uses: ./.github/workflows/loop-checks.yml\n          name: check\n")
+        lint = "  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: mise run lint\n"
+        cases = (
+            ("a caller with a name: posts under it", "  loop:\n    name: Merge checks\n" + call,
+             ("Merge checks / check", "Merge checks / lint"),
+             ["ci.yml's job `loop` (name: `Merge checks`) calls loop-checks.yml, so GitHub names its checks"
+              " `Merge checks / check` and `Merge checks / lint`"], []),
+            ("every caller is named", "  a:\n" + call + "  b:\n    name: B\n" + call,
+             ("a / check", "B / check", "a / lint", "B / lint"),
+             ["ci.yml's job `a` calls loop-checks.yml, so GitHub names its checks `a / check` and `a / lint`",
+              "ci.yml's job `b` (name: `B`) calls loop-checks.yml, so GitHub names its checks `B / check` and `B / lint`"], []),
+            ("a job named check under another key posts check", "  verify:\n    name: check\n    runs-on: ubuntu-latest\n"
+             "    steps:\n      - run: make\n" + lint, ("check", "lint"), ["ci.yml has no job that calls loop-checks.yml"], []),
+            ("a job keyed check with another name posts that name", "  check:\n    name: Full Check\n    runs-on: ubuntu-latest\n"
+             "    steps:\n      - run: make\n" + lint, ("check", "lint"), [], ["check"]),
+            ("a step's name: and uses: and a run: block are not the job's", build + lint, ("check", "lint"),
+             ["ci.yml has no job that calls loop-checks.yml"], ["check"]),
+            ("a job calling another workflow is no caller", "  check:\n    uses: ./.github/workflows/other.yml\n" + lint,
+             ("check", "lint"), ["ci.yml has no job that calls loop-checks.yml"], []),
+        )
+        ci = self.project / ".github/workflows/ci.yml"
+        for why, jobs, merge, said, warned in cases:
+            with self.subTest(why):
+                ci.write_text(head + jobs)
+                state = self.fake_github()
+
+                result = self.run_task("setup:github")
+
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(self.checks(*merge), self.required(state))
+                for line in said:
+                    self.assertIn(line, result.stdout.splitlines() if line.startswith("ci.yml's job") else result.stdout)
+                self.assertIn("required checks: " + ", ".join((*merge, "loop-check", "loop:approvals")), result.stdout)
+                self.assertEqual([f"warning: no job in ci.yml posts the check `{name}`" for name in warned],
+                                 [line.split(" (", 1)[0] for line in result.stdout.splitlines() if line.startswith("warning")])
+
+    def test_setup_github_writes_nothing_when_the_callers_name_is_an_expression(self) -> None:
+        # GitHub evaluates the name on the runner: any name written here is a guess, which would block every PR.
+        (self.project / ".github/workflows/ci.yml").write_text(
+            "name: CI\non: push\njobs:\n  loop:\n    name: ${{ github.workflow }} checks\n"
+            "    uses: ./.github/workflows/loop-checks.yml\n")
+        state = self.fake_github({"5": {"name": "loop-merge-queue", "rules": []}})
+
+        result = self.run_task("setup:github")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("its name: `${{ github.workflow }} checks` is an expression", result.stderr)
+        self.assertIn("nothing was written", result.stderr)
+        github = json.loads(state.read_text())
+        self.assertEqual(({"5": {"name": "loop-merge-queue", "rules": []}}, False), (github["rulesets"], github["delete_branch_on_merge"]))
+        self.assertEqual([], self.commands())  # labels.py never ran
+
+    def test_setup_github_without_a_ci_yml(self) -> None:
+        # include_ci false renders no ci.yml and a ruleset without the merge checks; a repo that deleted its ci.yml
+        # keeps them, and no job posts them.
+        for why in ("ci.yml deleted", "include_ci false"):  # the second renders its own project
+            with self.subTest(why):
+                if why == "include_ci false":
+                    self.project = render(include_mise=True, include_agent_layer=True, include_fnox=True, include_ci=False)
+                    self.env["MISE_TRUSTED_CONFIG_PATHS"] = str(self.project)
+                else:
+                    (self.project / ".github/workflows/ci.yml").unlink()
+                self.assertFalse((self.project / ".github/workflows/ci.yml").exists())
+                state = self.fake_github()
+
+                result = self.run_task("setup:github")
+
+                self.assertEqual(0, result.returncode, result.stderr)
+                if why == "include_ci false":
+                    self.assertEqual([{"context": "loop:approvals"}], self.required(state))
+                    self.assertIn("required checks: loop:approvals\n", result.stdout)
+                    self.assertNotIn("loop-checks.yml", result.stdout)
+                else:
+                    self.assertEqual(self.checks("check", "lint"), self.required(state))
+                    self.assertIn("warning: no job in ci.yml posts the check `check`", result.stdout)
+                    self.assertIn("warning: no job in ci.yml posts the check `lint`", result.stdout)
 
     def ci_parts(self, base: str | None) -> list[str]:
         """ci:parts with BASE_REF set to base (unset when None); the parts it lists."""
