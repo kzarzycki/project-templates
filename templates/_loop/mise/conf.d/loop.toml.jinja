@@ -188,7 +188,7 @@ try:
     lines = open(ci).read().splitlines()
 except FileNotFoundError:
     lines = []
-# The job keys under `jobs:`, and the ones whose `uses:` is loop-checks.yml (a step's `uses:` names an action, never
+# The job keys under `jobs:`, and the ones whose `uses:` is loop-checks.yml (a step names an action in its `uses:`, never
 # a workflow). ponytail: reads block-style YAML line by line, since a bare python3 may lack PyYAML; a job in flow style
 # (`jobs: {loop: {uses: ...}}`) is not seen, so the repo gets the bare checks and the line that says why.
 jobs, callers, inside, depth = [], [], False, None
