@@ -50,9 +50,9 @@ python3 "$(dirname "$0")/_ci_caller.py" "$(dirname "$0")/templates/_base/_ci_loo
 #     missing, on copy and at every update, so a repo that keeps its own ADRs would get a second 0001. Take it out
 #     again when another docs/adr/NNNN-*.md is there, the file is the template's text, and the repo hasn't committed it.
 adr_seed=docs/adr/0001-record-architecture-decisions.md
-if [ -f "$adr_seed" ] && cmp -s "$adr_seed" "$(dirname "$0")/templates/_base/_adr_0001.md" \
+if cmp -s "$adr_seed" "$(dirname "$0")/templates/_base/_adr_0001.md" \
   && ! git ls-files --error-unmatch -- "$adr_seed" >/dev/null 2>&1 \
-  && [ -n "$(find docs/adr -maxdepth 1 -name '[0-9][0-9][0-9][0-9]-*.md' ! -name "${adr_seed##*/}")" ]; then
+  && [ -n "$(find docs/adr -name '[0-9][0-9][0-9][0-9]-*.md' ! -path "$adr_seed")" ]; then
   rm "$adr_seed"
   log "docs/adr/ holds the repo's own ADRs: no seed 0001 added"
 fi

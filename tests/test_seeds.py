@@ -261,9 +261,12 @@ class AdrSeedTest(unittest.TestCase):
         retag_template(cls.template, "v1.0.1", ADR_EDIT)
 
     def test_adopting_into_a_repo_with_its_own_adrs_leaves_the_folder_as_it_was(self) -> None:
-        project = repo(OWN_ADR)
-        copier_with_tasks(project, *copy_args(self.template))
-        self.assertEqual(OWN_ADR, adrs(project))
+        # MADR numbers its first record 0000, so any NNNN counts as the repo's own
+        for own in (OWN_ADR, {"docs/adr/0000-use-markdown-architectural-decision-records.md": "# Use MADR\n"}):
+            with self.subTest(own=list(own)):
+                project = repo(own)
+                copier_with_tasks(project, *copy_args(self.template))
+                self.assertEqual(own, adrs(project))
 
     def test_an_update_does_not_add_the_seed_to_an_adopted_repo(self) -> None:
         # The README's adoption renders with --skip-tasks, so the repo drops the seed by hand; copier writes a missing
