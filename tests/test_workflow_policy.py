@@ -41,20 +41,28 @@ def load(path: Path) -> dict:
     return data
 
 
-TOKEN = re.compile(r"\s*(?:('(?:[^']|'')*')|(&&|\|\||==|!=)|([A-Za-z_][\w.-]*))")
+TOKEN = re.compile(r"\s*(?:'([^']*)'|(&&|\|\||==)|([A-Za-z_][\w.-]*))")
+PRECEDENCE = ("||", "&&", "==")  # loosest first, as GitHub binds them
 
 
 def evaluate(text, context: dict):
     """A workflow value with its ${{ }} parts evaluated against `context`, a flat {"github.ref": ...} dict. Only the
-    forms the concurrency blocks use: 'strings', context paths, true/false, ==, !=, && and || (GitHub's precedence,
-    and its && and || return an operand, not a bool). Any other form raises, so a new one is added here, not misread."""
+    forms the concurrency blocks use: 'strings', context paths, == between strings (case-insensitive, as GitHub
+    compares them), && and || (GitHub's precedence, and they return an operand, not a bool). Any other form raises
+    ValueError, so a new one is added here, not misread."""
     if not isinstance(text, str):
         return text
     part = r"\$\{\{((?:(?!\}\}).)*)\}\}"
     whole = re.fullmatch(part, text.strip())
     if whole:
         return expression(whole.group(1), context)
-    return re.sub(part, lambda m: str(expression(m.group(1), context)), text)
+    return re.sub(part, lambda m: interpolated(expression(m.group(1), context)), text)
+
+
+def interpolated(value) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{value!r} interpolated into a string; only strings are supported")
+    return value
 
 
 def expression(source: str, context: dict):
@@ -64,31 +72,30 @@ def expression(source: str, context: dict):
         if not match:
             raise ValueError(f"unsupported expression form at {source[at:]!r}")
         string, operator, name = match.groups()
-        tokens.append(("value", string[1:-1].replace("''", "'")) if string else ("op", operator) if operator else
-                      ("value", {"true": True, "false": False}[name]) if name in ("true", "false") else
-                      ("value", lookup(context, name)))
+        tokens.append(("op", operator) if operator else ("value", string if string is not None else lookup(context, name)))
         at = match.end()
 
     def binary(level: int):
-        ops = [("||",), ("&&",), ("==", "!=")][level]
-        left = binary(level + 1) if level < 2 else operand()
-        while tokens and tokens[0] in [("op", op) for op in ops]:
-            op = tokens.pop(0)[1]
-            right = binary(level + 1) if level < 2 else operand()
-            if op == "||":
+        operator = PRECEDENCE[level]
+        side = (lambda: binary(level + 1)) if level + 1 < len(PRECEDENCE) else operand
+        left = side()
+        while tokens and tokens[0] == ("op", operator):
+            tokens.pop(0)
+            right = side()
+            if operator == "||":
                 left = left or right
-            elif op == "&&":
+            elif operator == "&&":
                 left = left and right
+            elif isinstance(left, str) and isinstance(right, str):
+                left = left.lower() == right.lower()
             else:
-                same = str(left).lower() == str(right).lower()  # GitHub compares strings case-insensitively
-                left = same if op == "==" else not same
+                raise ValueError(f"== between {left!r} and {right!r}; only strings are supported")
         return left
 
     def operand():
-        kind, value = tokens.pop(0)
-        if kind != "value":
-            raise ValueError(f"operator {value!r} where a value belongs in {source!r}")
-        return value
+        if not tokens or tokens[0][0] != "value":
+            raise ValueError(f"a value is missing in {source!r}")
+        return tokens.pop(0)[1]
 
     result = binary(0)
     if tokens:
@@ -209,27 +216,36 @@ class WorkflowPolicyTest(unittest.TestCase):
 class CiConcurrencyTest(unittest.TestCase):
     """The template's own ci.yml concurrency block, evaluated per event: no render, so it runs in a second."""
 
+    def setUp(self) -> None:
+        concurrency = load(ROOT / ".github/workflows/ci.yml")["concurrency"]
+        self.group = lambda *run: evaluate(concurrency["group"], ci_run(*run))
+        self.cancels = lambda *run: evaluate(concurrency["cancel-in-progress"], ci_run(*run))
+
     def test_the_template_ci_keeps_the_nightly_out_of_the_push_run_group(self) -> None:
         # release-next.yml tags only a push run that passed, so a nightly that cancels one leaves its commit untagged.
-        concurrency = load(ROOT / ".github/workflows/ci.yml")["concurrency"]
-        group = lambda run: evaluate(concurrency["group"], run)
-        self.assertNotEqual(group(ci_run("push", "refs/heads/main", "a1")), group(ci_run("schedule", "refs/heads/main", "a1")))
+        self.assertEqual("CI-nightly", self.group("schedule", "refs/heads/main", "a1"))
+        self.assertEqual("CI-refs/heads/main", self.group("push", "refs/heads/main", "a1"))
 
-    def test_the_template_ci_cancels_the_older_run_of_a_pull_request(self) -> None:
-        concurrency = load(ROOT / ".github/workflows/ci.yml")["concurrency"]
-        older, newer = ci_run("pull_request", "refs/pull/7/merge", "b1"), ci_run("pull_request", "refs/pull/7/merge", "b2")
-        self.assertEqual(evaluate(concurrency["group"], older), evaluate(concurrency["group"], newer))
-        self.assertIs(True, evaluate(concurrency["cancel-in-progress"], newer))
+    def test_the_template_ci_cancels_the_older_run_of_a_pull_request_only(self) -> None:
+        self.assertEqual(self.group("pull_request", "refs/pull/7/merge", "b1"), self.group("pull_request", "refs/pull/7/merge", "b2"))
+        self.assertIs(True, self.cancels("pull_request", "refs/pull/7/merge", "b2"))
+        # A group shared beyond one PR would cancel another PR's run, or a push run on main.
+        self.assertNotEqual(self.group("pull_request", "refs/pull/7/merge", "b1"), self.group("pull_request", "refs/pull/8/merge", "b1"))
+        self.assertNotEqual(self.group("pull_request", "refs/pull/7/merge", "b1"), self.group("push", "refs/heads/main", "b1"))
 
     def test_the_expression_evaluator_reads_the_forms_it_claims(self) -> None:
         run = ci_run("schedule", "refs/heads/main", "c1")
         self.assertEqual("CI-nightly", evaluate("${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}", run))
         self.assertEqual("CI-refs/heads/main", evaluate("${{ github.workflow }}-${{ github.event_name == 'push' && 'x' || github.ref }}", run))
+        self.assertIs(True, evaluate("${{ github.event_name == 'Schedule' }}", run))
         self.assertIs(False, evaluate("${{ github.event_name == 'pull_request' }}", run))
-        self.assertIs(True, evaluate("${{ github.event_name != 'Pull_Request' && true }}", run))
         self.assertEqual("c1", evaluate("${{ github.event_name == 'pull_request' && github.ref || github.sha }}", run))
-        with self.assertRaises(ValueError):
-            evaluate("${{ startsWith(github.ref, 'refs/') }}", run)
+        self.assertIs(True, evaluate(True, run))
+        for unsupported in ("${{ startsWith(github.ref, 'refs/') }}", "${{ github.ref != 'x' }}", "${{ true }}",
+                            "${{ 'it''s' }}", "${{ }}", "${{ github.ref == }}", "${{ github.ref == 'a' == 'b' }}",
+                            "CI-${{ github.ref == 'a' }}"):
+            with self.subTest(expression=unsupported), self.assertRaises(ValueError):
+                evaluate(unsupported, run)
 
 
 if __name__ == "__main__":
