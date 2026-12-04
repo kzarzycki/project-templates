@@ -56,9 +56,11 @@ def tasks_env() -> dict[str, str]:
 TASKS_ENV = tasks_env()
 
 
-def readme_steps() -> list[list[str]]:
-    """The commands of each ```bash block in the README's adopt section, continuation lines joined."""
-    section = (ROOT / "README.md").read_text().split(SECTION, 1)[1].split("\n## ", 1)[0]
+def readme_steps(heading: str = SECTION) -> list[list[str]]:
+    """The commands of each ```bash block in the README section under `heading` (the adopt section by default), up to
+    the next heading of its level or higher, continuation lines joined."""
+    level = heading.index(" ")
+    section = re.split(rf"\n#{{2,{level}}} ", (ROOT / "README.md").read_text().split(heading, 1)[1], maxsplit=1)[0]
     blocks = re.findall(r"```bash\n(.*?)```", section, re.S)
     return [[line for line in block.replace("\\\n", " ").splitlines() if line.strip() and not line.startswith("#")] for block in blocks]
 
