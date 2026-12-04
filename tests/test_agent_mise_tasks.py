@@ -735,7 +735,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         state = self.bin / "github.json"
         state.write_text(json.dumps({"rulesets": rulesets or {}, "allow_auto_merge": allow_auto_merge,
                                      "delete_branch_on_merge": delete_branch_on_merge, "delete_404": delete_404,
-                                     "statuses": [], "edits": [], "probed": [], **extra}))
+                                     "statuses": [], "edits": [], "probed": [], "calls": [], **extra}))
         gh = self.bin / "gh"
         gh.write_text(
             f"#!{sys.executable}\n"
@@ -753,6 +753,8 @@ class AgentMiseTasksTest(unittest.TestCase):
             "    sys.exit(data.get('merge_fails') if args[0] == 'merge' else None)\n"
             "method = args[args.index('-X') + 1] if '-X' in args else 'GET'\n"
             "path = next(a for a in args if a.startswith('repos/'))\n"
+            "data['calls'].append([method, path])\n"
+            "state.write_text(json.dumps(data))\n"
             "fields = dict(args[i + 1].split('=', 1) for i, a in enumerate(args) if a in ('-f', '-F'))\n"
             "rulesets = data['rulesets']\n"
             "if '/labels/' in path:\n"
@@ -893,6 +895,8 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(0, dry.returncode, dry.stderr)
         self.assertEqual(["labels.py --dry-run"], self.commands())
         self.assertEqual(settings, {key: json.loads(state.read_text())[key] for key in settings})
+        self.assertIn("dry run: this plan has no rulesets", dry.stdout)
+        self.assertNotIn("required checks:", dry.stdout)  # a real run here applies no ruleset, so names none
         revert = self.run_task("setup:github", "--revert")
         self.assertEqual(0, revert.returncode, revert.stderr)
         self.assertIn("nothing to revert", revert.stdout)
@@ -1116,6 +1120,57 @@ class AgentMiseTasksTest(unittest.TestCase):
         github = json.loads(state.read_text())
         self.assertEqual(({"5": {"name": "loop-merge-queue", "rules": []}}, False), (github["rulesets"], github["delete_branch_on_merge"]))
         self.assertEqual([], self.commands())  # labels.py never ran
+
+        dry = self.run_task("setup:github", "--dry-run")  # #216: the dry run stops the same way
+
+        self.assertEqual(1, dry.returncode)
+        self.assertIn("its name: `${{ github.workflow }} checks` is an expression", dry.stderr)
+        self.assertNotIn("required checks:", dry.stdout)
+        github = json.loads(state.read_text())
+        self.assertEqual({"5": {"name": "loop-merge-queue", "rules": []}}, github["rulesets"])
+        self.assertEqual([], [call for call in github["calls"] if call[0] != "GET"])
+        self.assertEqual([], self.commands())
+
+    def test_setup_github_dry_run_prints_the_required_checks_a_real_run_prints_and_writes_nothing(self) -> None:
+        # #216: the dry run names the checks from ci.yml as the real run does, then stops before the first write.
+        ci = self.project / ".github/workflows/ci.yml"
+        cases = (("a job calls loop-checks.yml", None, "required checks: loop / check, loop / lint, loop-check, loop:approvals"),
+                 # no caller, and no job posts `check`: the reason and the warning both come out
+                 ("no job calls loop-checks.yml", "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+                  "    steps:\n      - run: make\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make lint\n",
+                  "required checks: check, lint, loop-check, loop:approvals"))
+        for why, jobs, required in cases:
+            with self.subTest(why):
+                if jobs:
+                    ci.write_text(jobs)
+                self.log.unlink(missing_ok=True)
+                state = self.fake_github(delete_branch_on_merge=False)
+
+                dry = self.run_task("setup:github", "--dry-run")
+
+                self.assertEqual(0, dry.returncode, dry.stderr)
+                self.assertIn(required, dry.stdout.splitlines())
+                github = json.loads(state.read_text())
+                self.assertEqual(({}, False), (github["rulesets"], github["delete_branch_on_merge"]))
+                self.assertTrue(github["calls"])
+                self.assertEqual([], [call for call in github["calls"] if call[0] != "GET"])  # the stub gh sees only reads
+                self.assertEqual(["labels.py --dry-run"], self.commands())
+                lines = dry.stdout.splitlines()
+                self.assertEqual(["dry run: the ruleset and repository settings are left as they are", "labels synced"],
+                                 lines[lines.index(required) + 1:])
+
+                self.fake_github()
+                real = self.run_task("setup:github")
+
+                self.assertEqual(0, real.returncode, real.stderr)
+                said = real.stdout.splitlines()
+                # the same lines up to the required checks: the reason, the warnings, the checks
+                self.assertEqual(said[:said.index(required) + 1], lines[:lines.index(required) + 1])
+                if jobs:
+                    self.assertIn("ci.yml has no job that calls loop-checks.yml", dry.stdout)
+                    self.assertIn("warning: no job in ci.yml posts the check `check`", dry.stdout)
+                else:
+                    self.assertIn("ci.yml's job `loop` calls loop-checks.yml", dry.stdout)
 
     def test_setup_github_without_a_ci_yml(self) -> None:
         # include_ci false renders no ci.yml and a ruleset without the merge checks; a repo that deleted its ci.yml
