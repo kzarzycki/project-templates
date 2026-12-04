@@ -42,6 +42,20 @@ ENV = {
 EXITS = {"git merge": 1, "git grep": 1}
 
 
+def tasks_env() -> dict[str, str]:
+    """ENV where post-gen runs and installs nothing: a mise and a pre-commit that fail, so each step takes its
+    fallback, and an offline uv."""
+    fake = scratch() / "bin"
+    fake.mkdir()
+    for tool in ("mise", "pre-commit"):
+        (fake / tool).write_text("#!/bin/sh\nexit 1\n")
+        (fake / tool).chmod(0o755)
+    return {**ENV, "PATH": f"{fake}:{os.environ['PATH']}", "UV_OFFLINE": "1"}
+
+
+TASKS_ENV = tasks_env()
+
+
 def readme_steps() -> list[list[str]]:
     """The commands of each ```bash block in the README's adopt section, continuation lines joined."""
     section = (ROOT / "README.md").read_text().split(SECTION, 1)[1].split("\n## ", 1)[0]
@@ -49,9 +63,9 @@ def readme_steps() -> list[list[str]]:
     return [[line for line in block.replace("\\\n", " ").splitlines() if line.strip() and not line.startswith("#")] for block in blocks]
 
 
-def sh(command: str, project: Path) -> subprocess.CompletedProcess[str]:
+def sh(command: str, project: Path, env: dict[str, str] = ENV) -> subprocess.CompletedProcess[str]:
     # stdin is closed: a command that needs an answer fails here instead of waiting for one
-    return subprocess.run(["bash", "-c", command], cwd=project, env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return subprocess.run(["bash", "-c", command], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
 def git(project: Path, *arguments: str) -> str:
@@ -67,9 +81,11 @@ class Flow:
         assert len(self.steps) == 5, self.steps
         self.values = {"<tag>": TAG, "<name>": "own", "<default branch>": "main", SOURCE: str(template)}
 
-    def run(self, test: unittest.TestCase, step: int, project: Path, conflicts: bool = False, **values: str) -> list[subprocess.CompletedProcess[str]]:
-        """Run one block; `conflicts` says the update leaves markers, so its `git grep` finds them (exit 0)."""
-        exits = {**EXITS, "git grep": 0} if conflicts else EXITS
+    def run(self, test: unittest.TestCase, step: int, project: Path, conflicts: bool = False, clean_merge: bool = False,
+            tasks: bool = False, **values: str) -> list[subprocess.CompletedProcess[str]]:
+        """Run one block; `conflicts` says the update leaves markers, so its `git grep` finds them (exit 0);
+        `clean_merge` says no file conflicts, so the merge exits 0; `tasks` runs the update's post-gen step."""
+        exits = {**EXITS, **({"git grep": 0} if conflicts else {}), **({"git merge": 0} if clean_merge else {})}
         results = []
         for line in self.steps[step]:
             if line.startswith("mise run"):
@@ -81,9 +97,9 @@ class Flow:
             command = line
             for placeholder, value in {**self.values, **values}.items():
                 command = command.replace(placeholder, value)
-            if command.startswith("copier update"):
+            if command.startswith("copier update") and not tasks:
                 command += " --skip-tasks"  # the post-generation script installs tools; it is not what this test checks
-            result = sh(command, project)
+            result = sh(command, project, TASKS_ENV if tasks else ENV)
             test.assertEqual(exits.get(" ".join(command.split()[:2]), 0), result.returncode, f"{command}\n{result.stdout}{result.stderr}")
             results.append(result)
         return results
@@ -252,6 +268,28 @@ class AdoptMergeTest(unittest.TestCase):
                 (project / "CLAUDE.md").write_text(resolved)
                 commit(project, f"chore: update to {tag}")
         self.assertIn("— install deps (template change)", (project / "CLAUDE.md").read_text())
+
+
+    def test_a_repo_with_its_own_adrs_ends_the_flow_with_one_0001(self) -> None:
+        # #210: no file conflicts, so only --no-commit keeps the merge from committing the seed before step 3 drops it.
+        # No PR template either, so step 0 has nothing to move.
+        template = template_repo(scratch(), "template", TAG)
+        project = scratch() / "project"
+        project.mkdir()
+        flow = Flow(template)
+        own = {"own.py": "print('own')\n", "docs/adr/0001-use-postgres.md": "# 1. Use Postgres\n"}
+        seed_repo(project, own)
+        flow.run(self, 1, project)
+        flow.run(self, 2, project, clean_merge=True)
+        self.assertEqual("seed\n", git(project, "log", "-1", "--format=%s"), "the merge stops before its commit")
+        drop = re.search(r"`(git rm -f docs/adr/[^`]+)`", (ROOT / "README.md").read_text().split(SECTION, 1)[1]).group(1)
+        self.assertEqual(0, sh(drop, project).returncode, drop)
+        flow.run(self, 3, project)
+        self.assertEqual(["docs/adr/0001-use-postgres.md"], git(project, "ls-files", "docs/adr").split())
+        retag_template(template, NEXT, {CONVENTIONS: (BRANCHES, f"- **Template change.**\n{BRANCHES}")})
+        flow.run(self, 4, project, tasks=True, **{"<next tag>": NEXT})  # copier writes the seed again; post-gen takes it out
+        self.assertEqual(["0001-use-postgres.md"], sorted(path.name for path in (project / "docs/adr").iterdir()))
+        self.assertIn(f"_commit: {NEXT}", (project / ".copier-answers.yml").read_text())
 
 
 if __name__ == "__main__":

@@ -46,6 +46,17 @@ fi
 # 1c. a ci.yml the template wrote before loop-checks.yml calls it from the job `loop` (_ci_caller.py says how).
 python3 "$(dirname "$0")/_ci_caller.py" "$(dirname "$0")/templates/_base/_ci_loop_job.yml" || log "ci.yml not checked: python3 failed"
 
+# 1d. the ADR seed is the first record of a project that has none (#210). copier writes it whenever the file is
+#     missing, on copy and at every update, so a repo that keeps its own ADRs would get a second 0001. Take it out
+#     again when another docs/adr/NNNN-*.md is there, the file is the template's text, and the repo hasn't committed it.
+adr_seed=docs/adr/0001-record-architecture-decisions.md
+if cmp -s "$adr_seed" "$(dirname "$0")/templates/_base/_adr_0001.md" \
+  && ! git ls-files --error-unmatch -- "$adr_seed" >/dev/null 2>&1 \
+  && [ -n "$(find docs/adr -name '[0-9][0-9][0-9][0-9]-*.md' ! -path "$adr_seed")" ]; then
+  rm "$adr_seed"
+  log "docs/adr/ holds the repo's own ADRs: no seed 0001 added"
+fi
+
 # 2. pinned tools. The dependencies, the hooks (each a mise task) and the first commit
 #    run through the toolchain mise pins, so install it first. Without mise, tools are
 #    whatever is on PATH.
