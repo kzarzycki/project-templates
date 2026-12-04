@@ -123,10 +123,10 @@ esac
 '''
 
 [tasks."setup:github"]
-description = "Writes GitHub settings (the ruleset and head branch deletion; on a plan without rulesets, squash-only merges and head branch deletion), then syncs the labels with the pack's labels.py, from the repo's files; runs no checks. --dry-run prints the label plan and writes nothing; --revert deletes the ruleset."
+description = "Writes GitHub settings (the ruleset and head branch deletion; on a plan without rulesets, squash-only merges and head branch deletion), then syncs the labels with the pack's labels.py, from the repo's files; runs no checks. --dry-run prints the checks the ruleset would require and the label plan, and writes nothing; --revert deletes the ruleset."
 usage = '''
 flag "--revert" help="Delete the loop-merge-queue ruleset; the repository settings are restored with the command apply printed"
-flag "--dry-run" help="Print what labels.py would change; write nothing to GitHub (no ruleset, settings or labels)"
+flag "--dry-run" help="Print the checks the ruleset would require and what labels.py would change; write nothing to GitHub (no ruleset, settings or labels)"
 '''
 # The task owns only the ruleset named loop-merge-queue and never reads or changes another one:
 # GitHub layers every active ruleset on a branch, so the repo's own rules keep applying.
@@ -148,10 +148,8 @@ if [ "${usage_revert:-false}" = true ]; then
 elif [ ! -f "$labels" ]; then
   echo "setup:github: the github-tracker skill is not installed; run mise run agent:sync and commit its output" >&2
   exit 1
-elif [ "${usage_dry_run:-false}" = true ]; then
-  echo "dry run: the ruleset and repository settings are left as they are"
-  exec uv run "$labels" --dry-run
 fi
+# A dry run makes the reads a real run makes and stops before its first write, so it prints what that run would.
 # A private repo on GitHub Free has no rulesets: GitHub answers the rules read with this 403,
 # the probe the pack's land uses. Any other error stops the task.
 free=false
@@ -159,6 +157,10 @@ if ! probe="$(gh api 'repos/{owner}/{repo}/rules/branches/{{ default_branch }}' 
   case "$probe" in *"Upgrade to GitHub Pro"*"(HTTP 403)"*) free=true ;; *) echo "$probe" >&2; exit 1 ;; esac
 fi
 if [ "$free" = true ] && [ "${usage_revert:-false}" = true ]; then echo "no rulesets on this plan: nothing to revert"; exit 0; fi
+if [ "$free" = true ] && [ "${usage_dry_run:-false}" = true ]; then
+  echo "dry run: this plan has no rulesets, so none would be applied; the repository settings are left as they are"
+  exec uv run "$labels" --dry-run
+fi
 if [ "$free" = true ]; then
   # Squash-only merges and head branch deletion are what Free allows; the ruleset is skipped.
   # A standalone assignment, so a failed read stops the task before the PATCH loses the previous values.
@@ -243,6 +245,12 @@ elif called:
 print("required checks:", ", ".join(check["context"] for check in checks))
 json.dump(ruleset, open(out, "w"), indent=2)
 PY
+  if [ "${usage_dry_run:-false}" = true ]; then
+    echo "dry run: the ruleset and repository settings are left as they are"
+    # no exec, so the EXIT trap removes the ruleset file
+    uv run "$labels" --dry-run
+    exit
+  fi
   if [ -n "$id" ]; then
     gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input "$ruleset" --jq '"updated ruleset loop-merge-queue (\(.id))"'
   else
