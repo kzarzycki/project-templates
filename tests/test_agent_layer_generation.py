@@ -419,6 +419,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertIn("run: mise run check:all", workflow)
         self.assertIn("run: mise run ci:parts", workflow)
         self.assertIn("test -f docs/agents/loop.md", workflow)
+        self.assertIn("test \"$(cat CLAUDE.md)\" = '@AGENTS.md'", workflow)  # #227: the instructions live in AGENTS.md
+        self.assertIn("grep -q '^Before any change, read `CLAUDE.local.md` and `AGENTS.local.md`' AGENTS.md", workflow)
+        self.assertNotIn("grep -q 'CLAUDE.md' AGENTS.md", workflow)
         self.assertIn(
             "jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c", workflow
         )

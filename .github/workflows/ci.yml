@@ -143,7 +143,9 @@ jobs:
           test -f apm.yml
           test -f fnox.toml
           test ! -e .apm
-          grep -q 'CLAUDE.md' AGENTS.md
+          test "$(cat CLAUDE.md)" = '@AGENTS.md'
+          grep -q '^Before any change, read `CLAUDE.local.md` and `AGENTS.local.md`' AGENTS.md
+          grep -q '^## Engineering loop$' README.md
           test ! -e .agents-toolkit
           test ! -e scripts/agent-layer
           grep -q 'git: kzarzycki/agent-skills/engineering' apm.yml
