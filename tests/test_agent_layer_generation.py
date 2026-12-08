@@ -1475,8 +1475,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
                 # Every step that runs a command runs a mise task: the task is the check's one definition.
                 for workflow in (project / ".github/workflows").glob("*.yml"):
-                    if workflow.name == "approvals_relay.yml":
-                        continue  # holds no token, so it runs no task: a bare echo
+                    if workflow.name in {"approvals_relay.yml", "copier-update.yml"}:
+                        continue  # approvals_relay holds no token; copier-update runs copier directly without mise
                     for job_name, job in yaml.safe_load(workflow.read_text())["jobs"].items():
                         for step in job.get("steps", []):  # ci.yml's `loop` has none: it calls loop-checks.yml
                             if "run" in step and job_name != "loop-check":  # loop-check only reads the results of the jobs it needs
@@ -1703,7 +1703,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         project = render(existing={".github/workflows/ship.yml": ship}, include_ci=False)
 
         self.assertEqual(ship, (project / ".github/workflows/ship.yml").read_bytes())
-        self.assertEqual(["approvals.yml", "approvals_relay.yml", "renovate.yml", "ship.yml"], sorted(path.name for path in (project / ".github/workflows").iterdir()))
+        self.assertEqual(["approvals.yml", "approvals_relay.yml", "copier-update.yml", "renovate.yml", "ship.yml"], sorted(path.name for path in (project / ".github/workflows").iterdir()))
         self.assertFalse((project / ".github/check-paths.yml").exists())
         self.assertTrue((project / "renovate.json").exists())  # not CI
         tasks = mise_config(project)["tasks"]
