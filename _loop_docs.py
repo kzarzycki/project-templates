@@ -4,22 +4,26 @@
 Both files are seeds (`_skip_if_exists`), so an update never merges a template change into them. This script makes
 the two changes the loop line's move needs, and only where the file still holds the template's own text:
 
-- README.md: with the loop on, add the `## Engineering loop` section when the file has no such heading, before
-  `## License` (else at the end). With the loop off, remove the section when it is there exactly as the template
-  renders it. Any other text is the project's and stays.
+- README.md: with the loop on, add the `## Engineering loop` section, before `## License` (else at the end), when the
+  loop line is arriving with this update and the file has no such heading. The line arrives when the AGENTS.md the
+  project last committed (`git show HEAD:AGENTS.md`) lacks it: a project from before the line moved there, or one
+  turning the loop on. So a project that deleted the section, or an adopted repo whose README is its own, is never
+  given it again. With the loop off, remove the section when it is there exactly as the template renders it. Any
+  other text is the project's and stays.
 - docs/agents/loop.md: an earlier release opened it with the loop rule ("Every change that lands as a PR runs the
   `engineering-loop` skill, unless ..."), which now lives in AGENTS.md. Where that paragraph is there exactly as a
   release rendered it (`opt_out: true` or `required: false`), it gives way to the seed's current opening sentence.
   An edited paragraph stays, and the script says so.
 
-The texts come from the template itself: the section from templates/_loop/_readme_section.md.jinja, the sentence
-from templates/_loop/agents/loop.md.jinja. Idempotent. Run from the project root.
+The texts come from the template itself: the section from templates/_loop/_readme_section.md.jinja, the line
+from templates/_loop/_agents_md_line.md.jinja, the sentence from templates/_loop/agents/loop.md.jinja. Idempotent. Run from the project root.
 
 Usage: _loop_docs.py <template root> <loop answer: true|false>
 """
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -35,12 +39,21 @@ OLD_START = "Every change that lands as a PR runs the `engineering-loop` skill"
 NEW_START = "The `engineering-loop` skill reads this file at every step but the gate"
 
 
-def readme_section(template: Path) -> str:
-    """The section as the template renders it with the loop on: the partial without its `{% if loop %}` guard."""
-    text = (template / "templates/_loop/_readme_section.md.jinja").read_text()
+def unguarded(template: Path, partial: str) -> str:
+    """A loop partial as the template renders it with the loop on: the text inside its `{% if loop %}` guard."""
+    text = (template / "templates/_loop" / partial).read_text()
     guard, end = "{% if loop %}", "{% endif %}"
-    assert text.startswith(guard) and text.endswith(end), "the partial's guard changed; update _loop_docs.py"
+    assert text.startswith(guard) and text.endswith(end), f"{partial}'s guard changed; update _loop_docs.py"
     return text[len(guard) : -len(end)]
+
+
+def line_arrives(line: str) -> bool:
+    """Whether the loop line is new to the project: the AGENTS.md it last committed lacks it. Unreadable: no."""
+    committed = subprocess.run(["git", "show", "HEAD:AGENTS.md"], capture_output=True, text=True, check=False)
+    if committed.returncode:
+        # no AGENTS.md in HEAD (the project had none) means the line arrives; no repository, or no HEAD, says nothing
+        return "does not exist in" in committed.stderr or "exists on disk, but not in" in committed.stderr
+    return line not in committed.stdout
 
 
 def loop_opening(template: Path) -> str:
@@ -51,11 +64,11 @@ def loop_opening(template: Path) -> str:
     raise SystemExit("_loop_docs.py: loop.md.jinja has no opening sentence to read")
 
 
-def sync_readme(path: Path, section: str, loop: bool) -> None:
+def sync_readme(path: Path, section: str, line: str, loop: bool) -> None:
     if not path.is_file():
         return
     text = path.read_text()
-    if loop and HEADING not in text:
+    if loop and HEADING not in text and line_arrives(line):
         at = text.rfind("\n" + LICENSE)
         if text.startswith(LICENSE):
             at = 0
@@ -90,7 +103,8 @@ def main() -> None:
     template, answer = Path(sys.argv[1]), sys.argv[2].strip().lower()
     if answer not in ("true", "false"):
         raise SystemExit(f"_loop_docs.py: the loop answer is true or false, not {sys.argv[2]!r}")
-    sync_readme(Path("README.md"), readme_section(template), answer == "true")
+    line = unguarded(template, "_agents_md_line.md.jinja").strip()
+    sync_readme(Path("README.md"), unguarded(template, "_readme_section.md.jinja"), line, answer == "true")
     sync_loop_md(Path("docs/agents/loop.md"), loop_opening(template))
 
 

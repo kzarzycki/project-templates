@@ -2757,9 +2757,14 @@ class LoopDocsMigrationTest(unittest.TestCase):
     def run_it(self, project: Path, loop: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(ROOT / "_loop_docs.py"), str(ROOT), loop], cwd=project, capture_output=True, text=True, check=False)
 
-    def project(self, readme: str | None = None, loop_md: str | None = None) -> Path:
+    def project(self, readme: str | None = None, loop_md: str | None = None, agents: str | None = "# own\n") -> Path:
+        """A project repo whose committed AGENTS.md is `agents` (None: no repository at all), then its other files."""
         project = Path(tempfile.mkdtemp(prefix="loop-docs-"))
         atexit.register(shutil.rmtree, project, True)
+        if agents is not None:
+            (project / "AGENTS.md").write_text(agents)
+            subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+            commit_project(project, "own")
         if readme is not None:
             (project / "README.md").write_text(readme)
         if loop_md is not None:
@@ -2805,6 +2810,24 @@ class LoopDocsMigrationTest(unittest.TestCase):
         self.assertEqual(0, self.run_it(project, "true").returncode)
         self.assertEqual("# own\n\nIntro.\n\n" + self.SECTION.rstrip("\n") + "\n", (project / "README.md").read_text())
 
+    def test_loop_on_adds_no_section_once_the_project_has_the_line(self) -> None:
+        # The committed AGENTS.md already holds the line: a project that deleted the section, or an adopted repo whose
+        # README is its own, keeps its README. With no repository the script can't tell, and adds nothing.
+        line = (ROOT / "templates/_loop/_agents_md_line.md.jinja").read_text().removeprefix("{% if loop %}").split("\n")[0]
+        readme = "# own\n\n## License\n\nMIT\n"
+        for agents in (f"# own\n\n{line}\n", None):
+            with self.subTest(repository=agents is not None):
+                project = self.project(readme=readme, agents=agents)
+                self.assertEqual(0, self.run_it(project, "true").returncode)
+                self.assertEqual(readme, (project / "README.md").read_text())
+        # a project that committed no AGENTS.md at all gets the section: the line arrives with this update
+        bare = self.project(agents="x\n")
+        subprocess.run(["git", "rm", "-q", "AGENTS.md"], cwd=bare, check=True)
+        commit_project(bare, "no AGENTS.md")
+        (bare / "README.md").write_text(readme)
+        self.assertEqual(0, self.run_it(bare, "true").returncode)
+        self.assertIn("## Engineering loop\n", (bare / "README.md").read_text())
+
     def test_loop_on_leaves_a_readme_whose_section_the_project_reworded(self) -> None:
         readme = "# own\n\n## Engineering loop\n\nOur words.\n\n## License\n\nMIT\n"
         project = self.project(readme=readme)
@@ -2822,7 +2845,7 @@ class LoopDocsMigrationTest(unittest.TestCase):
         self.assertIn("remove it by hand", result.stdout)
 
     def test_no_files_is_nothing_to_do_and_a_bad_answer_is_refused(self) -> None:
-        project = self.project()
+        project = self.project(agents=None)
         self.assertEqual(0, self.run_it(project, "true").returncode)
         self.assertEqual([], list(project.iterdir()))
         refused = self.run_it(project, "yes")

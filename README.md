@@ -318,8 +318,10 @@ loop puts `Engineering loop: off` in one of those two gitignored files, and the 
 gatekeeper.md keeps `required` on under `loop`, their PR still needs the loop's approvals to merge. The generated
 `README.md` says the same in its `## Engineering loop` section. A loop-off project has neither the line nor the
 section. `README.md` is a seed, which no update merges into, so after every update a migration (`_loop_docs.py`)
-adds the section when the loop is on and the file has no such heading, and removes it when the loop is off and it is
-there as the template renders it; a reworded section stays, and the update says so. Apart from that line and that
+adds the section when the loop line arrives with that update (the committed `AGENTS.md` lacks it: an update from
+before the line moved there, or turning the loop on) and the file has no such heading, and removes it when the loop
+is off and it is there as the template renders it. A section the project deleted or reworded, and an adopted repo's
+own README, stay as they are. Apart from that line and that
 section, the loop adds its own files and edits no shared one:
 `docs/agents/`,
 `.mise/conf.d/loop.toml` (its mise tasks, including `ci:narrowed`),
@@ -792,8 +794,8 @@ Updating to the next release after v0.18.0 makes `AGENTS.md` the one instruction
 `CLAUDE.md` held, and `CLAUDE.md` becomes `@AGENTS.md` alone. With the loop on, `AGENTS.md` gains the loop line
 under its title and `docs/agents/loop.md` drops its copy: `docs/agents/*.md` and `README.md` are seeds no merge
 reaches, so the update's `_loop_docs.py` migration replaces loop.md's old loop rule with the seed's new opening
-sentence and adds README's `## Engineering loop` section, each only where the file holds the template's own text (a
-reworded rule or section stays, and the update prints a line saying so: remove or move it by hand). `.gitignore`
+sentence and adds README's `## Engineering loop` section (when README has no such heading), each only where the file
+holds the template's own text (a reworded rule stays, and the update prints a line saying so: remove it by hand). `.gitignore`
 gains `CLAUDE.local.md` and `AGENTS.local.md`, and `apm.yml` the `antigravity` target. A `CLAUDE.md` the project never edited updates
 cleanly. A line the project added to `CLAUDE.md` is still there after the update, but Codex doesn't read it:
 the whole file conflicts, its `before updating` side your old `CLAUDE.md` and its `after updating` side
