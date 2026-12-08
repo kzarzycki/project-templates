@@ -250,7 +250,9 @@ LEAVES = (
 )
 
 
-GATEKEEPER_REF = "gatekeeper-v0.1.16"  # the newest gatekeeper release, which engineering-v0.35.10 resolves to: the seeded gatekeeper.md must satisfy its policy loader
+# The seeded gatekeeper.md must satisfy this gatekeeper's policy loader: the first line of releases that knows the seed's
+# `issue_lint` section (#237), which gatekeeper-v0.37.21-dev added.
+GATEKEEPER_REF = "gatekeeper-v0.37.24-dev"
 _GATEKEEPER: list[Path] = []
 
 
@@ -1333,6 +1335,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(
             {
                 "spec": {"auto": ["bug", "follow-up", "sub-issue"]},
+                "issue_lint": {"mode": "warn"},  # #237: the issue linter reports and blocks nothing until a repo enforces it
                 "risk": {"verifier": True, "paths": [".github/**", "CODEOWNERS", "docs/agents/gatekeeper.md", "docs/agents/loop.md"]},
                 "land": None,  # no merge queue: the batch keys stay at their defaults
                 "select": {"unkeyed": []},
@@ -1705,7 +1708,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         project = render(existing={".github/workflows/ship.yml": ship}, include_ci=False)
 
         self.assertEqual(ship, (project / ".github/workflows/ship.yml").read_bytes())
-        self.assertEqual(["approvals.yml", "approvals_relay.yml", "copier-update.yml", "renovate.yml", "ship.yml"], sorted(path.name for path in (project / ".github/workflows").iterdir()))
+        self.assertEqual(["approvals.yml", "approvals_relay.yml", "copier-update.yml", "issue-lint.yml", "renovate.yml", "ship.yml"], sorted(path.name for path in (project / ".github/workflows").iterdir()))
         self.assertFalse((project / ".github/check-paths.yml").exists())
         self.assertTrue((project / "renovate.json").exists())  # not CI
         tasks = mise_config(project)["tasks"]
@@ -1818,10 +1821,10 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     self.assertEqual({"queue": "github"} if extra.get("merge_queue") else None, block["land"])
                     self.assertIn("batch_wait_seconds", policy)
                     self.assertEqual({"ci": False} if extra.get("include_ci") is False else None, block.get("loop"))
-                    self.assertEqual({"spec", "risk", "land", "select"} | ({"loop"} if "loop" in block else set()), set(block))
+                    self.assertEqual({"spec", "issue_lint", "risk", "land", "select"} | ({"loop"} if "loop" in block else set()), set(block))
                     # the pinned gatekeeper's own loader: no refusal, and no deprecation but `ci: false`'s
                     stderr = self.load_policy(project)
-                    self.assertEqual([] if extra.get("include_ci") is not False else ["deprecated: ci goes in the next release; land batches every landable PR (#650)"], stderr)
+                    self.assertEqual([] if extra.get("include_ci") is not False else ["ignored: gatekeeper.md's `loop.ci` is gone (#654): land merges every landable PR as one batch and runs no gate of its own: remove it"], stderr)
 
     def load_policy(self, project: Path) -> list[str]:
         """The stderr lines of gatekeeper.py (GATEKEEPER_REF's) choosing and reading the project's policy, as approvals.py does."""

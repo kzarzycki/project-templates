@@ -20,6 +20,11 @@ spec:
 loop:
   ci: false
 {% endif %}
+issue_lint:
+  # how the gatekeeper holds an issue and its spec to the Issue & Spec Standard: off lints nothing, warn reports each
+  # finding and blocks nothing, enforce refuses to approve or build a spec with an error
+  mode: warn
+
 # practice:
 #   the skill that fills a stage this project changes, one key each, such as
 #   spec: brainstorming; a stage left out runs its default

@@ -1,14 +1,4 @@
-{% set components_by_type = {
-  'ai/mcp': [("server", "the MCP server under `src/`"), ("tests", "the tests under `tests/`")],
-  'ai/skills': [("skill", "the skill's `SKILL.md` and the files it names")],
-  'apple/xcode': [("app", "the app targets and their Xcode project"), ("packages", "the Swift packages")],
-  'authoring/content': [("content", "the pages under `docs/`")],
-  'data/dbt': [("models", "the dbt models under `models/`")],
-  'infra/terraform': [("infra", "the Terraform configuration (`*.tf`)")],
-  'software/java': [("src", "the code under `src/main/`"), ("tests", "the tests under `src/test/`")],
-  'software/node': [("src", "the code under `src/`"), ("tests", "the tests under `tests/`")],
-  'software/python': [("src", "the package under `src/`"), ("tests", "the tests under `tests/`")],
-} -%}
+{% from "templates/_loop/_components.jinja" import components_by_type, shared_components -%}
 {% set components = components_by_type[project_type] -%}
 Tracker: GitHub (github-tracker's github.md)
 
@@ -38,10 +28,8 @@ it. Uncomment an optional section to use it.
 
 ```yaml
 components:
-{% for name, text in components %}  area:{{ name }}: {{ text }}
-{% endfor %}  area:tooling: mise tasks, git hooks, CI workflows and agent configuration
-  area:docs: the README and the docs outside `docs/agents/`
-
+{% for name, text in components + shared_components %}  area:{{ name }}: {{ text }}
+{% endfor %}
 # categories:
 #   kind:ops: runbooks and alerts.
 

@@ -869,6 +869,81 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertIn("run mise run agent:sync", missing.stderr)
         self.assertEqual({}, json.loads(state.read_text())["rulesets"])
 
+    def fake_issue_forms(self) -> None:
+        """The pack's issue_forms.py (#237), which setup:github only calls: it logs its arguments and exits FORMS_EXIT."""
+        forms = self.project / ".agents/skills/github-tracker/scripts/issue_forms.py"
+        forms.parent.mkdir(parents=True, exist_ok=True)
+        forms.write_text(
+            "import os, sys\n"
+            "open(os.environ['COMMAND_LOG'], 'a').write(' '.join(['issue_forms.py', *sys.argv[1:]]) + '\\n')\n"
+            "print('forms checked' if '--check' in sys.argv else 'forms synced')\n"
+            "sys.exit(int(os.environ.get('FORMS_EXIT', '0')))\n"
+        )
+
+    def test_setup_github_syncs_the_issue_forms_after_the_labels(self) -> None:
+        """#237: the forms' dropdowns follow issue-tracker.md as the labels do; a dry run only checks them."""
+        for rules in ("rulesets", "free"):
+            with self.subTest(rules=rules):
+                self.log.unlink(missing_ok=True)
+                self.fake_github(rules=rules, allow_merge_commit=True, allow_rebase_merge=True, allow_squash_merge=True)
+                self.fake_issue_forms()
+
+                result = self.run_task("setup:github")
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(["labels.py", "issue_forms.py --sync"], self.commands())
+                lines = result.stdout.splitlines()
+                self.assertLess(lines.index("labels synced"), lines.index("forms synced"))
+
+                self.log.unlink()
+                self.env["FORMS_EXIT"] = "1"  # a drifted form: the dry run reports it and still exits 0
+                dry = self.run_task("setup:github", "--dry-run")
+                self.assertEqual(0, dry.returncode, dry.stderr)
+                self.assertEqual(["labels.py --dry-run", "issue_forms.py --check"], self.commands())
+                self.assertIn("forms checked", dry.stdout)
+
+                failed = self.run_task("setup:github")  # a sync that cannot write a form fails the task
+                self.assertEqual(1, failed.returncode)
+                del self.env["FORMS_EXIT"]
+
+    def test_setup_github_without_issue_forms_syncs_the_labels_alone(self) -> None:
+        """A pack older than issue_forms.py: the labels sync as before and the forms are left alone, silently."""
+        self.fake_github()
+        result = self.run_task("setup:github")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["labels.py"], self.commands())
+        self.assertEqual("labels synced", result.stdout.splitlines()[-1])
+
+    def test_ci_issue_lint_posts_the_lint_and_fails_only_when_it_cannot_run(self) -> None:
+        """#237: lint-issue's findings (exit 1) are a nudge in the sticky comment; any other failure fails the job."""
+        lint = self.project / ".agents/skills/gatekeeper/scripts/gatekeeper.py"
+        self.env["ISSUE_NUMBER"] = "42"
+        absent = self.run_task("ci:issue-lint")
+        self.assertEqual(0, absent.returncode, absent.stderr)
+        self.assertIn("the gatekeeper skill is not installed", absent.stdout)
+        self.assertEqual([], self.commands())
+
+        lint.parent.mkdir(parents=True, exist_ok=True)
+        lint.write_text(
+            "import os, sys\n"
+            "open(os.environ['COMMAND_LOG'], 'a').write(' '.join(['gatekeeper.py', *sys.argv[1:]]) + '\\n')\n"
+            "sys.exit(int(os.environ['LINT_EXIT']))\n"
+        )
+        for code, expected in ((0, 0), (1, 0), (2, 2), (3, 3)):
+            with self.subTest(lint_exit=code):
+                self.log.unlink(missing_ok=True)
+                self.env["LINT_EXIT"] = str(code)
+                result = self.run_task("ci:issue-lint")
+                self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(["gatekeeper.py lint-issue 42 --stage auto --post-comment"], self.commands())
+                self.assertEqual(code == 1, "::notice::issue #42 has lint findings" in result.stdout)
+
+        del self.env["ISSUE_NUMBER"]
+        self.log.unlink()
+        missing = self.run_task("ci:issue-lint")
+        self.assertEqual(2, missing.returncode)
+        self.assertIn("no ISSUE_NUMBER", missing.stderr)
+        self.assertEqual([], self.commands())
+
     def test_setup_github_on_a_plan_without_rulesets_sets_squash_only_and_skips_the_ruleset(self) -> None:
         settings = {"allow_merge_commit": True, "allow_rebase_merge": True, "allow_squash_merge": False,
                     "delete_branch_on_merge": False}
