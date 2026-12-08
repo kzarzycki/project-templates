@@ -1146,6 +1146,37 @@ template line ([`tests/test_adopt_merge.py`](tests/test_adopt_merge.py)):
 Keeping a whole file as the repo's is allowed: it costs one resolution, toward the repo again, at each update that
 changes the file.
 
+## Automated weekly Copier updates
+
+Consumer repos stay current with `project-templates` releases via `.github/workflows/copier-update.yml`, which every
+leaf with `include_mise=true` renders from `templates/_base/_copier_update_workflow.yml.jinja` and `copier update`
+keeps current (every action is pinned by full commit SHA so `zizmor` and `ghalint` pass with zero findings). It runs
+weekly (Monday morning UTC) and on `workflow_dispatch`:
+
+1. **Preserve human/agent conflict resolutions:** if `origin/chore/copier-update` already exists and its tip commit is
+   not authored by `github-actions[bot]`, the run exits cleanly without overwriting the branch.
+2. **Normalize `_src_path`:** if `.copier-answers.yml` still points at a local filesystem path, the workflow rewrites
+   `_src_path` to `gh:kzarzycki/project-templates` on the rolling branch before updating.
+3. **Run Copier:** executes `copier update --defaults --trust --conflict inline` and pushes to a single rolling branch
+   (`chore/copier-update`).
+4. **Clean vs conflicting split:**
+   - **Zero conflict markers:** opens (or marks ready) a rolling PR `chore(template): update project-templates to vX.Y.Z`.
+     Once CI and required checks pass, it can land through the repo's normal merge queue.
+   - **Conflict markers (`^<<<<<<< `) present:** keeps the PR as a **Draft** with the `template-sync` label and lists
+     every conflicted file in the PR body for a person or lightweight agent lead to resolve.
+
+### Adding a consumer repo
+
+1. Ensure `.copier-answers.yml` exists (adopt or update the template first — `copier copy` and `copier update` render
+   `.github/workflows/copier-update.yml` automatically).
+2. Configure a repository or organization secret `COPIER_UPDATE_TOKEN` (or reuse `RENOVATE_TOKEN`) with:
+   - **`contents: write`**
+   - **`pull-requests: write`**
+   - **`workflows: write`** (`workflow` scope on a classic PAT, or **Workflows: Read and write** on a fine-grained PAT)
+     — required because template releases frequently update files under `.github/workflows/`.
+   Using a PAT or GitHub App token also ensures PRs opened by the workflow trigger CI checks (`github.token` cannot push
+   workflow file changes and suppresses CI triggers on PRs it opens).
+
 ## How the template is organized
 
 ```
