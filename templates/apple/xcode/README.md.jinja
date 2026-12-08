@@ -21,6 +21,6 @@ pre-commit install            # enable git hooks
 {% endif %}
 `{{ gate_script }}` is the project's merge check: add the app's build and test steps there.
 
-## License
+{% include "templates/_base/_readme_loop.md.jinja" %}## License
 
 {% if license == 'none' %}Unlicensed — all rights reserved.{% else %}{{ license }} © {{ year }} {{ author }}{% endif %}

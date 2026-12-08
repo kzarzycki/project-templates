@@ -197,9 +197,11 @@ dependency and no lock, so it has nothing to check and passes. A dependency
 with no committed lock fails it. The generated CI doesn't run it. Add it to a
 CI step to catch a deployed file that drifted from the lock.
 
-`apm.yml` is the single source of configured APM targets. Claude Code and Codex
-are the only coding agents currently implemented and acceptance-tested. GitHub
-Copilot and Cursor are planned integrations, not supported coding agents.
+`apm.yml` is the single source of configured APM targets: `claude`, `codex`
+and `antigravity` (APM's name for Antigravity, `agy`, which it rejects). Claude
+Code and Codex are the only coding agents currently implemented and
+acceptance-tested. GitHub Copilot and Cursor are planned integrations, not
+supported coding agents.
 
 To add another coding-agent integration:
 
@@ -219,14 +221,18 @@ store.
 ### Instructions and skills are committed files
 
 The people of the repo own the root instructions and edit skills directly.
-Nobody there has to know APM: the skills and `CLAUDE.md` are ordinary committed
+Nobody there has to know APM: the skills and `AGENTS.md` are ordinary committed
 files.
 
-- `CLAUDE.md` is the project's, and `AGENTS.md` points Codex at it. Copier
-  writes both at generation; `copier update` merges a template change into them
-  like into any other file, so the project's own lines stay, and a file the
-  project deleted stays deleted. Nothing compiles instructions: there is no
+- `AGENTS.md` is the project's one instructions file, which Codex and
+  Antigravity read, and `CLAUDE.md` is `@AGENTS.md` alone, since Claude Code
+  stops reading `AGENTS.md` by itself once a `CLAUDE.md` exists. Copier writes
+  both at generation; `copier update` merges a template change into them like
+  into any other file, so the project's own lines stay, and a file the project
+  deleted stays deleted. Nothing compiles instructions: there is no
   `.apm/instructions` and no `apm compile`.
+- A developer's own instructions go in `CLAUDE.local.md` or `AGENTS.local.md`,
+  which `.gitignore` lists.
 - The pack's skills are committed under `.claude/skills/` and `.agents/skills/`;
   only `apm_modules/` is ignored. `apm.lock.yaml` records each deployed file's
   hash.
@@ -305,10 +311,14 @@ With the pack on, the question `loop` (default yes) turns on the pack's
 `copier update -d loop=true` turns it back on, and either keeps your own edits to the
 template's other files. The loop's files live once, in `templates/_loop/`, and each
 template links to them; a loop-off project has no loop, gatekeeper or approvals file
-or text. The loop adds its own files and edits no shared one:
-`docs/agents/` (the top of `loop.md` says every change that lands as a PR runs
-the skill, since `CLAUDE.md` is yours, unless a developer's personal instructions say `Engineering loop: off` and
-gatekeeper.md allows it),
+or text. The loop turns itself on with one line, under the title of `AGENTS.md`, word for word the line the pack's
+`engineering-loop` `SKILL.md` gives: before any change, read `CLAUDE.local.md` and `AGENTS.local.md` if they exist,
+and unless one says `Engineering loop: off`, load the `engineering-loop` skill. A developer who works without the
+loop puts `Engineering loop: off` in one of those two gitignored files, and the agent doesn't load the skill; where
+gatekeeper.md keeps `required` on under `loop`, their PR still needs the loop's approvals to merge. The generated
+`README.md` says the same in its `## Engineering loop` section. A loop-off project has neither the line nor the
+section. Apart from that line, the loop adds its own files and edits no shared one:
+`docs/agents/`,
 `.mise/conf.d/loop.toml` (its mise tasks, including `ci:narrowed`),
 in a Python project `scripts/affected_tests.py` (the pytest selector `test:affected` runs; it reads
 `build_inputs` and `non_product` from gatekeeper.md's `select:` and `test_roots` and `sweeps` from
@@ -775,6 +785,22 @@ on GitHub does not require yet, so run `mise run setup:github` from that branch 
 open PR then needs a rebase onto the change to report the new names. `pyproject.toml` keeps its
 `[tool.ruff]` settings; replace them with `extend = ".config/ruff-base.toml"` to take the template's.
 
+Updating to the next release after v0.18.0 makes `AGENTS.md` the one instructions file: it takes what
+`CLAUDE.md` held, and `CLAUDE.md` becomes `@AGENTS.md` alone. With the loop on, `AGENTS.md` gains the loop line
+under its title and `docs/agents/loop.md`'s seed drops its copy; `.gitignore` gains `CLAUDE.local.md` and
+`AGENTS.local.md`, and `apm.yml` the `antigravity` target. A `CLAUDE.md` the project never edited updates
+cleanly. A line the project added to `CLAUDE.md` is still there after the update, but Codex doesn't read it:
+the whole file conflicts, its `before updating` side your old `CLAUDE.md` and its `after updating` side
+`@AGENTS.md`. Move your lines to the end of `AGENTS.md` and take the template's `CLAUDE.md`:
+
+```bash
+git show HEAD:CLAUDE.md | grep -vxF -f AGENTS.md >> AGENTS.md
+git checkout --theirs -- CLAUDE.md
+```
+
+The `grep` keeps each line of your old `CLAUDE.md` that `AGENTS.md` doesn't already have: your own lines, and a
+template line the release reworded, which you delete. Read the end of `AGENTS.md`, then `git add -A` and commit.
+
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run
 `mise run agent:intake -- --refresh`, then `agent:sync`, and commit what they
@@ -803,16 +829,18 @@ A project made with `agent_layer_mode=compiled` (the default up to `v0.16.0-dev.
 `CLAUDE.md` never held the rules. The first update past compiled mode changes that:
 
 - The root `AGENTS.md` conflicts. The old template rendered none, since it was the compile's output; the new one
-  renders it as a two-line pointer to `CLAUDE.md`. Both sides added the file, so Copier puts markers around all of
-  it: `before updating` is the compiled rules, `after updating` is the pointer. `CLAUDE.md` merges without a
-  conflict, and the nested `AGENTS.md` files stay as they are.
+  renders it as the project's instructions (what `CLAUDE.md` held, with the loop line under the title when the
+  loop is on). Both sides added the file, so Copier puts markers around all of it: `before updating` is the
+  compiled rules, `after updating` is the template's text. `CLAUDE.md` merges to `@AGENTS.md` without a conflict
+  unless the project edited it (then resolve it as the update notes above say), and the nested `AGENTS.md` files
+  stay as they are.
 - `.apm/instructions` stays: the update puts the folder back as the project last committed it, your own files
   included. But nothing compiles it any more. Left there, `agent:sync` deploys each file to
   `.claude/rules/<name>.md` for the `claude` target only: Codex gets no rule, and none reaches `CLAUDE.md` or
   `AGENTS.md`.
 
-So the rules move into `CLAUDE.md`, which Codex reads through the pointer: the root `AGENTS.md` becomes the
-template's pointer, and `CLAUDE.md` keeps its merged text with the compiled rules added at its end. Take the
+So the rules move to the end of `AGENTS.md`, which Claude Code reads through `CLAUDE.md`'s `@AGENTS.md`: the
+root `AGENTS.md` becomes the template's text with the compiled rules added at its end. Take the
 rules from the compiled files rather than from `.apm/instructions`: together they hold every rule with its scope
 as a heading, and also any line the project added to them by hand. That line needs nothing else: moving it into
 an instruction file would no longer get it to Codex. The compiled files are what the last `agent:sync` wrote, so
@@ -820,41 +848,41 @@ if `mise run check:agents` fails before the update, run `mise run agent:sync` an
 
 ```bash
 copier update --defaults --trust --conflict inline --vcs-ref <tag>
-git show HEAD:AGENTS.md | grep -v -e '^# AGENTS.md$' -e '^<!-- Generated by APM CLI' -e '^<!-- Build ID' >> CLAUDE.md
 git checkout --theirs -- AGENTS.md
-git grep -lz '^<!-- Generated by APM CLI' -- '*/AGENTS.md' | while IFS= read -r -d '' f; do printf '\n## Rules for files in `%s/`\n' "${f%/AGENTS.md}"; grep -v -e '^# AGENTS.md$' -e '^<!-- Generated by APM CLI' -e '^<!-- Build ID' "$f"; done >> CLAUDE.md
+git show HEAD:AGENTS.md | grep -v -e '^# AGENTS.md$' -e '^<!-- Generated by APM CLI' -e '^<!-- Build ID' >> AGENTS.md
+git grep -lz '^<!-- Generated by APM CLI' -- '*/AGENTS.md' | while IFS= read -r -d '' f; do printf '\n## Rules for files in `%s/`\n' "${f%/AGENTS.md}"; grep -v -e '^# AGENTS.md$' -e '^<!-- Generated by APM CLI' -e '^<!-- Build ID' "$f"; done >> AGENTS.md
 git grep -lz '^<!-- Generated by APM CLI' -- '*/AGENTS.md' | xargs -0 -r git rm -q
 git rm -rq .apm/instructions
 mise run agent:sync
 ```
 
+- `git checkout --theirs` takes the template's `AGENTS.md`. If you already resolved and staged `AGENTS.md`, it
+  takes what you staged.
 - `HEAD:AGENTS.md` is the compiled root file: Copier updates only a clean tree and doesn't commit, so `HEAD`
   still holds it, whether or not the conflict is resolved yet. The `grep` drops its three generated header
-  lines, and the rest goes to the end of `CLAUDE.md`.
-- `git checkout --theirs` takes the template's pointer. If you already resolved and staged `AGENTS.md`, it
-  takes what you staged.
+  lines, and the rest goes to the end of `AGENTS.md`.
 - The loop over `git grep` adds each generated nested `AGENTS.md` under a heading that names its folder, and
   `git rm` deletes those files. A nested `AGENTS.md` without the generated line is the project's own and stays.
   `-z` and `-d ''` pass each path as git stores it, so a folder name with a space or a non-ASCII letter works.
 - A project last synced with an `apm` older than 0.33.0 may also hold nested `CLAUDE.md` files that `apm compile`
-  wrote; nothing writes them any more, so move what they say into `CLAUDE.md` and delete them too.
+  wrote; nothing writes them any more, so move what they say into `AGENTS.md` and delete them too.
 - With `.apm/instructions` gone, `agent:sync` removes the `.claude/rules/` files it deployed from them and their
   entries in `apm.lock.yaml`, so Claude Code doesn't read each rule twice.
 
-Read the end of `CLAUDE.md` before the commit, and delete what the template's seeds put there:
+Read the end of `AGENTS.md` before the commit, and delete what the template's seeds put there:
 
 - `project.instructions.md` repeats the project's name and description.
 - `loop.instructions.md`, with the loop on, is the old wording of the loop rule (`opt_out: true`); the template
-  now keeps the current one (`required: false`) in `docs/agents/loop.md`.
+  now keeps the current one as the loop line under `AGENTS.md`'s title.
 - Reword a `Files matching` heading if you like; it keeps each rule's scope.
 
-The added block sits at the end of `CLAUDE.md`, so a later template change to the file's last lines conflicts
+The added block sits at the end of `AGENTS.md`, so a later template change to the file's last lines conflicts
 with it; resolve that like any other conflict. Then:
 
 ```bash
 git grep -n -e '^<<<<<<< ' -e '^>>>>>>> '
 git add -A
-git commit -m "chore: update to <tag>; the compiled rules move into CLAUDE.md"
+git commit -m "chore: update to <tag>; the compiled rules move into AGENTS.md"
 ```
 
 `git grep` prints nothing (and exits 1) once no marker is left. From then on both files merge on update like any
@@ -914,16 +942,18 @@ choices are the project's:
 - **The version.** `apm.yml` names the pack as `kzarzycki/agent-skills/engineering`, and apm
   resolves a dependency with no `ref:` to the pack's default branch. So the setup step
   (`_post_gen.sh`, `_pack_pin.sh first`) writes the newest stable `engineering-vX.Y.Z` tag
-  under it once, at generation, found with `git ls-remote --tags` on the pack's repo (a `-next`
-  tag never counts). Offline it changes nothing and says so: add `ref: engineering-vX.Y.Z`
+  under it once, at generation, found with `git ls-remote --tags` on the pack's repo (a `-dev`
+  or `-next` tag never counts). Offline it changes nothing and says so: add `ref: engineering-vX.Y.Z`
   by hand, or the pack installs from the default branch. From then on the ref is the project's
   line in `apm.yml`; Renovate moves it, and so can you.
 - **The release line.** `renovate.json` extends the pack's preset,
   `github>kzarzycki/agent-skills//renovate/stable`, which holds the manager that finds the pin and
-  follows stable tags only. To follow the `-next` tags too, change that one line to
-  `.../renovate/next`. A `-next` ref in `apm.yml` moves the line for you at generation and at each
-  `copier update` (`_pack_pin.sh preset`), since the stable preset matches no `-next` ref and
-  Renovate would never propose its bumps; a stable ref leaves the line as the project set it.
+  follows stable tags only. To follow the `-dev` tags too, change that one line to
+  `.../renovate/dev` (`.../renovate/next`, its old name from when the dev tags ended in `-next`,
+  still works). A `-dev` ref in `apm.yml` moves the line to `renovate/dev` for you at generation
+  and at each `copier update` (`_pack_pin.sh preset`), and a `-next` ref to `renovate/next`, since
+  the stable preset matches neither and Renovate would never propose their bumps; a stable ref
+  leaves the line as the project set it.
 
 `copier update` carries template changes into `apm.yml` and `renovate.json` and keeps those
 two lines. A project generated before this change keeps its ref too: the update's migration

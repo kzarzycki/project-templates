@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import atexit
+import io
 import json
 import os
 import re
 import subprocess
 import shutil
 import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -16,8 +18,9 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# A real pack release the tests that install the pack from GitHub run against. The template sets no version.
-PACK_REF = "engineering-v0.35.10"
+# A real pack release the tests that read the pack from GitHub run against. The template sets no version.
+# Renovate can't bump it (it isn't apm.yml); move it with the README's pack notes, one literal tag.
+PACK_REF = "engineering-v0.37.19-dev"
 MISE = shutil.which("mise")
 assert MISE is not None
 
@@ -236,6 +239,9 @@ def run_mise_task(project: Path, env: dict[str, str], task: str, *arguments: str
     )
 
 
+# The start of the loop line, enough to find it; its full text is checked against the pinned pack's SKILL.md.
+LOOP_LINE_MARK = "Before any change, read `CLAUDE.local.md` and `AGENTS.local.md`"
+
 LEAVES = (
     ("software/python", {}),
     ("software/node", {}),
@@ -250,7 +256,7 @@ LEAVES = (
 )
 
 
-GATEKEEPER_REF = "gatekeeper-v0.1.16"  # the newest gatekeeper release, which engineering-v0.35.10 resolves to: the seeded gatekeeper.md must satisfy its policy loader
+GATEKEEPER_REF = PACK_REF.replace("engineering-", "gatekeeper-", 1)  # the gatekeeper release PACK_REF pins: the seeded gatekeeper.md must satisfy its policy loader
 _GATEKEEPER: list[Path] = []
 
 
@@ -273,7 +279,7 @@ _PACK: list[Path] = []
 
 
 def pinned_pack() -> Path:
-    """The agent-skills repo at the engineering tag copier.yml pins, fetched once per run; the test is skipped without network."""
+    """The agent-skills repo at PACK_REF, fetched once per run; the test is skipped without network."""
     if not _PACK:
         tag = PACK_REF
         checkout = Path(tempfile.mkdtemp(prefix="pack-"))
@@ -438,14 +444,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
         self.assertTrue((project / "apm.yml").is_file())
         self.assertTrue((project / "fnox.toml").is_file())
-        self.assertFalse((project / ".apm").exists())  # nothing compiles instructions: CLAUDE.md is the project's
-        self.assertIn("`CLAUDE.md`", (project / "AGENTS.md").read_text())
+        self.assertFalse((project / ".apm").exists())  # nothing compiles instructions: AGENTS.md is the project's
+        self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
         self.assertFalse((project / ".agents-toolkit").exists())
         self.assertFalse((project / "scripts/agent-layer").exists())
 
         apm = (project / "apm.yml").read_text()
-        self.assertIn("- claude", apm)
-        self.assertIn("- codex", apm)
+        self.assertEqual(["claude", "codex", "antigravity"], yaml.safe_load(apm)["targets"])
         self.assertEqual(["kzarzycki/agent-skills/engineering"], yaml.safe_load(apm)["dependencies"]["apm"])
         self.assertIn("mcp: []", apm)
 
@@ -1142,12 +1147,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 self.assertIn("agent:intake", tasks)
                 self.assertNotIn("apm compile", tasks["agent:sync"]["run"])
                 self.assertIn("apm prune", tasks["agent:sync"]["run"])
-                self.assertIn("`CLAUDE.md`", (project / "AGENTS.md").read_text())
-                self.assertIn(
-                    "Every change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions say `Engineering loop: off`",
-                    (project / "docs/agents/loop.md").read_text(),
-                )
-                self.assertNotIn("engineering-loop", (project / "CLAUDE.md").read_text())
+                self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
                 self.assertIn(".agent-intake/", (project / ".gitignore").read_text().splitlines())
                 managed = re.compile(mise_config(project)["env"]["APM_MANAGED"])
                 for path in (".agents/skills/wayfinder/SKILL.md", ".claude/skills/wayfinder/SKILL.md", ".codex/config.toml"):
@@ -1156,8 +1156,68 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     self.assertNotRegex(path, managed)
 
         no_loop = render(loop=False)
-        self.assertNotIn("engineering-loop", (no_loop / "CLAUDE.md").read_text())
+        self.assertEqual("@AGENTS.md\n", (no_loop / "CLAUDE.md").read_text())
         self.assertNotIn("engineering-loop", (no_loop / "AGENTS.md").read_text())
+
+    def test_each_leaf_turns_the_loop_on_with_one_line_in_agents_md(self) -> None:
+        # #227: AGENTS.md is the one instructions file and, with the loop on, holds the line under its title; CLAUDE.md
+        # imports it; README.md explains the switch to humans. Loop off: no line, no section.
+        for project_type, answers in LEAVES:
+            for loop in (True, False):
+                with self.subTest(project_type=project_type, loop=loop, **answers):
+                    project = render(project_type, loop=loop, **answers)
+                    agents = (project / "AGENTS.md").read_text()
+                    readme = (project / "README.md").read_text()
+                    self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
+                    self.assertTrue(agents.startswith("# agent-layer-test\n\n"), agents[:80])
+                    self.assertIn("## Conventions", agents, "AGENTS.md holds what CLAUDE.md held")
+                    self.assertEqual(["## Setup", "## License"], [h for h in re.findall(r"^## .*", readme, re.M) if h != "## Engineering loop"])
+                    holders = [str(path.relative_to(project)) for path in sorted(project.rglob("*"))
+                               if path.is_file() and ".git" not in path.relative_to(project).parts
+                               and LOOP_LINE_MARK in path.read_text(errors="ignore")]
+                    if loop:
+                        line = agents.splitlines()[2]
+                        self.assertTrue(line.startswith(LOOP_LINE_MARK), agents[:300])
+                        self.assertEqual(["AGENTS.md"], holders)
+                        self.assertEqual(1, agents.count(line))
+                        self.assertEqual("", agents.splitlines()[3])
+                        self.assertIn("## Engineering loop\n", readme)
+                        section = readme.split("## Engineering loop\n", 1)[1].split("\n## ", 1)[0]
+                        for words in ("`engineering-loop`", "`Engineering loop: off`", "`CLAUDE.local.md`", "`AGENTS.local.md`",
+                                      "won't load the skill", "`docs/agents/gatekeeper.md`", "`loop.required`", "approvals to merge"):
+                            self.assertIn(words, section)
+                        self.assertLess(readme.index("## Engineering loop"), readme.index("## License"))
+                    else:
+                        self.assertEqual([], holders)
+                        self.assertNotIn("engineering-loop", agents)
+                        self.assertNotIn("Engineering loop", readme)
+
+    def test_the_rendered_loop_line_is_the_pinned_packs_line_word_for_word(self) -> None:
+        # The line lives in the pack's engineering-loop SKILL.md (kzarzycki/agent-skills#3746): the template copies it.
+        skill = (pinned_pack() / "loop/skills/engineering-loop/SKILL.md").read_text()
+        found = re.search(r"one line at the top of its `AGENTS.md`:\n\n> (.+)\n", skill)
+        self.assertIsNotNone(found, "SKILL.md no longer quotes the AGENTS.md line where this test looks")
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                agents = (render(project_type, **answers) / "AGENTS.md").read_text()
+                self.assertEqual(found[1], agents.splitlines()[2])
+
+    def test_each_leaf_ignores_the_personal_files_and_targets_antigravity(self) -> None:
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                project = render(project_type, **answers)
+                ignored = (project / ".gitignore").read_text().splitlines()
+                for name in ("CLAUDE.local.md", "AGENTS.local.md"):
+                    self.assertIn(name, ignored)
+                    (project / name).write_text("Engineering loop: off\n")
+                subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+                listed = subprocess.run(["git", "check-ignore", "CLAUDE.local.md", "AGENTS.local.md"], cwd=project,
+                                        capture_output=True, text=True)
+                self.assertEqual("CLAUDE.local.md\nAGENTS.local.md\n", listed.stdout, "git itself ignores both")
+                self.assertEqual(["claude", "codex", "antigravity"], yaml.safe_load((project / "apm.yml").read_text())["targets"])
+        bare = render(include_mise=False)  # no agent layer: no apm.yml, the personal files still ignored
+        self.assertFalse((bare / "apm.yml").exists())
+        self.assertIn("AGENTS.local.md", (bare / ".gitignore").read_text().splitlines())
 
     def test_no_template_helper_lands_in_a_render(self) -> None:
         # The template's own files start with one underscore: copier's scripts at the root (_apm_keep.sh, _post_gen.sh, ...)
@@ -1190,10 +1250,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
                  str(template), str(project)],
                 check=True, capture_output=True, text=True,
             )
-            if name == "edited":  # its own section after the intro, in both files
+            if name == "edited":  # its own section: after the intro in AGENTS.md, after the import in CLAUDE.md
                 for file in ("CLAUDE.md", "AGENTS.md"):
                     text = (project / file).read_text()
-                    anchor = "## Conventions" if file == "CLAUDE.md" else "This project's agent instructions"
+                    if file == "CLAUDE.md":
+                        (project / file).write_text(text + "\n" + own)
+                        continue
+                    anchor = "## Conventions"
                     self.assertIn(anchor, text)
                     (project / file).write_text(text.replace(anchor, own + "\n" + anchor, 1))
             else:
@@ -1204,9 +1267,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
             subprocess.run([*git, "commit", "--no-verify", "-qm", "own"], cwd=project, check=True)
 
         # The next release changes what both files render.
-        for partial, line in (("_claude_conventions.md.jinja", "- **New:** a template change.\n"),
-                              ("_agents_pointer.md.jinja", "\nAlso new: a template change.\n")):
-            (template / "templates/_base" / partial).write_text((template / "templates/_base" / partial).read_text() + line)
+        for source, line in (("templates/_base/_claude_conventions.md.jinja", "- **New:** a template change.\n"),
+                             ("templates/software/python/CLAUDE.md.jinja", "\nAlso new: a template change.\n")):
+            (template / source).write_text((template / source).read_text() + line)
         subprocess.run(["git", "add", "-A"], cwd=template, check=True)
         subprocess.run([*git, "commit", "--no-verify", "-qm", "v2"], cwd=template, check=True)
         subprocess.run(["git", "tag", "v2.0.0"], cwd=template, check=True)
@@ -1217,13 +1280,60 @@ class AgentLayerGenerationTest(unittest.TestCase):
             )
             self.assertIn("_commit: v2.0.0", (project / ".copier-answers.yml").read_text())
 
-        for file, line in (("CLAUDE.md", "- **New:** a template change."), ("AGENTS.md", "Also new: a template change.")):
+        for file, line in (("AGENTS.md", "- **New:** a template change."), ("CLAUDE.md", "Also new: a template change.")):
             with self.subTest(file=file):
                 merged = (projects["edited"] / file).read_text()
                 self.assertIn(own, merged)
                 self.assertIn(line, merged)
                 self.assertNotIn("<<<<<<<", merged)
                 self.assertFalse((projects["deleted"] / file).exists())
+
+    def test_an_update_from_v0_18_0_moves_the_instructions_to_agents_md_and_keeps_the_projects_line(self) -> None:
+        # #227: v0.18.0 rendered CLAUDE.md with the instructions and AGENTS.md as a pointer; the update swaps them.
+        scratch = Path(tempfile.mkdtemp(prefix="agents-md-update-"))
+        atexit.register(shutil.rmtree, scratch, True)
+        template = template_from_tag(scratch / "template", "v0.18.0", "v0.19.0-dev.1")
+        own = "- **Ours:** a rule the project added to CLAUDE.md."
+        readme = (ROOT / "README.md").read_text()
+        notes = readme.split("Updating to the next release after v0.18.0", 1)[1].split("\nUpdating to ", 1)[0]
+        steps = re.search(r"```bash\n(.*?)```", notes, re.S)[1].splitlines()
+        self.assertEqual(["git show HEAD:CLAUDE.md | grep -vxF -f AGENTS.md >> AGENTS.md", "git checkout --theirs -- CLAUDE.md"], steps)
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                project = scratch / f"project-{edited}"
+                subprocess.run(["copier", "copy", "--trust", "--defaults", "--skip-tasks", "--vcs-ref", "v0.18.0",
+                                "--data", "project_name=agent-layer-test", "--data", "project_type=software/python",
+                                str(template), str(project)], check=True, capture_output=True, text=True)
+                self.assertIn("instructions are in `CLAUDE.md`", (project / "AGENTS.md").read_text())
+                if edited:
+                    claude = (project / "CLAUDE.md").read_text()
+                    (project / "CLAUDE.md").write_text(claude.replace("## Tooling", f"## Ours\n\n{own}\n\n## Tooling", 1))
+                subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True)
+                commit_project(project, "own")
+                subprocess.run(["copier", "update", "--trust", "--defaults", "--skip-tasks", "--conflict", "inline",
+                                "--vcs-ref", "v0.19.0-dev.1"], cwd=project, check=True, capture_output=True, text=True)
+                unmerged = subprocess.run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=project,
+                                          capture_output=True, text=True, check=True).stdout
+                agents = (project / "AGENTS.md").read_text()
+                self.assertEqual(1, agents.count(LOOP_LINE_MARK))
+                self.assertTrue(agents.splitlines()[2].startswith(LOOP_LINE_MARK))
+                self.assertNotIn("<<<<<<<", agents)
+                if not edited:
+                    self.assertEqual("", unmerged)
+                    self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
+                    continue
+                # The whole file conflicts, and the project's line is still in it; the README's two steps move it.
+                self.assertEqual("CLAUDE.md\n", unmerged)
+                self.assertIn(own, (project / "CLAUDE.md").read_text())
+                for step in steps:
+                    subprocess.run(["bash", "-c", step], cwd=project, check=True, capture_output=True, text=True)
+                agents = (project / "AGENTS.md").read_text()
+                self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
+                self.assertEqual(1, agents.count(own))
+                self.assertEqual(1, agents.count(LOOP_LINE_MARK))
+                self.assertTrue(agents.splitlines()[2].startswith(LOOP_LINE_MARK))
+                for path in ("AGENTS.md", "CLAUDE.md"):
+                    self.assertNotRegex((project / path).read_text(), r"(?m)^(<{7}|={7}|>{7})( |$)", path)
 
     def test_loop_render_seeds_approvals_ci_skeletons_and_loop_line(self) -> None:
         project = render()
@@ -1389,11 +1499,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 [f"## {heading}" for heading in headings],
                 re.findall(r"^## .*", text, re.MULTILINE),
             )
-        self.assertIn(
-            "Every change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions say `Engineering loop: off`",
-            (project / "docs/agents/loop.md").read_text(),
-        )
-        self.assertNotIn("engineering-loop", (project / "CLAUDE.md").read_text())
+        self.assertTrue((project / "AGENTS.md").read_text().splitlines()[2].startswith(LOOP_LINE_MARK))
+        self.assertNotIn(LOOP_LINE_MARK, (project / "docs/agents/loop.md").read_text())
+        self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
 
     def test_every_leaf_lands_through_a_ruleset_requiring_its_own_jobs(self) -> None:
         contract = {
@@ -2351,6 +2459,24 @@ def template_repo(scratch: Path, name: str, tag: str, patch: dict[str, tuple[str
     return template
 
 
+def template_from_tag(destination: Path, old: str, new: str) -> Path:
+    """A git template at `destination` whose `old` tag is this repo's tree at `old` and whose `new` tag is the tree under test."""
+    destination.mkdir(parents=True)
+    archive = subprocess.run(["git", "archive", old], cwd=ROOT, capture_output=True, check=True)
+    tarfile.open(fileobj=io.BytesIO(archive.stdout)).extractall(destination, filter="data")
+    subprocess.run(["git", "init", "-q"], cwd=destination, check=True)
+    for tag in (old, new):
+        if tag == new:
+            for path in destination.iterdir():
+                if path.name != ".git":
+                    shutil.rmtree(path) if path.is_dir() else path.unlink()
+            shutil.copytree(ROOT, destination, ignore=TEMPLATE_IGNORE, dirs_exist_ok=True)
+        subprocess.run(["git", "add", "-A"], cwd=destination, check=True)
+        subprocess.run([*GIT, "commit", "--no-verify", "-qm", tag], cwd=destination, check=True)
+        subprocess.run(["git", "tag", tag], cwd=destination, check=True)
+    return destination
+
+
 def retag_template(template: Path, tag: str, patch: dict[str, tuple[str, str]]) -> None:
     for path, (old, new) in patch.items():
         text = (template / path).read_text()
@@ -2526,6 +2652,33 @@ class PackVersionOwnershipTest(unittest.TestCase):
         renovate.write_text(renovate.read_text().replace(stable, next_))
         preset(on_stable)
         self.assertIn(next_, extends(on_stable))
+
+    def test_a_dev_pin_moves_renovate_to_the_packs_dev_preset(self) -> None:
+        # agent-skills#3334 renamed the prerelease suffix -next to -dev: a -dev pin under the stable preset gets no bump.
+        stable, dev = "github>kzarzycki/agent-skills//renovate/stable", "github>kzarzycki/agent-skills//renovate/dev"
+        project = render(include_mise=True, include_agent_layer=True, engineering_capability_ref=PACK_REF)
+        self.assertTrue(PACK_REF.endswith("-dev"), PACK_REF)
+        before = (project / "renovate.json").read_text()
+        outputs = []
+        for _ in range(2):  # idempotent
+            outputs.append(subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "preset", "kzarzycki/agent-skills/engineering"],
+                                          cwd=project, capture_output=True, text=True, check=True).stdout)
+            self.assertEqual(before.replace(stable, dev), (project / "renovate.json").read_text())  # that one line only
+        self.assertIn("follows the pack's dev line, as its -dev pin", outputs[0])
+        self.assertEqual("", outputs[1])
+        self.assertIn(f"ref: {PACK_REF}", (project / "apm.yml").read_text())
+
+    def test_the_dev_preset_matches_the_pinned_dev_ref(self) -> None:
+        # The preset this pin moves to must find the pin and read its version, or Renovate still never bumps it.
+        preset = json.loads((pinned_pack() / "renovate/dev.json").read_text())
+        manager = preset["customManagers"][0]
+        project = render(include_mise=True, include_agent_layer=True, engineering_capability_ref=PACK_REF)
+        manifest = (project / "apm.yml").read_text()
+        found = re.search(manager["matchStrings"][0].replace("(?<", "(?P<"), manifest)
+        self.assertIsNotNone(found, manifest)
+        self.assertEqual(PACK_REF.removeprefix("engineering-v"), found["currentValue"])
+        extract = manager["extractVersionTemplate"].replace("{{{package}}}", found["package"]).replace("(?<", "(?P<")
+        self.assertEqual(found["currentValue"], re.match(extract, PACK_REF)["version"])
 
     def test_another_packages_next_pin_leaves_a_stable_pack_on_the_stable_preset(self) -> None:
         # The preset follows the pack's own pin, the ref directly under its `- git:` line, not any ref in apm.yml.

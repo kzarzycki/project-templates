@@ -5,6 +5,6 @@
 ## Setup
 
 {% include "templates/_lang/python/_readme_setup.md.jinja" %}
-## License
+{% include "templates/_base/_readme_loop.md.jinja" %}## License
 
 {% if license == 'none' %}Unlicensed — all rights reserved.{% else %}{{ license }} © {{ year }} {{ author }}{% endif %}
