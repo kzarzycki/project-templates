@@ -122,9 +122,11 @@ jobs:
             echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
           fi
 
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "default_branch=$default_branch" >> "$GITHUB_OUTPUT"
+          {
+            echo "changed=true"
+            echo "version=$version"
+            echo "default_branch=$default_branch"
+          } >> "$GITHUB_OUTPUT"
           auth_header="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" \
             push --force-with-lease origin "$UPDATE_BRANCH"
