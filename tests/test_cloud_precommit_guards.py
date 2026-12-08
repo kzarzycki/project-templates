@@ -4,7 +4,7 @@ import unittest
 
 import yaml
 
-from test_agent_layer_generation import mise_config, render
+from tests.test_agent_layer_generation import mise_config, render
 
 HOOK_TYPES = "-t pre-commit -t commit-msg -t pre-push"
 
