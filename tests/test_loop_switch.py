@@ -197,6 +197,28 @@ class LoopSwitchTest(unittest.TestCase):
         self.assertEqual(files(self.fresh(loop=False))[README] + self.OWN_README.encode(), after[README])
         self.assertEqual(set(), loop_files(self.project))
 
+    def test_a_readme_without_a_license_heading_switches_on_and_off_again_unchanged(self) -> None:
+        # F2: the section copier's migration appends at the end comes off again on the way back
+        self.make(loop=False)
+        readme = self.project / README
+        readme.write_text("# own\n\nOur text.\n")
+        commit(self.project, "own README")
+        self.update(loop=True)
+        self.assertIn("## Engineering loop\n", readme.read_text())
+        commit(self.project, "switch on")
+        self.update(loop=False)
+        self.assertEqual("# own\n\nOur text.\n", readme.read_text())
+
+    def test_a_project_that_deleted_agents_md_gets_no_readme_section_with_the_loop(self) -> None:
+        # F4: AGENTS.md stays deleted, so README must not point to a line the project doesn't have
+        self.make(loop=False)
+        (self.project / LINE_FILE).unlink()
+        commit(self.project, "remove agent instructions")
+        before = (self.project / README).read_bytes()
+        self.update(loop=True)
+        self.assertFalse((self.project / LINE_FILE).exists())
+        self.assertEqual(before, (self.project / README).read_bytes())
+
     def test_the_loop_switches_on_and_off_again_to_where_it_began(self) -> None:
         self.make(loop=False)
         start = files(self.project)

@@ -2757,14 +2757,22 @@ class LoopDocsMigrationTest(unittest.TestCase):
     def run_it(self, project: Path, loop: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(ROOT / "_loop_docs.py"), str(ROOT), loop], cwd=project, capture_output=True, text=True, check=False)
 
-    def project(self, readme: str | None = None, loop_md: str | None = None, agents: str | None = "# own\n") -> Path:
-        """A project repo whose committed AGENTS.md is `agents` (None: no repository at all), then its other files."""
+    LINE = (ROOT / "templates/_loop/_agents_md_line.md.jinja").read_text().removeprefix("{% if loop %}").split("\n")[0]
+
+    def project(self, readme: str | None = None, loop_md: str | None = None, agents: str | None = "# own\n",
+                merged: str | None = "line") -> Path:
+        """A project repo whose committed AGENTS.md is `agents` (None: no repository at all), then the update's merged
+        AGENTS.md (`merged`: "line" for one holding the loop line, None for none on disk) and its other files."""
         project = Path(tempfile.mkdtemp(prefix="loop-docs-"))
         atexit.register(shutil.rmtree, project, True)
         if agents is not None:
             (project / "AGENTS.md").write_text(agents)
             subprocess.run(["git", "init", "-q"], cwd=project, check=True)
             commit_project(project, "own")
+        if merged is None:
+            (project / "AGENTS.md").unlink(missing_ok=True)
+        else:
+            (project / "AGENTS.md").write_text(f"# own\n\n{self.LINE}\n" if merged == "line" else merged)
         if readme is not None:
             (project / "README.md").write_text(readme)
         if loop_md is not None:
@@ -2813,7 +2821,7 @@ class LoopDocsMigrationTest(unittest.TestCase):
     def test_loop_on_adds_no_section_once_the_project_has_the_line(self) -> None:
         # The committed AGENTS.md already holds the line: a project that deleted the section, or an adopted repo whose
         # README is its own, keeps its README. With no repository the script can't tell, and adds nothing.
-        line = (ROOT / "templates/_loop/_agents_md_line.md.jinja").read_text().removeprefix("{% if loop %}").split("\n")[0]
+        line = self.LINE
         readme = "# own\n\n## License\n\nMIT\n"
         for agents in (f"# own\n\n{line}\n", None):
             with self.subTest(repository=agents is not None):
@@ -2821,9 +2829,10 @@ class LoopDocsMigrationTest(unittest.TestCase):
                 self.assertEqual(0, self.run_it(project, "true").returncode)
                 self.assertEqual(readme, (project / "README.md").read_text())
         # a project that committed no AGENTS.md at all gets the section: the line arrives with this update
-        bare = self.project(agents="x\n")
-        subprocess.run(["git", "rm", "-q", "AGENTS.md"], cwd=bare, check=True)
+        bare = self.project(agents="x\n", merged=None)
+        subprocess.run(["git", "rm", "-q", "--cached", "AGENTS.md"], cwd=bare, check=True, capture_output=True)
         commit_project(bare, "no AGENTS.md")
+        (bare / "AGENTS.md").write_text(f"# own\n\n{line}\n")  # the update renders it with the line
         (bare / "README.md").write_text(readme)
         self.assertEqual(0, self.run_it(bare, "true").returncode)
         self.assertIn("## Engineering loop\n", (bare / "README.md").read_text())
@@ -2844,8 +2853,56 @@ class LoopDocsMigrationTest(unittest.TestCase):
         self.assertEqual("# own\n\n## Engineering loop\n\nOur words.\n", (reworded / "README.md").read_text())
         self.assertIn("remove it by hand", result.stdout)
 
+    def test_on_then_off_round_trips_a_readme_without_a_license_heading(self) -> None:
+        # F2: the appended section is removable exactly, and removal takes back only the blank line the append added
+        for readme in ("# own\n\nIntro.\n", "# own\n\nIntro.\n\n\n"):
+            with self.subTest(readme=readme):
+                project = self.project(readme=readme)
+                self.assertEqual(0, self.run_it(project, "true").returncode)
+                self.assertIn("## Engineering loop\n", (project / "README.md").read_text())
+                commit_project(project, "loop on")
+                off = self.run_it(project, "false")
+                self.assertEqual(readme, (project / "README.md").read_text())
+                self.assertIn("drops the Engineering loop section", off.stdout)
+
+    def test_loop_off_keeps_a_section_the_project_extended_byte_for_byte(self) -> None:
+        # F3: the whole section, heading to next heading, must be the template's; an added paragraph makes it the project's
+        for tail in ("## License\n\nMIT\n", ""):
+            with self.subTest(at_end=not tail):
+                readme = "# own\n\n" + self.SECTION + "Our own loop-specific instruction.\n\n" + tail
+                project = self.project(readme=readme)
+                result = self.run_it(project, "false")
+                self.assertEqual(readme.encode(), (project / "README.md").read_bytes())
+                self.assertIn("project's own wording: left as it is", result.stdout)
+
+    def test_loop_on_adds_no_section_when_the_project_deleted_agents_md(self) -> None:
+        # F4: AGENTS.md stays deleted on update, so there is no line for the section to point to
+        project = self.project(readme="# own\n\n## License\n\nMIT\n", merged=None)
+        self.assertEqual(0, self.run_it(project, "true").returncode)
+        self.assertEqual("# own\n\n## License\n\nMIT\n", (project / "README.md").read_text())
+
+    def test_crlf_files_keep_their_line_endings(self) -> None:
+        # F5: the inserted text follows the file's convention and nothing else changes
+        for readme in ("# own\r\n\r\n## License\r\n\r\nMIT\r\n", "# own\r\n\r\nIntro.\r\n"):
+            with self.subTest(readme=readme):
+                project = self.project()
+                (project / "README.md").write_bytes(readme.encode())
+                self.assertEqual(0, self.run_it(project, "true").returncode)
+                data = (project / "README.md").read_bytes()
+                self.assertIn(self.SECTION.replace("\n", "\r\n").rstrip("\r\n").encode(), data)
+                self.assertNotIn(b"\n", data.replace(b"\r\n", b""), "every line ends in CRLF")
+                commit_project(project, "loop on")
+                self.assertEqual(0, self.run_it(project, "false").returncode)
+                self.assertEqual(readme.encode(), (project / "README.md").read_bytes())
+        loop_md = self.old_loop_md("required: false").replace("\n", "\r\n")
+        project = self.project(loop_md="x")
+        (project / "docs/agents/loop.md").write_bytes(loop_md.encode())
+        self.assertEqual(0, self.run_it(project, "true").returncode)
+        expected = f"# Loop facts\n\n{self.OPENING}Replace each prompt.\n\n## Owner\n\nada\n".replace("\n", "\r\n")
+        self.assertEqual(expected.encode(), (project / "docs/agents/loop.md").read_bytes())
+
     def test_no_files_is_nothing_to_do_and_a_bad_answer_is_refused(self) -> None:
-        project = self.project(agents=None)
+        project = self.project(agents=None, merged=None)
         self.assertEqual(0, self.run_it(project, "true").returncode)
         self.assertEqual([], list(project.iterdir()))
         refused = self.run_it(project, "yes")
