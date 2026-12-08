@@ -59,10 +59,22 @@ jobs:
           GH_TOKEN: {% raw %}${{ secrets.COPIER_UPDATE_TOKEN || secrets.RENOVATE_TOKEN || github.token }}{% endraw %}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bot_name="github-actions[bot]"
+          bot_email="41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "$bot_name"
+          git config user.email "$bot_email"
 
           default_branch="$(git symbolic-ref --short HEAD)"
+
+          if git rev-parse --verify "origin/${UPDATE_BRANCH}" >/dev/null 2>&1; then
+            tip_email="$(git log -1 --format='%ae' "origin/${UPDATE_BRANCH}")"
+            if [ "$tip_email" != "$bot_email" ]; then
+              echo "::notice title=Copier update skipped::origin/${UPDATE_BRANCH} has non-bot commits (${tip_email}); leaving existing PR branch untouched."
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
           git checkout -B "$UPDATE_BRANCH"
 
           python3 - "$CANONICAL_SRC_PATH" <<'PY'
@@ -110,7 +122,7 @@ jobs:
             git commit --no-verify -m "chore(template): update project-templates to $version"
           fi
 
-          conflicts="$(git grep -l -E '^(<<<<<<<|=======|>>>>>>>)' -- ':(exclude).github/workflows/copier-update.yml' || true)"
+          conflicts="$(git grep -l -E '^<<<<<<< ' -- ':(exclude).github/workflows/copier-update.yml' || true)"
           if [ -n "$conflicts" ]; then
             echo "has_conflicts=true" >> "$GITHUB_OUTPUT"
             {
