@@ -1146,6 +1146,51 @@ template line ([`tests/test_adopt_merge.py`](tests/test_adopt_merge.py)):
 Keeping a whole file as the repo's is allowed: it costs one resolution, toward the repo again, at each update that
 changes the file.
 
+## Automated weekly Copier updates
+
+Consumer repos stay current with `project-templates` releases via the reusable workflow
+[`.github/workflows/copier-update.yml`](.github/workflows/copier-update.yml). Every leaf with `include_mise=true`
+renders a thin caller at `.github/workflows/copier-update.yml` that runs weekly (and on `workflow_dispatch`):
+
+1. **Normalize `_src_path`:** if `.copier-answers.yml` still points at a local filesystem path, the workflow rewrites
+   `_src_path` to `gh:kzarzycki/project-templates` on the rolling branch before updating.
+2. **Run Copier:** executes `copier update --defaults --trust --conflict inline` and pushes to a single rolling branch
+   (`chore/copier-update`).
+3. **Clean vs conflicting split:**
+   - **Zero conflict markers:** opens (or marks ready) a rolling PR `chore(template): update project-templates to vX.Y.Z`.
+     Once CI and required checks pass, it can land through the repo's normal merge queue.
+   - **Conflict markers (`<<<<<<<`) present:** keeps the PR as a **Draft** with the `template-sync` label and lists every
+     conflicted file in the PR body for a person or lightweight agent lead to resolve.
+
+### Adding a consumer repo
+
+1. Ensure `.copier-answers.yml` exists (adopt or update the template first).
+2. Add the thin caller workflow `.github/workflows/copier-update.yml` (rendered automatically by `copier copy` / `copier update`):
+
+   ```yaml
+   name: Copier Update
+   on:
+     schedule:
+       - cron: "17 5 * * 1"
+     workflow_dispatch:
+   permissions: {}
+   concurrency:
+     group: copier-update
+     cancel-in-progress: false
+   jobs:
+     update:
+       permissions:
+         contents: write
+         pull-requests: write
+       uses: kzarzycki/project-templates/.github/workflows/copier-update.yml@main
+       secrets:
+         token: ${{ secrets.COPIER_UPDATE_TOKEN || secrets.RENOVATE_TOKEN }}
+   ```
+
+3. Configure a repository or organization secret `COPIER_UPDATE_TOKEN` (or reuse `RENOVATE_TOKEN`) with `contents: write`
+   and `pull-requests: write` so PRs opened by the workflow trigger CI checks. Without it, the workflow falls back to
+   `github.token` (which still opens the PR, though GitHub suppresses CI triggers on `github.token` PRs).
+
 ## How the template is organized
 
 ```
