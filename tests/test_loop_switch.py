@@ -28,8 +28,10 @@ LOOP_PATHS = (
     "docs/agents", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
     ".github/workflows/loop-ci.yml", ".mise",
 )
-# The one shared file the loop edits: its line under AGENTS.md's title (#227).
+# The shared files the loop edits (#227): its line under AGENTS.md's title, and README.md's Engineering loop section,
+# which the update's _loop_docs.py migration adds or removes since README.md is a seed no merge reaches.
 LINE_FILE = "AGENTS.md"
+README = "README.md"
 # A loop file only one toolchain's projects get: the Python selector `test:affected` runs (#189).
 TOOLCHAIN_LOOP_FILES = {"scripts/affected_tests.py"}
 # scripts/gate-slot is the host gate every project has; it honors the loop's slot variable when the loop sets it.
@@ -168,14 +170,16 @@ class LoopSwitchTest(unittest.TestCase):
         self.update(loop=True)
         after = files(self.project)
         expected = loop_files(render("software/python"))
-        self.assertEqual(expected | {".copier-answers.yml", LINE_FILE}, self.changed())
+        self.assertEqual(expected | {".copier-answers.yml", LINE_FILE, README}, self.changed())
         self.assertEqual(expected, set(after) - set(before))
-        self.assertEqual([".copier-answers.yml", LINE_FILE], sorted(name for name in before if before[name] != after.get(name)))
+        self.assertEqual([".copier-answers.yml", LINE_FILE, README], sorted(name for name in before if before[name] != after.get(name)))
         self.assertEqual(before[LINE_FILE], without_the_line(after[LINE_FILE]))  # the line, and nothing else
         self.assertIs(True, yaml.safe_load((self.project / ".copier-answers.yml").read_text())["loop"])
-        self.assertTrue(after["README.md"].decode().endswith(self.OWN_README))  # the project's own edit is kept
         fresh = files(self.fresh(loop=True))
-        skip = {"README.md", ".copier-answers.yml"}
+        # README.md is a fresh loop-on render's, the section included once, with the project's own paragraph kept
+        self.assertEqual(fresh[README] + self.OWN_README.encode(), after[README])
+        self.assertEqual(1, after[README].decode().count("## Engineering loop\n"))
+        skip = {README, ".copier-answers.yml"}
         self.assertEqual({n: d for n, d in fresh.items() if n not in skip}, {n: d for n, d in after.items() if n not in skip})
 
     def test_turning_the_loop_off_removes_exactly_its_files_and_lines_and_keeps_our_edit(self) -> None:
@@ -185,11 +189,12 @@ class LoopSwitchTest(unittest.TestCase):
         after = files(self.project)
         removed = set(before) - set(after)
         self.assertEqual(loop_files(render("software/python")), removed)
-        self.assertEqual(removed | {".copier-answers.yml", LINE_FILE}, self.changed())
-        self.assertEqual([".copier-answers.yml", LINE_FILE], sorted(name for name in after if before[name] != after[name]))
+        self.assertEqual(removed | {".copier-answers.yml", LINE_FILE, README}, self.changed())
+        self.assertEqual([".copier-answers.yml", LINE_FILE, README], sorted(name for name in after if before[name] != after[name]))
         self.assertEqual(without_the_line(before[LINE_FILE]), after[LINE_FILE])  # the line, and nothing else
         self.assertIs(False, yaml.safe_load((self.project / ".copier-answers.yml").read_text())["loop"])
-        self.assertTrue(after["README.md"].decode().endswith(self.OWN_README))
+        # README.md is a fresh loop-off render's, with the project's own paragraph kept
+        self.assertEqual(files(self.fresh(loop=False))[README] + self.OWN_README.encode(), after[README])
         self.assertEqual(set(), loop_files(self.project))
 
     def test_the_loop_switches_on_and_off_again_to_where_it_began(self) -> None:

@@ -317,7 +317,10 @@ and unless one says `Engineering loop: off`, load the `engineering-loop` skill. 
 loop puts `Engineering loop: off` in one of those two gitignored files, and the agent doesn't load the skill; where
 gatekeeper.md keeps `required` on under `loop`, their PR still needs the loop's approvals to merge. The generated
 `README.md` says the same in its `## Engineering loop` section. A loop-off project has neither the line nor the
-section. Apart from that line, the loop adds its own files and edits no shared one:
+section. `README.md` is a seed, which no update merges into, so after every update a migration (`_loop_docs.py`)
+adds the section when the loop is on and the file has no such heading, and removes it when the loop is off and it is
+there as the template renders it; a reworded section stays, and the update says so. Apart from that line and that
+section, the loop adds its own files and edits no shared one:
 `docs/agents/`,
 `.mise/conf.d/loop.toml` (its mise tasks, including `ci:narrowed`),
 in a Python project `scripts/affected_tests.py` (the pytest selector `test:affected` runs; it reads
@@ -787,8 +790,11 @@ open PR then needs a rebase onto the change to report the new names. `pyproject.
 
 Updating to the next release after v0.18.0 makes `AGENTS.md` the one instructions file: it takes what
 `CLAUDE.md` held, and `CLAUDE.md` becomes `@AGENTS.md` alone. With the loop on, `AGENTS.md` gains the loop line
-under its title and `docs/agents/loop.md`'s seed drops its copy; `.gitignore` gains `CLAUDE.local.md` and
-`AGENTS.local.md`, and `apm.yml` the `antigravity` target. A `CLAUDE.md` the project never edited updates
+under its title and `docs/agents/loop.md` drops its copy: `docs/agents/*.md` and `README.md` are seeds no merge
+reaches, so the update's `_loop_docs.py` migration replaces loop.md's old loop rule with the seed's new opening
+sentence and adds README's `## Engineering loop` section, each only where the file holds the template's own text (a
+reworded rule or section stays, and the update prints a line saying so: remove or move it by hand). `.gitignore`
+gains `CLAUDE.local.md` and `AGENTS.local.md`, and `apm.yml` the `antigravity` target. A `CLAUDE.md` the project never edited updates
 cleanly. A line the project added to `CLAUDE.md` is still there after the update, but Codex doesn't read it:
 the whole file conflicts, its `before updating` side your old `CLAUDE.md` and its `after updating` side
 `@AGENTS.md`. Move your lines to the end of `AGENTS.md` and take the template's `CLAUDE.md`:

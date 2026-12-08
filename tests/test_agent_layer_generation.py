@@ -241,6 +241,8 @@ def run_mise_task(project: Path, env: dict[str, str], task: str, *arguments: str
 
 # The start of the loop line, enough to find it; its full text is checked against the pinned pack's SKILL.md.
 LOOP_LINE_MARK = "Before any change, read `CLAUDE.local.md` and `AGENTS.local.md`"
+# The loop rule docs/agents/loop.md opened with before the line moved to AGENTS.md (v0.16.0 to v0.18.x)
+OLD_LOOP_RULE = "Every change that lands as a PR runs the `engineering-loop` skill"
 
 LEAVES = (
     ("software/python", {}),
@@ -1308,13 +1310,30 @@ class AgentLayerGenerationTest(unittest.TestCase):
                                 "--data", "project_name=agent-layer-test", "--data", "project_type=software/python",
                                 str(template), str(project)], check=True, capture_output=True, text=True)
                 self.assertIn("instructions are in `CLAUDE.md`", (project / "AGENTS.md").read_text())
+                loop_md = project / "docs/agents/loop.md"
+                self.assertIn(OLD_LOOP_RULE, loop_md.read_text())  # v0.18.0's seed opens with the old rule
+                self.assertNotIn("## Engineering loop", (project / "README.md").read_text())
                 if edited:
                     claude = (project / "CLAUDE.md").read_text()
                     (project / "CLAUDE.md").write_text(claude.replace("## Tooling", f"## Ours\n\n{own}\n\n## Tooling", 1))
+                    loop_md.write_text(loop_md.read_text().replace(OLD_LOOP_RULE, OLD_LOOP_RULE + " Ours too.", 1))
+                own_loop_md = loop_md.read_text()
                 subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True)
                 commit_project(project, "own")
-                subprocess.run(["copier", "update", "--trust", "--defaults", "--skip-tasks", "--conflict", "inline",
-                                "--vcs-ref", "v0.19.0-dev.1"], cwd=project, check=True, capture_output=True, text=True)
+                updated = subprocess.run(["copier", "update", "--trust", "--defaults", "--skip-tasks", "--conflict", "inline",
+                                          "--vcs-ref", "v0.19.0-dev.1"], cwd=project, check=True, capture_output=True, text=True)
+                # the seeds follow (_loop_docs.py): README gains the section once; loop.md loses the old rule unless edited
+                readme = (project / "README.md").read_text()
+                self.assertEqual(1, readme.count("## Engineering loop\n"))
+                self.assertLess(readme.index("## Engineering loop\n"), readme.index("## License\n"))
+                if edited:
+                    self.assertEqual(own_loop_md, loop_md.read_text(), "a project-edited rule stays")
+                    self.assertIn("loop.md's loop rule is the project's own wording", updated.stdout + updated.stderr)
+                else:
+                    self.assertNotIn(OLD_LOOP_RULE, loop_md.read_text())
+                    self.assertNotIn(LOOP_LINE_MARK, loop_md.read_text())
+                    self.assertTrue(loop_md.read_text().startswith(
+                        "# Loop facts\n\nThe `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on."))
                 unmerged = subprocess.run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=project,
                                           capture_output=True, text=True, check=True).stdout
                 agents = (project / "AGENTS.md").read_text()
@@ -2723,6 +2742,89 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertIn('_pack_pin.sh" first', post_gen)
         self.assertIn('[ "$operation" = update ] ||', post_gen)  # a ref-less pack on update stays the project's choice
         self.assertIn("{{ _copier_operation }}", (ROOT / "copier.yml").read_text())
+
+
+
+class LoopDocsMigrationTest(unittest.TestCase):
+    """_loop_docs.py, the update's migration that brings the two seeds README.md and docs/agents/loop.md to the loop (#227)."""
+
+    SECTION = (ROOT / "templates/_loop/_readme_section.md.jinja").read_text().removeprefix("{% if loop %}").removesuffix("{% endif %}")
+    OPENING = "The `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on. Its project facts are in `docs/agents/`.\n"
+
+    def run_it(self, project: Path, loop: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(ROOT / "_loop_docs.py"), str(ROOT), loop], cwd=project, capture_output=True, text=True)
+
+    def project(self, readme: str | None = None, loop_md: str | None = None) -> Path:
+        project = Path(tempfile.mkdtemp(prefix="loop-docs-"))
+        atexit.register(shutil.rmtree, project, True)
+        if readme is not None:
+            (project / "README.md").write_text(readme)
+        if loop_md is not None:
+            (project / "docs/agents").mkdir(parents=True)
+            (project / "docs/agents/loop.md").write_text(loop_md)
+        return project
+
+    def old_loop_md(self, key: str) -> str:
+        return (f"# Loop facts\n\nEvery change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions "
+                f"say `Engineering loop: off` and `docs/agents/gatekeeper.md` sets `{key}` under `loop`. Its project facts are in "
+                "`docs/agents/`.\n\nThe `engineering-loop` skill reads this file at every step but the gate.\nReplace each prompt.\n\n## Owner\n\nada\n")
+
+    def test_the_section_is_the_partials_text_and_the_opening_the_seeds(self) -> None:
+        self.assertTrue(self.SECTION.startswith("## Engineering loop\n\n") and self.SECTION.endswith("merge.\n\n"), self.SECTION)
+        self.assertIn(self.OPENING, (render() / "docs/agents/loop.md").read_text())
+
+    def test_both_released_wordings_of_the_old_rule_give_way_to_the_opening_and_nothing_else_changes(self) -> None:
+        for key in ("opt_out: true", "required: false"):
+            with self.subTest(key=key):
+                project = self.project(loop_md=self.old_loop_md(key))
+                for _ in range(2):  # idempotent
+                    self.assertEqual(0, self.run_it(project, "true").returncode)
+                    self.assertEqual(f"# Loop facts\n\n{self.OPENING}Replace each prompt.\n\n## Owner\n\nada\n",
+                                     (project / "docs/agents/loop.md").read_text())
+
+    def test_an_edited_rule_stays_and_the_script_says_so(self) -> None:
+        edited = self.old_loop_md("required: false").replace("Its project facts", "Our facts", 1)
+        project = self.project(loop_md=edited)
+        result = self.run_it(project, "true")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(edited, (project / "docs/agents/loop.md").read_text())
+        self.assertIn("project's own wording: left as it is", result.stdout)
+
+    def test_loop_on_adds_the_section_before_license_once(self) -> None:
+        readme = "# own\n\nIntro.\n\n## Setup\n\nRun it.\n\n## License\n\nMIT\n"
+        project = self.project(readme=readme)
+        for _ in range(2):
+            self.assertEqual(0, self.run_it(project, "True").returncode)  # copier renders the answer as True
+            self.assertEqual(readme.replace("## License\n", self.SECTION + "## License\n"), (project / "README.md").read_text())
+
+    def test_loop_on_appends_the_section_to_a_readme_without_a_license_heading(self) -> None:
+        project = self.project(readme="# own\n\nIntro.\n")
+        self.assertEqual(0, self.run_it(project, "true").returncode)
+        self.assertEqual("# own\n\nIntro.\n\n" + self.SECTION.rstrip("\n") + "\n", (project / "README.md").read_text())
+
+    def test_loop_on_leaves_a_readme_whose_section_the_project_reworded(self) -> None:
+        readme = "# own\n\n## Engineering loop\n\nOur words.\n\n## License\n\nMIT\n"
+        project = self.project(readme=readme)
+        self.assertEqual(0, self.run_it(project, "true").returncode)
+        self.assertEqual(readme, (project / "README.md").read_text())
+
+    def test_loop_off_removes_the_rendered_section_and_leaves_a_reworded_one(self) -> None:
+        readme = "# own\n\n" + self.SECTION + "## License\n\nMIT\n"
+        project = self.project(readme=readme)
+        self.assertEqual(0, self.run_it(project, "false").returncode)
+        self.assertEqual("# own\n\n## License\n\nMIT\n", (project / "README.md").read_text())
+        reworded = self.project(readme="# own\n\n## Engineering loop\n\nOur words.\n")
+        result = self.run_it(reworded, "False")
+        self.assertEqual("# own\n\n## Engineering loop\n\nOur words.\n", (reworded / "README.md").read_text())
+        self.assertIn("remove it by hand", result.stdout)
+
+    def test_no_files_is_nothing_to_do_and_a_bad_answer_is_refused(self) -> None:
+        project = self.project()
+        self.assertEqual(0, self.run_it(project, "true").returncode)
+        self.assertEqual([], list(project.iterdir()))
+        refused = self.run_it(project, "yes")
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn("true or false", refused.stderr)
 
 
 if __name__ == "__main__":
