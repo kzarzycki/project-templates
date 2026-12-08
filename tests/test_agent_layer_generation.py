@@ -256,7 +256,9 @@ LEAVES = (
 )
 
 
-GATEKEEPER_REF = PACK_REF.replace("engineering-", "gatekeeper-", 1)  # the gatekeeper release PACK_REF pins: the seeded gatekeeper.md must satisfy its policy loader
+# The gatekeeper a new project installs: _pack_pin.sh first pins the newest stable engineering release (v0.35.10),
+# which resolves to it. The seeded gatekeeper.md must satisfy its policy loader. PACK_REF is ahead, on the dev line.
+GATEKEEPER_REF = "gatekeeper-v0.1.16"
 _GATEKEEPER: list[Path] = []
 
 
@@ -1250,11 +1252,12 @@ class AgentLayerGenerationTest(unittest.TestCase):
                  str(template), str(project)],
                 check=True, capture_output=True, text=True,
             )
-            if name == "edited":  # its own section: after the intro in AGENTS.md, after the import in CLAUDE.md
+            if name == "edited":  # its own section: after the intro in AGENTS.md, before the import in CLAUDE.md
                 for file in ("CLAUDE.md", "AGENTS.md"):
                     text = (project / file).read_text()
                     if file == "CLAUDE.md":
-                        (project / file).write_text(text + "\n" + own)
+                        self.assertEqual("@AGENTS.md\n", text)
+                        (project / file).write_text(own + "\n" + text)
                         continue
                     anchor = "## Conventions"
                     self.assertIn(anchor, text)

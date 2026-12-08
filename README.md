@@ -1104,7 +1104,9 @@ git diff --name-only --diff-filter=U
   and the post-generation step takes it out while another ADR is there and the repo has not committed the seed. A
   `copier copy` run with its tasks straight into the repo leaves the folder alone the same way.
 - **A merge file**: resolve per hunk, so later updates stay clean. A repo section goes in its own place, for
-  example after the intro of `CLAUDE.md`; do not interleave its lines with the template's.
+  example after the intro of `AGENTS.md`; do not interleave its lines with the template's. A repo's own
+  `CLAUDE.md` conflicts with the template's `@AGENTS.md`: put its lines in `AGENTS.md` that way and take the
+  template's `CLAUDE.md` (`git checkout --theirs -- CLAUDE.md`), so Codex reads them too.
 - **Unsure which side a line is from**: `git show template-render:<path>` is the template's text,
   `git show HEAD:<path>` the repo's.
 
@@ -1160,7 +1162,7 @@ git grep -n '^<<<<<<< before updating'
   where the repo and the template changed the same lines. Resolve those the same way as in step 3, then commit.
 
 **Why per hunk.** A file conflicts again exactly when a template change touches lines the repo's file also changed,
-or lines right next to them, which is how git merges. Runs on `CLAUDE.md` across two later tags, each adding a
+or lines right next to them, which is how git merges. Runs on `AGENTS.md` across two later tags, each adding a
 template line ([`tests/test_adopt_merge.py`](tests/test_adopt_merge.py)):
 
 - **Whole file the repo's** (`git checkout --ours`): it differs from the template on every line, so every later

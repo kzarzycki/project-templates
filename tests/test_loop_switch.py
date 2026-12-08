@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from tests.test_agent_layer_generation import LEAVES, ROOT, render
+from tests.test_agent_layer_generation import LEAVES, LOOP_LINE_MARK, ROOT, render
 
 GIT = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com"]
 SKIP = {".git", "tmp", "apm_modules", "__pycache__", "_out", ".pytest_cache"}
@@ -28,6 +28,8 @@ LOOP_PATHS = (
     "docs/agents", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
     ".github/workflows/loop-ci.yml", ".mise",
 )
+# The one shared file the loop edits: its line under AGENTS.md's title (#227).
+LINE_FILE = "AGENTS.md"
 # A loop file only one toolchain's projects get: the Python selector `test:affected` runs (#189).
 TOOLCHAIN_LOOP_FILES = {"scripts/affected_tests.py"}
 # scripts/gate-slot is the host gate every project has; it honors the loop's slot variable when the loop sets it.
@@ -44,6 +46,13 @@ def files(project: Path) -> dict[str, bytes]:
 
 def loop_files(project: Path) -> set[str]:
     return {name for name in files(project) if name.startswith(LOOP_PATHS) or name in TOOLCHAIN_LOOP_FILES}
+
+
+def without_the_line(agents: bytes) -> bytes:
+    """AGENTS.md with the loop line and the blank line after it taken out: what the loop-off render has."""
+    lines = agents.decode().splitlines(keepends=True)
+    assert lines[2].startswith(LOOP_LINE_MARK) and lines[3] == "\n", lines[:4]
+    return "".join(lines[:2] + lines[4:]).encode()
 
 
 def required_checks(project: Path) -> list[str]:
@@ -159,9 +168,10 @@ class LoopSwitchTest(unittest.TestCase):
         self.update(loop=True)
         after = files(self.project)
         expected = loop_files(render("software/python"))
-        self.assertEqual(expected | {".copier-answers.yml"}, self.changed())
+        self.assertEqual(expected | {".copier-answers.yml", LINE_FILE}, self.changed())
         self.assertEqual(expected, set(after) - set(before))
-        self.assertEqual([".copier-answers.yml"], sorted(name for name in before if before[name] != after.get(name)))
+        self.assertEqual([".copier-answers.yml", LINE_FILE], sorted(name for name in before if before[name] != after.get(name)))
+        self.assertEqual(before[LINE_FILE], without_the_line(after[LINE_FILE]))  # the line, and nothing else
         self.assertIs(True, yaml.safe_load((self.project / ".copier-answers.yml").read_text())["loop"])
         self.assertTrue(after["README.md"].decode().endswith(self.OWN_README))  # the project's own edit is kept
         fresh = files(self.fresh(loop=True))
@@ -175,8 +185,9 @@ class LoopSwitchTest(unittest.TestCase):
         after = files(self.project)
         removed = set(before) - set(after)
         self.assertEqual(loop_files(render("software/python")), removed)
-        self.assertEqual(removed | {".copier-answers.yml"}, self.changed())
-        self.assertEqual([".copier-answers.yml"], sorted(name for name in after if before[name] != after[name]))
+        self.assertEqual(removed | {".copier-answers.yml", LINE_FILE}, self.changed())
+        self.assertEqual([".copier-answers.yml", LINE_FILE], sorted(name for name in after if before[name] != after[name]))
+        self.assertEqual(without_the_line(before[LINE_FILE]), after[LINE_FILE])  # the line, and nothing else
         self.assertIs(False, yaml.safe_load((self.project / ".copier-answers.yml").read_text())["loop"])
         self.assertTrue(after["README.md"].decode().endswith(self.OWN_README))
         self.assertEqual(set(), loop_files(self.project))
@@ -291,7 +302,8 @@ class MigrationTest(unittest.TestCase):
         mise = (project / "mise.toml").read_text()
         self.assertNotIn("check:agents", mise)
         self.assertIn('[tasks."agent:intake"]', mise)
-        self.assertIn("`CLAUDE.md`", (project / "AGENTS.md").read_text())
+        self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
+        self.assertIn("## Conventions", (project / "AGENTS.md").read_text())
 
     def test_a_compiled_project_keeps_the_instructions_it_added_beside_the_templates(self) -> None:
         """The folder outlives the update when the project put its own files in it, flat or in a subfolder."""

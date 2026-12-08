@@ -28,9 +28,9 @@ OWN = {
     "own.py": "print('own')\n",
 }
 PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
-# Template changes for the later tags, as {path: (old, new)}: a line in CLAUDE.md's conventions, then one at its end.
+# Template changes for the later tags, as {path: (old, new)}: a line in AGENTS.md's conventions, then one at its end.
 CONVENTIONS = "templates/_base/_claude_conventions.md.jinja"
-CLAUDE_SOURCE = "templates/software/python/CLAUDE.md.jinja"
+AGENTS_SOURCE = "templates/software/python/AGENTS.md.jinja"
 BRANCHES = "- **Branches:**"
 # Each command gets a fixed identity and no git hooks: the machine's own hooks are not part of the flow under test.
 ENV = {
@@ -118,7 +118,7 @@ def seed_repo(project: Path, files: dict[str, str]) -> None:
 
 
 def section_after_intro(template_text: str) -> str:
-    """The template's CLAUDE.md with the repo's lines as their own section after the intro: the guide's resolution."""
+    """The template's AGENTS.md with the repo's lines as their own section after the intro: the guide's resolution."""
     return template_text.replace("## Conventions", "## This repo\n\nOwn rule.\n\n## Conventions", 1)
 
 
@@ -134,9 +134,11 @@ def adopt(test: unittest.TestCase, flow: Flow, project: Path, files: dict[str, s
 
 
 def resolve_toward_the_repo(project: Path, path: str) -> None:
-    """CLAUDE.md per hunk (template text plus the repo's section); every other file the repo's whole."""
+    """The repo's CLAUDE.md lines as a section of the template's AGENTS.md, and the template's CLAUDE.md (the guide's
+    resolution); every other file the repo's whole."""
     if path == "CLAUDE.md":
-        (project / path).write_text(section_after_intro(git(project, "show", f"template-render:{path}")))
+        (project / "AGENTS.md").write_text(section_after_intro(git(project, "show", "template-render:AGENTS.md")))
+        git(project, "checkout", "--theirs", "--", "CLAUDE.md")
     else:
         git(project, "checkout", "--ours", "--", path)
 
@@ -190,9 +192,10 @@ class AdoptMergeTest(unittest.TestCase):
         self.assertIn("agent_layer_mode: compiled", (project / ".copier-answers.yml").read_text())
         retag_template(template, NEXT, {CONVENTIONS: (BRANCHES, f"- **Template change.**\n{BRANCHES}")})
         flow.run(self, 4, project, **{"<next tag>": NEXT})
-        claude = (project / "CLAUDE.md").read_text()
-        self.assertIn("## This repo\n\nOwn rule.\n", claude)
-        self.assertIn("- **Template change.**\n", claude)
+        self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
+        agents = (project / "AGENTS.md").read_text()
+        self.assertIn("## This repo\n\nOwn rule.\n", agents)
+        self.assertIn("- **Template change.**\n", agents)
         self.assertIn(f"_commit: {NEXT}", (project / ".copier-answers.yml").read_text())
 
     def test_a_file_the_repo_deleted_stays_deleted_across_an_update_that_changes_it(self) -> None:
@@ -201,27 +204,27 @@ class AdoptMergeTest(unittest.TestCase):
         project.mkdir()
         flow = Flow(template)
         adopt(self, flow, project, OWN, resolve_toward_the_repo)
-        git(project, "rm", "-q", "CLAUDE.md")
-        commit(project, "chore: the repo keeps no CLAUDE.md")
+        git(project, "rm", "-q", "AGENTS.md")
+        commit(project, "chore: the repo keeps no AGENTS.md")
         retag_template(template, NEXT, {CONVENTIONS: (BRANCHES, f"- **Template change.**\n{BRANCHES}")})
         flow.run(self, 4, project, **{"<next tag>": NEXT})
-        self.assertFalse((project / "CLAUDE.md").exists())
+        self.assertFalse((project / "AGENTS.md").exists())
 
-    def test_a_resolved_claude_md_conflicts_again_only_where_the_repo_and_the_template_change_the_same_lines(self) -> None:
-        """Rule 3 of #186: the four ways to resolve CLAUDE.md, each updated across two later tags."""
+    def test_a_resolved_agents_md_conflicts_again_only_where_the_repo_and_the_template_change_the_same_lines(self) -> None:
+        """Rule 3 of #186: the four ways to resolve AGENTS.md, which holds the template's instructions, each updated across two later tags."""
         template = template_repo(scratch(), "template", TAG)
         base = scratch() / "base"
         base.mkdir()
         flow = Flow(template)
         adopt(self, flow, base, OWN, resolve_toward_the_repo)
         # the template-render branch is gone after step 3; the template's text is the adopted file minus the repo's section
-        template_text = (base / "CLAUDE.md").read_text().replace("## This repo\n\nOwn rule.\n\n", "", 1)
+        template_text = (base / "AGENTS.md").read_text().replace("## This repo\n\nOwn rule.\n\n", "", 1)
         self.assertNotIn("Own rule.", template_text)
         # NEXT adds a line inside the conventions list; LATER appends one at the end of the file
         retag_template(template, NEXT, {CONVENTIONS: (BRANCHES, f"- **Template change.**\n{BRANCHES}")})
-        retag_template(template, LATER, {CLAUDE_SOURCE: ("_claude_tooling.md.jinja\" %}", "_claude_tooling.md.jinja\" %}\n\nTemplate tail.")})
+        retag_template(template, LATER, {AGENTS_SOURCE: ("_claude_tooling.md.jinja\" %}", "_claude_tooling.md.jinja\" %}\n\nTemplate tail.")})
         rows = {
-            # resolution: (CLAUDE.md after adopting, conflicts at NEXT, conflicts at LATER)
+            # resolution: (AGENTS.md after adopting, conflicts at NEXT, conflicts at LATER)
             "whole file the repo's": (OWN["CLAUDE.md"], True, True),
             "repo section after the intro": (section_after_intro(template_text), False, False),
             "repo lines at the end": (template_text + "\nOwn rule.\n", False, True),
@@ -230,14 +233,14 @@ class AdoptMergeTest(unittest.TestCase):
             with self.subTest(name):
                 project = scratch() / "project"
                 shutil.copytree(base, project)
-                (project / "CLAUDE.md").write_text(adopted)
-                commit(project, "chore: resolve CLAUDE.md")
+                (project / "AGENTS.md").write_text(adopted)
+                commit(project, "chore: resolve AGENTS.md")
                 for tag, conflicted in zip((NEXT, LATER), conflicts, strict=True):
                     flow.run(self, 4, project, conflicted, **{"<next tag>": tag})
-                    claude = (project / "CLAUDE.md").read_text()
+                    claude = (project / "AGENTS.md").read_text()
                     self.assertEqual(conflicted, "<<<<<<< before updating" in claude, f"{tag}:\n{claude}")
                     self.assertIn("Own rule.", claude)
-                    (project / "CLAUDE.md").write_text(keep_before_updating(claude))
+                    (project / "AGENTS.md").write_text(keep_before_updating(claude))
                     commit(project, f"chore: update to {tag}")
 
     def test_a_reworded_line_conflicts_only_when_the_template_changes_that_line(self) -> None:
@@ -246,9 +249,9 @@ class AdoptMergeTest(unittest.TestCase):
         project.mkdir()
         flow = Flow(template)
         adopt(self, flow, project, OWN, resolve_toward_the_repo)
-        claude = (project / "CLAUDE.md").read_text()
+        claude = (project / "AGENTS.md").read_text()
         secrets = next(line for line in claude.splitlines() if line.startswith("- **Secrets:**"))
-        (project / "CLAUDE.md").write_text(claude.replace(secrets, "- **Secrets:** the repo's own wording."))
+        (project / "AGENTS.md").write_text(claude.replace(secrets, "- **Secrets:** the repo's own wording."))
         commit(project, "chore: reword the secrets line")
         tooling = "templates/_lang/python/_claude_tooling.md.jinja"
         changes = [
@@ -260,16 +263,16 @@ class AdoptMergeTest(unittest.TestCase):
             with self.subTest(tag):
                 retag_template(template, tag, patch)
                 flow.run(self, 4, project, conflicted, **{"<next tag>": tag})
-                claude = (project / "CLAUDE.md").read_text()
+                claude = (project / "AGENTS.md").read_text()
                 self.assertEqual(conflicted, "<<<<<<< before updating" in claude, claude)
                 if conflicted:
                     block = re.search(r"<<<<<<< before updating\n(.*?)=======\n", claude, re.S)[1]
                     self.assertEqual("- **Secrets:** the repo's own wording.\n", block, "the conflict is that line only")
                 resolved = keep_before_updating(claude)
                 self.assertIn("- **Secrets:** the repo's own wording.\n", resolved)
-                (project / "CLAUDE.md").write_text(resolved)
+                (project / "AGENTS.md").write_text(resolved)
                 commit(project, f"chore: update to {tag}")
-        self.assertIn("— install deps (template change)", (project / "CLAUDE.md").read_text())
+        self.assertIn("— install deps (template change)", (project / "AGENTS.md").read_text())
 
 
     def test_a_repo_with_its_own_adrs_ends_the_flow_with_one_0001(self) -> None:
