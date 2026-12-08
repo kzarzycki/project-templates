@@ -1173,7 +1173,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
                     self.assertTrue(agents.startswith("# agent-layer-test\n\n"), agents[:80])
                     self.assertIn("## Conventions", agents, "AGENTS.md holds what CLAUDE.md held")
-                    self.assertEqual(["## Setup", "## License"], [h for h in re.findall(r"^## .*", readme, re.M) if h != "## Engineering loop"])
+                    self.assertEqual(["## Setup", "## License"], [h for h in re.findall(r"^## .*", readme, re.MULTILINE) if h != "## Engineering loop"])
                     holders = [str(path.relative_to(project)) for path in sorted(project.rglob("*"))
                                if path.is_file() and ".git" not in path.relative_to(project).parts
                                and LOOP_LINE_MARK in path.read_text(errors="ignore")]
@@ -1214,7 +1214,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     (project / name).write_text("Engineering loop: off\n")
                 subprocess.run(["git", "init", "-q"], cwd=project, check=True)
                 listed = subprocess.run(["git", "check-ignore", "CLAUDE.local.md", "AGENTS.local.md"], cwd=project,
-                                        capture_output=True, text=True)
+                                        capture_output=True, text=True, check=True)
                 self.assertEqual("CLAUDE.local.md\nAGENTS.local.md\n", listed.stdout, "git itself ignores both")
                 self.assertEqual(["claude", "codex", "antigravity"], yaml.safe_load((project / "apm.yml").read_text())["targets"])
         bare = render(include_mise=False)  # no agent layer: no apm.yml, the personal files still ignored
@@ -1299,7 +1299,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         own = "- **Ours:** a rule the project added to CLAUDE.md."
         readme = (ROOT / "README.md").read_text()
         notes = readme.split("Updating to the next release after v0.18.0", 1)[1].split("\nUpdating to ", 1)[0]
-        steps = re.search(r"```bash\n(.*?)```", notes, re.S)[1].splitlines()
+        steps = re.search(r"```bash\n(.*?)```", notes, re.DOTALL)[1].splitlines()
         self.assertEqual(["git show HEAD:CLAUDE.md | grep -vxF -f AGENTS.md >> AGENTS.md", "git checkout --theirs -- CLAUDE.md"], steps)
         for edited in (False, True):
             with self.subTest(edited=edited):
@@ -2466,7 +2466,8 @@ def template_from_tag(destination: Path, old: str, new: str) -> Path:
     """A git template at `destination` whose `old` tag is this repo's tree at `old` and whose `new` tag is the tree under test."""
     destination.mkdir(parents=True)
     archive = subprocess.run(["git", "archive", old], cwd=ROOT, capture_output=True, check=True)
-    tarfile.open(fileobj=io.BytesIO(archive.stdout)).extractall(destination, filter="data")
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(destination, filter="data")
     subprocess.run(["git", "init", "-q"], cwd=destination, check=True)
     for tag in (old, new):
         if tag == new:
