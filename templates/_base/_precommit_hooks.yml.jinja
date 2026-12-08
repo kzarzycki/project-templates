@@ -83,3 +83,21 @@
         pass_filenames: false
         always_run: true
         stages: [pre-push]
+{%- if include_agent_layer %}
+      # The engineering pack's push guards, wired when the pack is installed. unset clears the
+      # repo-local git variables so a linked worktree never leaks GIT_DIR or GIT_INDEX_FILE.
+      - id: push_merge_guard
+        name: push_merge_guard
+        entry: bash -c 'unset $(git rev-parse --local-env-vars); f=.claude/hooks/engineering-hooks/hooks/push_merge_guard.py; [ -f "$f" ] || exit 0; exec python3 "$f" --git-pre-push'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: hold_guard
+        name: hold_guard
+        entry: bash -c 'unset $(git rev-parse --local-env-vars); f=.claude/hooks/engineering-hooks/hooks/hold_guard.py; [ -f "$f" ] || exit 0; exec python3 "$f" --git-pre-push'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+{%- endif %}

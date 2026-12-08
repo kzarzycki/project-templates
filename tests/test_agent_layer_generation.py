@@ -1507,7 +1507,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 self.assertNotIn("rev", config["repos"][0])
                 for hook in config["repos"][0]["hooks"]:
                     self.assertEqual("system", hook["language"], hook["id"])
-                    if hook.get("stages") == ["pre-push"]:
+                    if hook["id"] in ("push_merge_guard", "hold_guard"):  # the pack's push guards: a script, not a task (#229)
+                        self.assertEqual(["pre-push"], hook["stages"])
+                    elif hook.get("stages") == ["pre-push"]:
                         self.assertEqual(f"mise run {hook['id']}", hook["entry"])
                     else:
                         self.assertTrue(hook["id"].startswith("lint:"), hook["id"])
