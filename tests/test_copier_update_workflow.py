@@ -47,7 +47,7 @@ def _parse_github_output(path: Path) -> dict[str, str]:
     return outputs
 
 
-def _make_gh_stub(bin_dir: Path, log_path: Path) -> None:
+def _make_gh_stub(bin_dir: Path, log_path: Path, open_pr_number: str = "") -> None:
     stub = bin_dir / "gh"
     stub.write_text(
         f"""#!/usr/bin/env python3
@@ -58,7 +58,7 @@ args = sys.argv[1:]
 with log.open("a") as f:
     f.write(json.dumps(args) + "\\n")
 if args[:2] == ["pr", "list"]:
-    print("")
+    print({open_pr_number!r})
 """
     )
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
@@ -70,6 +70,8 @@ def _run_workflow_steps(
     canonical_src: str,
     gh_log: Path,
     tmp: Path,
+    *,
+    open_pr_number: str = "",
 ) -> tuple[dict[str, str], list[list[str]]]:
     data = load(workflow_path)
     steps = {s["name"]: s for s in data["jobs"]["update"]["steps"]}
@@ -78,7 +80,7 @@ def _run_workflow_steps(
 
     gh_bin = tmp / "gh-bin"
     gh_bin.mkdir(parents=True, exist_ok=True)
-    _make_gh_stub(gh_bin, gh_log)
+    _make_gh_stub(gh_bin, gh_log, open_pr_number=open_pr_number)
     gh_out = tmp / "github_output.txt"
     gh_out.write_text("")
 
@@ -258,14 +260,34 @@ class CopierUpdateWorkflowTest(unittest.TestCase):
             _git(dest, "push", "-q", "origin", "chore/copier-update")
             human_sha = _git(dest, "rev-parse", "HEAD").stdout.strip()
 
-            # Run 2 (next Monday cron) checks out main and runs again — must NOT overwrite human_sha
+            # Run 2 (next Monday cron while PR #42 is still open) — must NOT overwrite human_sha
             _git(dest, "checkout", "-q", "main")
             _git(dest, "fetch", "-q", "origin")
-            outputs2, calls2 = _run_workflow_steps(self.workflow, dest, str(tpl), tmp / "gh2.log", tmp / "run2")
+            outputs2, calls2 = _run_workflow_steps(
+                self.workflow, dest, str(tpl), tmp / "gh2.log", tmp / "run2", open_pr_number="42"
+            )
             self.assertEqual("false", outputs2["changed"])
-            self.assertEqual([], calls2)
+            self.assertEqual([["pr", "list"]], [c[:2] for c in calls2])
             remote_sha = _git(origin, "rev-parse", "refs/heads/chore/copier-update").stdout.strip()
             self.assertEqual(human_sha, remote_sha)
+
+            # Run 3 (PR #42 merged/closed, remote branch kept on origin as GitHub defaults,
+            # and a new template release v1.2.0 ships) — must NOT stay stuck forever (F6)
+            (tpl / "notes.txt.jinja").write_text("line1: {{ name }}\nline2: v2\nline3: v3\n")
+            _git(tpl, "add", "-A")
+            _git(tpl, "commit", "-q", "-m", "v3")
+            _git(tpl, "tag", "v1.2.0")
+
+            _git(dest, "checkout", "-q", "main")
+            _git(dest, "fetch", "-q", "origin")
+            outputs3, calls3 = _run_workflow_steps(
+                self.workflow, dest, str(tpl), tmp / "gh3.log", tmp / "run3", open_pr_number=""
+            )
+            self.assertEqual("true", outputs3["changed"])
+            self.assertEqual("v1.2.0", outputs3["version"])
+            self.assertIn(["pr", "create"], [c[:2] for c in calls3])
+            new_remote_sha = _git(origin, "rev-parse", "refs/heads/chore/copier-update").stdout.strip()
+            self.assertNotEqual(human_sha, new_remote_sha)
 
 
 if __name__ == "__main__":
