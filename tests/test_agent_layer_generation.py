@@ -2755,7 +2755,7 @@ class LoopDocsMigrationTest(unittest.TestCase):
     OPENING = "The `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on. Its project facts are in `docs/agents/`.\n"
 
     def run_it(self, project: Path, loop: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(ROOT / "_loop_docs.py"), str(ROOT), loop], cwd=project, capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(ROOT / "_loop_docs.py"), str(ROOT), loop], cwd=project, capture_output=True, text=True, check=False)
 
     def project(self, readme: str | None = None, loop_md: str | None = None) -> Path:
         project = Path(tempfile.mkdtemp(prefix="loop-docs-"))
