@@ -69,11 +69,10 @@ class CopierUpdateWorkflowTest(unittest.TestCase):
                 self.assertIn("schedule", data["on"])
                 self.assertIn("workflow_dispatch", data["on"])
                 job = data["jobs"]["update"]
-                self.assertEqual(
-                    "kzarzycki/project-templates/.github/workflows/copier-update.yml@main",
-                    job["uses"],
-                )
-                self.assertNotIn("timeout-minutes", job)
+                self.assertIsInstance(job.get("timeout-minutes"), int)
+                self.assertEqual({"contents": "write", "pull-requests": "write"}, job["permissions"])
+                result = ghalint(project)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_readme_documents_automated_copier_updates(self) -> None:
         readme = (ROOT / "README.md").read_text()
