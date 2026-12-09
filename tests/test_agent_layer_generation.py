@@ -2910,12 +2910,16 @@ class LoopDocsMigrationTest(unittest.TestCase):
 
     def test_headings_inside_fenced_code_are_not_headings(self) -> None:
         # F6: a License line or a whole section quoted in fenced code is example text, never a place to insert or delete
-        example = "\n## Example\n\n{open}markdown\n## License\n\nExample license declaration\n{inner}{close}\n"
-        for open_, inner, close in (("```", "", "```"), ("~~~", "```\n", "~~~"), ("````", "```\n", "````")):
+        # the inner line comes first: a fence closes only on the same character, at least as long as it opened
+        example = "\n## Example\n\n{open}markdown\n{inner}## License\n\nExample license declaration\n{close}\n"
+        for open_, inner, close in (("```", "", "```"), ("~~~", "```\n", "~~~"), ("````", "```\n", "````"),
+                                    ("```", "~~~~\n", "```")):
             with self.subTest(fence=open_):
                 readme = "# Project\n\n## License\n\nMIT\n" + example.format(open=open_, inner=inner, close=close)
                 after, _ = self.readme_after(readme, "true")
                 self.assertEqual(readme.replace("## License\n", self.SECTION + "## License\n", 1), after)
+        two = "# Project\n\n## License\n\nMIT\n\n## Vendored code\n\n## License\n\nBSD\n"  # the first real one
+        self.assertEqual(two.replace("## License\n", self.SECTION + "## License\n", 1), self.readme_after(two, "true")[0])
         unclosed = "# Project\n\n```markdown\n## License\n"  # an unclosed fence runs to the end: no License heading
         after, _ = self.readme_after(unclosed, "true")
         self.assertEqual(unclosed + "\n" + self.SECTION[:-1], after)
@@ -2958,6 +2962,7 @@ class LoopDocsMigrationTest(unittest.TestCase):
 
     def test_on_then_off_round_trips_empty_unterminated_and_mixed_endings(self) -> None:
         # F8: what the append adds is what removal takes back, the original's last line ending included
+        self.assertEqual(self.SECTION[:-1], self.readme_after("", "true")[0], "an empty README becomes the section alone")
         for readme in ("", "# Project", "# Project\n", "# Project\r\n\nMixed\n", "# Project\r\nNo end"):
             with self.subTest(readme=readme):
                 project = self.project()
