@@ -26,8 +26,10 @@ LOOP_TEXT = re.compile(r"engineering[- ]loop|gatekeeper|approvals|\bloop:(?=\S)|
 # The files the loop owns: nothing of these paths is in a project made with the loop off.
 LOOP_PATHS = (
     "docs/agents", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
-    ".github/workflows/loop-ci.yml", ".mise",
+    ".github/workflows/loop-ci.yml", ".github/workflows/issue-lint.yml", ".github/ISSUE_TEMPLATE/spec.yml", ".mise",
 )
+# Files every project has whose content the loop sets: its issue forms add a kind label and a component dropdown (#237).
+LOOP_SHAPED = {".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/enhancement.yml"}
 # The shared files the loop edits (#227): its line under AGENTS.md's title, and README.md's Engineering loop section,
 # which the update's _loop_docs.py migration adds or removes since README.md is a seed no merge reaches.
 LINE_FILE = "AGENTS.md"
@@ -170,9 +172,9 @@ class LoopSwitchTest(unittest.TestCase):
         self.update(loop=True)
         after = files(self.project)
         expected = loop_files(render("software/python"))
-        self.assertEqual(expected | {".copier-answers.yml", LINE_FILE, README}, self.changed())
+        self.assertEqual(expected | LOOP_SHAPED | {".copier-answers.yml", LINE_FILE, README}, self.changed())
         self.assertEqual(expected, set(after) - set(before))
-        self.assertEqual([".copier-answers.yml", LINE_FILE, README], sorted(name for name in before if before[name] != after.get(name)))
+        self.assertEqual(sorted({".copier-answers.yml", LINE_FILE, README} | LOOP_SHAPED), sorted(name for name in before if before[name] != after.get(name)))
         self.assertEqual(before[LINE_FILE], without_the_line(after[LINE_FILE]))  # the line, and nothing else
         self.assertIs(True, yaml.safe_load((self.project / ".copier-answers.yml").read_text())["loop"])
         fresh = files(self.fresh(loop=True))
@@ -189,8 +191,8 @@ class LoopSwitchTest(unittest.TestCase):
         after = files(self.project)
         removed = set(before) - set(after)
         self.assertEqual(loop_files(render("software/python")), removed)
-        self.assertEqual(removed | {".copier-answers.yml", LINE_FILE, README}, self.changed())
-        self.assertEqual([".copier-answers.yml", LINE_FILE, README], sorted(name for name in after if before[name] != after[name]))
+        self.assertEqual(removed | LOOP_SHAPED | {".copier-answers.yml", LINE_FILE, README}, self.changed())
+        self.assertEqual(sorted({".copier-answers.yml", LINE_FILE, README} | LOOP_SHAPED), sorted(name for name in after if before[name] != after[name]))
         self.assertEqual(without_the_line(before[LINE_FILE]), after[LINE_FILE])  # the line, and nothing else
         self.assertIs(False, yaml.safe_load((self.project / ".copier-answers.yml").read_text())["loop"])
         # README.md is a fresh loop-off render's, with the project's own paragraph kept
@@ -232,6 +234,7 @@ class MigrationTest(unittest.TestCase):
     """A project made from the template before this change moves with one plain copier update."""
 
     NEW = {".github/workflows/loop-ci.yml", ".mise/conf.d/loop.toml", ".github/rulesets/loop-merge-queue.json",
+           ".github/workflows/issue-lint.yml", ".github/ISSUE_TEMPLATE/spec.yml",  # #237
            *TOOLCHAIN_LOOP_FILES}  # the project is a Python one
     MOVED = ".github/rulesets/main.json"  # the loop's ruleset before #172: copier removes it on update
 

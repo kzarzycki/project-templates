@@ -1,0 +1,22 @@
+{#- The tracker's components by project type: issue-tracker.md lists each as an `area:` label, and the issue
+    forms' `component` dropdowns list the same labels, sorted, so the pack's issue_forms.py --check passes on a new project. -#}
+{% set components_by_type = {
+  'ai/mcp': [("server", "the MCP server under `src/`"), ("tests", "the tests under `tests/`")],
+  'ai/skills': [("skill", "the skill's `SKILL.md` and the files it names")],
+  'apple/xcode': [("app", "the app targets and their Xcode project"), ("packages", "the Swift packages")],
+  'authoring/content': [("content", "the pages under `docs/`")],
+  'data/dbt': [("models", "the dbt models under `models/`")],
+  'infra/terraform': [("infra", "the Terraform configuration (`*.tf`)")],
+  'software/java': [("src", "the code under `src/main/`"), ("tests", "the tests under `src/test/`")],
+  'software/node': [("src", "the code under `src/`"), ("tests", "the tests under `tests/`")],
+  'software/python': [("src", "the package under `src/`"), ("tests", "the tests under `tests/`")],
+} -%}
+{#- the parts every project has, after the type's own -#}
+{% set shared_components = [("tooling", "mise tasks, git hooks, CI workflows and agent configuration"), ("docs", "the README and the docs outside `docs/agents/`")] -%}
+{#- A form's `component` dropdown options: every component of the type as its `area:` label, sorted, one per line. -#}
+{% macro component_options(project_type) -%}
+{% set areas = [] -%}
+{% for name, text in components_by_type[project_type] + shared_components %}{% set _ = areas.append("area:" ~ name) %}{% endfor -%}
+{% for area in areas | sort %}        - {{ area }}
+{% endfor -%}
+{% endmacro -%}
