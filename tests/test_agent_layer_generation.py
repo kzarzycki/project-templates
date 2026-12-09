@@ -2901,6 +2901,74 @@ class LoopDocsMigrationTest(unittest.TestCase):
         expected = f"# Loop facts\n\n{self.OPENING}Replace each prompt.\n\n## Owner\n\nada\n".replace("\n", "\r\n")
         self.assertEqual(expected.encode(), (project / "docs/agents/loop.md").read_bytes())
 
+    def readme_after(self, readme: str, loop: str) -> tuple[str, str]:
+        project = self.project()
+        (project / "README.md").write_bytes(readme.encode())
+        result = self.run_it(project, loop)
+        self.assertEqual(0, result.returncode, result.stderr)
+        return (project / "README.md").read_bytes().decode(), result.stdout
+
+    def test_headings_inside_fenced_code_are_not_headings(self) -> None:
+        # F6: a License line or a whole section quoted in fenced code is example text, never a place to insert or delete
+        example = "\n## Example\n\n{open}markdown\n## License\n\nExample license declaration\n{inner}{close}\n"
+        for open_, inner, close in (("```", "", "```"), ("~~~", "```\n", "~~~"), ("````", "```\n", "````")):
+            with self.subTest(fence=open_):
+                readme = "# Project\n\n## License\n\nMIT\n" + example.format(open=open_, inner=inner, close=close)
+                after, _ = self.readme_after(readme, "true")
+                self.assertEqual(readme.replace("## License\n", self.SECTION + "## License\n", 1), after)
+        unclosed = "# Project\n\n```markdown\n## License\n"  # an unclosed fence runs to the end: no License heading
+        after, _ = self.readme_after(unclosed, "true")
+        self.assertEqual(unclosed + "\n" + self.SECTION[:-1], after)
+        quoted = "# Project\n\n## Example\n\n```markdown\n" + self.SECTION + "## License\n\nMIT\n```\n"
+        self.assertEqual(quoted, self.readme_after(quoted, "false")[0])
+
+    def test_loop_md_replaces_only_its_opening_paragraph(self) -> None:
+        # F6: a quote of the old rule elsewhere (fenced code, a later section) is the project's text
+        old = self.old_loop_md("required: false")
+        quote = "\n## Historical wording\n\n```markdown\n" + old.split("# Loop facts\n\n", 1)[1].split("Replace each prompt.", 1)[0] + "```\n"
+        edited = old.replace("Its project facts", "Our facts", 1) + quote
+        project = self.project(loop_md=edited)
+        result = self.run_it(project, "true")
+        self.assertEqual(edited, (project / "docs/agents/loop.md").read_text())
+        self.assertIn("project's own wording: left as it is", result.stdout)
+        project = self.project(loop_md=old + quote)
+        self.assertEqual(0, self.run_it(project, "true").returncode)
+        self.assertEqual(f"# Loop facts\n\n{self.OPENING}Replace each prompt.\n\n## Owner\n\nada\n" + quote,
+                         (project / "docs/agents/loop.md").read_text())
+        later = "# Loop facts\n\nOur own opening.\n\n## Notes\n\n" + old.split("# Loop facts\n\n", 1)[1]
+        project = self.project(loop_md=later)
+        result = self.run_it(project, "true")
+        self.assertEqual(later, (project / "docs/agents/loop.md").read_text())
+        self.assertEqual("", result.stdout, "a rule outside the opening is not reported as the opening")
+
+    def test_setext_headings_count(self) -> None:
+        # F7: an underlined Engineering loop heading is the project's section; an underlined License heading bounds it
+        own = "# Project\n\nEngineering loop\n----------------\n\nOur own words.\n\n## License\n\nMIT\n"
+        after, out = self.readme_after(own, "true")
+        self.assertEqual(own, after)
+        self.assertIn("its own (underlined) Engineering loop heading", out)
+        self.assertEqual(own, self.readme_after(own, "false")[0])
+        bounded = "# Project\n\n" + self.SECTION + "License\n=======\n\nMIT\n"
+        self.assertEqual("# Project\n\nLicense\n=======\n\nMIT\n", self.readme_after(bounded, "false")[0])
+        licence = "# Project\n\nLicense\n-------\n\nMIT\n"
+        self.assertEqual(licence.replace("License\n", self.SECTION + "License\n", 1), self.readme_after(licence, "true")[0])
+        # a two-line setext heading is one heading named by both lines: "Our License" is not a License heading
+        two = "# Project\n\nOur\nLicense\n-------\n\nMIT\n"
+        self.assertEqual(two + "\n" + self.SECTION[:-1], self.readme_after(two, "true")[0])
+
+    def test_on_then_off_round_trips_empty_unterminated_and_mixed_endings(self) -> None:
+        # F8: what the append adds is what removal takes back, the original's last line ending included
+        for readme in ("", "# Project", "# Project\n", "# Project\r\n\nMixed\n", "# Project\r\nNo end"):
+            with self.subTest(readme=readme):
+                project = self.project()
+                (project / "README.md").write_bytes(readme.encode())
+                self.assertEqual(0, self.run_it(project, "true").returncode)
+                self.assertIn("## Engineering loop", (project / "README.md").read_text())
+                self.assertEqual(0, self.run_it(project, "false").returncode)
+                self.assertEqual(readme.encode(), (project / "README.md").read_bytes())
+        mixed = "# Project\r\n\r\n" + self.SECTION + "## License\n\nMIT\n"  # LF section in a file with CRLF lines
+        self.assertEqual("# Project\r\n\r\n## License\n\nMIT\n", self.readme_after(mixed, "false")[0])
+
     def test_no_files_is_nothing_to_do_and_a_bad_answer_is_refused(self) -> None:
         project = self.project(agents=None, merged=None)
         self.assertEqual(0, self.run_it(project, "true").returncode)
