@@ -2918,6 +2918,11 @@ class LoopDocsMigrationTest(unittest.TestCase):
                 readme = "# Project\n\n## License\n\nMIT\n" + example.format(open=open_, inner=inner, close=close)
                 after, _ = self.readme_after(readme, "true")
                 self.assertEqual(readme.replace("## License\n", self.SECTION + "## License\n", 1), after)
+            with self.subTest(fence=open_, example="before the License heading"):
+                readme = "# Project\n" + example.format(open=open_, inner=inner, close=close) + "\n## License\n\nMIT\n"
+                after, _ = self.readme_after(readme, "true")
+                at = readme.rindex("## License\n")
+                self.assertEqual(readme[:at] + self.SECTION + readme[at:], after)
         two = "# Project\n\n## License\n\nMIT\n\n## Vendored code\n\n## License\n\nBSD\n"  # the first real one
         self.assertEqual(two.replace("## License\n", self.SECTION + "## License\n", 1), self.readme_after(two, "true")[0])
         unclosed = "# Project\n\n```markdown\n## License\n"  # an unclosed fence runs to the end: no License heading
