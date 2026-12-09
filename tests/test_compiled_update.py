@@ -3,16 +3,13 @@ updated to this tree."""
 
 from __future__ import annotations
 
-import io
 import re
-import shutil
 import subprocess
-import tarfile
 import unittest
 from pathlib import Path
 
 from tests.test_adopt_merge import BRANCHES, CONVENTIONS, ENV, commit, git, readme_steps, sh
-from tests.test_agent_layer_generation import GIT, ROOT, TEMPLATE_IGNORE, fixture_pack_env, pin_pack, retag_template
+from tests.test_agent_layer_generation import LOOP_LINE_MARK, fixture_pack_env, pin_pack, retag_template, template_from_tag
 from tests.test_loop_switch import scratch
 
 SECTION = "### Updating a project that was compiled"
@@ -37,21 +34,7 @@ MARKER = re.compile(r"^(<{7}|>{7}) ", re.M)
 
 def template_at_old_tag() -> Path:
     """A git template whose OLD tag is this repo's tree at OLD and whose NEW tag is the tree under test."""
-    template = scratch() / "template"
-    template.mkdir()
-    archive = subprocess.run(["git", "archive", OLD], cwd=ROOT, capture_output=True, check=True)
-    tarfile.open(fileobj=io.BytesIO(archive.stdout)).extractall(template, filter="data")
-    subprocess.run(["git", "init", "-q"], cwd=template, check=True)
-    for tag in (OLD, NEW):
-        if tag == NEW:
-            for path in template.iterdir():
-                if path.name != ".git":
-                    shutil.rmtree(path) if path.is_dir() else path.unlink()
-            shutil.copytree(ROOT, template, ignore=TEMPLATE_IGNORE, dirs_exist_ok=True)
-        subprocess.run(["git", "add", "-A"], cwd=template, check=True)
-        subprocess.run([*GIT, "commit", "--no-verify", "-qm", tag], cwd=template, check=True)
-        subprocess.run(["git", "tag", tag], cwd=template, check=True)
-    return template
+    return template_from_tag(scratch() / "template", OLD, NEW)
 
 
 class CompiledUpdateTest(unittest.TestCase):
@@ -116,30 +99,32 @@ class CompiledUpdateTest(unittest.TestCase):
         for path in tracked:
             if (project / path).is_file():
                 self.assertIsNone(MARKER.search((project / path).read_text(errors="replace")), path)
-        claude = (project / "CLAUDE.md").read_text()
+        # CLAUDE.md is the import alone: no rule, and no `## Dependencies` import of a package's notes
+        self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
+        agents = (project / "AGENTS.md").read_text()
+        self.assertTrue(agents.startswith("# demo\n\n" + LOOP_LINE_MARK), agents[:200])
+        self.assertEqual(1, agents.count(LOOP_LINE_MARK), "the loop line once, under the title")
+        self.assertIn("## Conventions", agents, "the template's instructions")
         for _, rule in RULES.values():
-            self.assertEqual(1, claude.count(rule), rule)
-        self.assertIn(HAND_RULE, claude)
-        self.assertIn("`loop:approvals` rejects a PR", claude, "the loop seed's rule comes along")
+            self.assertEqual(1, agents.count(rule), rule)
+        self.assertIn(HAND_RULE, agents)
+        self.assertIn("`loop:approvals` rejects a PR", agents, "the loop seed's rule comes along")
         for path, name in NESTED.items():
             folder = path.removesuffix("/AGENTS.md")
             heading = f"## Rules for files in `{folder}/`\n"
-            self.assertIn(heading, claude)
-            self.assertIn(f"`{RULES[name][0]}`", claude.split(heading, 1)[1], "the rule keeps its scope")
+            self.assertIn(heading, agents)
+            self.assertIn(f"`{RULES[name][0]}`", agents.split(heading, 1)[1], "the rule keeps its scope")
             self.assertFalse((project / path).exists(), path)
         for header in ("# AGENTS.md\n", GENERATED, "<!-- Build ID"):  # the compiled files' own lines
-            self.assertNotIn(header, claude)
+            self.assertNotIn(header, agents)
         self.assertEqual(["AGENTS.md", OWN_NESTED[0]], sorted(p for p in tracked if p.endswith("AGENTS.md")))
         self.assertEqual(OWN_NESTED[1], (project / OWN_NESTED[0]).read_text(), "the project's own nested file stays")
-        self.assertNotIn("no generated header", claude)
-        agents = (project / "AGENTS.md").read_text()
-        self.assertIn("instructions are in `CLAUDE.md`", agents, "Codex reaches the rules through the pointer")
-        self.assertNotIn(RULES["own"][1], agents)
+        self.assertNotIn("no generated header", agents)
         self.assertFalse((project / ".apm/instructions").exists())
         self.assertFalse((project / ".claude/rules").exists(), "no rule deployed twice for Claude Code")
         self.assertNotIn(".claude/rules/", (project / "apm.lock.yaml").read_text())
 
-    def test_the_readme_steps_move_the_compiled_rules_into_claude_md_and_leave_no_marker(self) -> None:
+    def test_the_readme_steps_move_the_compiled_rules_into_agents_md_and_leave_no_marker(self) -> None:
         (update, *resolve), commit_steps = readme_steps(SECTION)
         self.assertTrue(update.startswith("copier update"), update)
         template = template_at_old_tag()
@@ -148,16 +133,17 @@ class CompiledUpdateTest(unittest.TestCase):
         # the update conflicts in the root AGENTS.md alone, and keeps the folder and the nested files
         self.assertEqual("AGENTS.md\n", git(project, "diff", "--name-only", "--diff-filter=U"))
         self.assertTrue((project / ".apm/instructions/own.instructions.md").is_file(), "the update keeps the folder")
-        self.assertNotIn("<<<<<<<", (project / "CLAUDE.md").read_text())
+        self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text(), "CLAUDE.md merges to the import")
         self.run_steps(project, env, resolve + commit_steps, NEW)
         self.check_the_end_state(project)
         # and the next update merges both files like any other
         retag_template(template, LATER, {CONVENTIONS: (BRANCHES, f"- **Template change.**\n{BRANCHES}")})
         self.run_steps(project, env, [update], LATER)
         self.assertEqual("", git(project, "diff", "--name-only", "--diff-filter=U"))
-        claude = (project / "CLAUDE.md").read_text()
-        self.assertIn("- **Template change.**\n", claude)
-        self.assertIn(RULES["own"][1], claude)
+        agents = (project / "AGENTS.md").read_text()
+        self.assertIn("- **Template change.**\n", agents)
+        self.assertIn(RULES["own"][1], agents)
+        self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
 
     def test_the_steps_hold_when_agents_md_was_resolved_and_staged_first(self) -> None:
         (update, *resolve), commit_steps = readme_steps(SECTION)

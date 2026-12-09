@@ -157,7 +157,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
             [
-                f"{self.bin}/apm install --target claude,codex",
+                f"{self.bin}/apm install --target claude,codex,antigravity",
                 f"{self.bin}/apm prune",
                 f"{self.bin}/apm audit --ci --no-policy --no-drift",
                 f"{self.bin}/fnox check --all --non-interactive --if-missing error",
@@ -182,11 +182,12 @@ class AgentMiseTasksTest(unittest.TestCase):
         manifest = self.project / "apm.yml"
         manifest.write_text(
             manifest.read_text().replace(
-                "targets:\n- claude\n- codex\n",
+                "targets:\n- claude\n- codex\n- antigravity\n",
                 "targets:\n  # Keep this list independent of installed CLIs.\n"
                 "  - claude\n"
                 "\n"
                 "  - codex  # Existing adapter.\n"
+                "  - antigravity\n"
                 "  - copilot\n",
             )
         )
@@ -195,7 +196,7 @@ class AgentMiseTasksTest(unittest.TestCase):
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
-            f"{self.bin}/apm install --target claude,codex,copilot",
+            f"{self.bin}/apm install --target claude,codex,antigravity,copilot",
             self.commands()[0],
         )
 
@@ -206,8 +207,8 @@ class AgentMiseTasksTest(unittest.TestCase):
         # The install after the update puts back a skill apm 0.35.0's update leaves out (#88).
         self.assertEqual(
             [
-                f"{self.bin}/apm update --yes --target claude,codex",
-                f"{self.bin}/apm install --target claude,codex",
+                f"{self.bin}/apm update --yes --target claude,codex,antigravity",
+                f"{self.bin}/apm install --target claude,codex,antigravity",
                 f"{self.bin}/apm prune",
                 f"{self.bin}/apm audit --ci --no-policy --no-drift",
                 f"{self.bin}/fnox check --all --non-interactive --if-missing error",
@@ -224,7 +225,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
             [
-                f"{self.bin}/apm install --frozen --target claude,codex",
+                f"{self.bin}/apm install --frozen --target claude,codex,antigravity",
                 f"{self.bin}/apm prune",
                 f"{self.bin}/apm audit --ci --no-policy",
                 f"{self.bin}/fnox check --all --non-interactive --if-missing error",
@@ -241,7 +242,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
             [
-                f"{self.bin}/apm install --target claude,codex",
+                f"{self.bin}/apm install --target claude,codex,antigravity",
                 f"{self.bin}/apm prune",
                 f"{self.bin}/apm audit --ci --no-policy",  # frozen: the one audit keeps its drift check (#194)
                 f"{self.bin}/fnox check --all --non-interactive --if-missing error",
@@ -386,7 +387,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         dropped = self.run_task("agent:sync")
 
         self.assertEqual(0, dropped.returncode, dropped.stderr)
-        self.assertIn(f"{self.bin}/apm install --target claude,codex", self.commands())
+        self.assertIn(f"{self.bin}/apm install --target claude,codex,antigravity", self.commands())
         self.assertFalse((self.project / ".agent-intake").exists())
 
     def test_sync_refuses_an_edit_made_after_intake(self) -> None:
@@ -459,7 +460,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertIn(".claude/skills/wayfinder/reference.md changed after intake took in its dropped edit", result.stderr)
         self.assertEqual(b"edited again\n", skill.read_bytes())
-        self.assertNotIn(f"{self.bin}/apm install --target claude,codex", self.commands())
+        self.assertNotIn(f"{self.bin}/apm install --target claude,codex,antigravity", self.commands())
 
     def test_sync_keeps_the_intake_state_until_its_audit_passes(self) -> None:
         self.use_project_without_fnox()

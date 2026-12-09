@@ -5,6 +5,6 @@
 ## Setup
 
 {% include "templates/_lang/" ~ language ~ "/_readme_setup.md.jinja" %}
-## License
+{% include "templates/_loop/_readme_section.md.jinja" %}## License
 
 {% if license == 'none' %}Unlicensed — all rights reserved.{% else %}{{ license }} © {{ year }} {{ author }}{% endif %}

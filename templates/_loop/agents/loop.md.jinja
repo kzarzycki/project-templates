@@ -1,8 +1,6 @@
 # Loop facts
 
-Every change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions say `Engineering loop: off` and `docs/agents/gatekeeper.md` sets `required: false` under `loop`. Its project facts are in `docs/agents/`.
-
-The `engineering-loop` skill reads this file at every step but the gate.
+The `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on. Its project facts are in `docs/agents/`.
 Replace each prompt with this project's fact; keep the headings. The policy is in `gatekeeper.md`.
 
 ## Owner
