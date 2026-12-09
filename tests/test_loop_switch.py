@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from tests.test_agent_layer_generation import LEAVES, ROOT, render
+from tests.test_agent_layer_generation import LEAVES, LOOP_LINE_MARK, ROOT, render
 
 GIT = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com"]
 SKIP = {".git", "tmp", "apm_modules", "__pycache__", "_out", ".pytest_cache"}
@@ -30,6 +30,10 @@ LOOP_PATHS = (
 )
 # Files every project has whose content the loop sets: its issue forms add a kind label and a component dropdown (#237).
 LOOP_SHAPED = {".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/enhancement.yml"}
+# The shared files the loop edits (#227): its line under AGENTS.md's title, and README.md's Engineering loop section,
+# which the update's _loop_docs.py migration adds or removes since README.md is a seed no merge reaches.
+LINE_FILE = "AGENTS.md"
+README = "README.md"
 # A loop file only one toolchain's projects get: the Python selector `test:affected` runs (#189).
 TOOLCHAIN_LOOP_FILES = {"scripts/affected_tests.py"}
 # scripts/gate-slot is the host gate every project has; it honors the loop's slot variable when the loop sets it.
@@ -46,6 +50,13 @@ def files(project: Path) -> dict[str, bytes]:
 
 def loop_files(project: Path) -> set[str]:
     return {name for name in files(project) if name.startswith(LOOP_PATHS) or name in TOOLCHAIN_LOOP_FILES}
+
+
+def without_the_line(agents: bytes) -> bytes:
+    """AGENTS.md with the loop line and the blank line after it taken out: what the loop-off render has."""
+    lines = agents.decode().splitlines(keepends=True)
+    assert lines[2].startswith(LOOP_LINE_MARK) and lines[3] == "\n", lines[:4]
+    return "".join(lines[:2] + lines[4:]).encode()
 
 
 def required_checks(project: Path) -> list[str]:
@@ -161,13 +172,16 @@ class LoopSwitchTest(unittest.TestCase):
         self.update(loop=True)
         after = files(self.project)
         expected = loop_files(render("software/python"))
-        self.assertEqual(expected | LOOP_SHAPED | {".copier-answers.yml"}, self.changed())
+        self.assertEqual(expected | LOOP_SHAPED | {".copier-answers.yml", LINE_FILE, README}, self.changed())
         self.assertEqual(expected, set(after) - set(before))
-        self.assertEqual(sorted({".copier-answers.yml"} | LOOP_SHAPED), sorted(name for name in before if before[name] != after.get(name)))
+        self.assertEqual(sorted({".copier-answers.yml", LINE_FILE, README} | LOOP_SHAPED), sorted(name for name in before if before[name] != after.get(name)))
+        self.assertEqual(before[LINE_FILE], without_the_line(after[LINE_FILE]))  # the line, and nothing else
         self.assertIs(True, yaml.safe_load((self.project / ".copier-answers.yml").read_text())["loop"])
-        self.assertTrue(after["README.md"].decode().endswith(self.OWN_README))  # the project's own edit is kept
         fresh = files(self.fresh(loop=True))
-        skip = {"README.md", ".copier-answers.yml"}
+        # README.md is a fresh loop-on render's, the section included once, with the project's own paragraph kept
+        self.assertEqual(fresh[README] + self.OWN_README.encode(), after[README])
+        self.assertEqual(1, after[README].decode().count("## Engineering loop\n"))
+        skip = {README, ".copier-answers.yml"}
         self.assertEqual({n: d for n, d in fresh.items() if n not in skip}, {n: d for n, d in after.items() if n not in skip})
 
     def test_turning_the_loop_off_removes_exactly_its_files_and_lines_and_keeps_our_edit(self) -> None:
@@ -177,11 +191,35 @@ class LoopSwitchTest(unittest.TestCase):
         after = files(self.project)
         removed = set(before) - set(after)
         self.assertEqual(loop_files(render("software/python")), removed)
-        self.assertEqual(removed | LOOP_SHAPED | {".copier-answers.yml"}, self.changed())
-        self.assertEqual(sorted({".copier-answers.yml"} | LOOP_SHAPED), sorted(name for name in after if before[name] != after[name]))
+        self.assertEqual(removed | LOOP_SHAPED | {".copier-answers.yml", LINE_FILE, README}, self.changed())
+        self.assertEqual(sorted({".copier-answers.yml", LINE_FILE, README} | LOOP_SHAPED), sorted(name for name in after if before[name] != after[name]))
+        self.assertEqual(without_the_line(before[LINE_FILE]), after[LINE_FILE])  # the line, and nothing else
         self.assertIs(False, yaml.safe_load((self.project / ".copier-answers.yml").read_text())["loop"])
-        self.assertTrue(after["README.md"].decode().endswith(self.OWN_README))
+        # README.md is a fresh loop-off render's, with the project's own paragraph kept
+        self.assertEqual(files(self.fresh(loop=False))[README] + self.OWN_README.encode(), after[README])
         self.assertEqual(set(), loop_files(self.project))
+
+    def test_a_readme_without_a_license_heading_switches_on_and_off_again_unchanged(self) -> None:
+        # F2: the section copier's migration appends at the end comes off again on the way back
+        self.make(loop=False)
+        readme = self.project / README
+        readme.write_text("# own\n\nOur text.\n")
+        commit(self.project, "own README")
+        self.update(loop=True)
+        self.assertIn("## Engineering loop\n", readme.read_text())
+        commit(self.project, "switch on")
+        self.update(loop=False)
+        self.assertEqual("# own\n\nOur text.\n", readme.read_text())
+
+    def test_a_project_that_deleted_agents_md_gets_no_readme_section_with_the_loop(self) -> None:
+        # F4: AGENTS.md stays deleted, so README must not point to a line the project doesn't have
+        self.make(loop=False)
+        (self.project / LINE_FILE).unlink()
+        commit(self.project, "remove agent instructions")
+        before = (self.project / README).read_bytes()
+        self.update(loop=True)
+        self.assertFalse((self.project / LINE_FILE).exists())
+        self.assertEqual(before, (self.project / README).read_bytes())
 
     def test_the_loop_switches_on_and_off_again_to_where_it_began(self) -> None:
         self.make(loop=False)
@@ -294,7 +332,8 @@ class MigrationTest(unittest.TestCase):
         mise = (project / "mise.toml").read_text()
         self.assertNotIn("check:agents", mise)
         self.assertIn('[tasks."agent:intake"]', mise)
-        self.assertIn("`CLAUDE.md`", (project / "AGENTS.md").read_text())
+        self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
+        self.assertIn("## Conventions", (project / "AGENTS.md").read_text())
 
     def test_a_compiled_project_keeps_the_instructions_it_added_beside_the_templates(self) -> None:
         """The folder outlives the update when the project put its own files in it, flat or in a subfolder."""

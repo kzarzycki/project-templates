@@ -3,7 +3,7 @@
 # ref (apm resolves that to the default branch, which moves); the project owns the ref from its first pin,
 # and Renovate moves it. Run from the project root.
 #   first                   Pin a ref-less pack line to the newest stable release tag (`<package>-vX.Y.Z`,
-#                           no `-next`), read with `git ls-remote` from github.com/<owner>/<repo>. Called by
+#                           no `-dev` or `-next`), read with `git ls-remote` from github.com/<owner>/<repo>. Called by
 #                           _post_gen.sh at generation. Offline, or with no tag found, it changes nothing,
 #                           says how to pin by hand and exits 0. A line that already has a ref is left alone,
 #                           so a `copier update` re-running it never touches the project's pin.
@@ -15,14 +15,15 @@
 #                             restore (after the merge) the ref is read back from apm.yml as the project last
 #                                     committed it. A pack entry that is not the plain two-line form is left
 #                                     alone. Idempotent.
-#   preset <pack>           renovate.json follows the pack pin's release line: a `-next` ref directly under the pack's
-#                           `- git: <pack>` line moves the preset from renovate/stable to renovate/next, since the stable
-#                           preset's pattern matches no `-next` ref and Renovate would never propose its bumps. Another
+#   preset <pack>           renovate.json follows the pack pin's release line: a `-dev` ref directly under the pack's
+#                           `- git: <pack>` line moves the preset from renovate/stable to renovate/dev, and a `-next` ref
+#                           (the dev line's old suffix) to renovate/next, the old name of renovate/dev, since the stable
+#                           preset's pattern matches neither and Renovate would never propose their bumps. Another
 #                           package's ref doesn't count. A stable ref leaves the line alone:
-#                           following next from a stable pin is the project's choice (README). Called by _post_gen.sh
+#                           following dev from a stable pin is the project's choice (README). Called by _post_gen.sh
 #                           on copy, and by a copier migration after every update's merge: copier runs its tasks on
 #                           the fresh render before it puts the project's own changes back, so only a migration sees
-#                           the project's pin. An adopted repo's `-next` pin moves the line at its next update.
+#                           the project's pin. An adopted repo's `-dev` or `-next` pin moves the line at its next update.
 set -euo pipefail
 
 mode="${1:?first|preset|strip|restore}"
@@ -56,11 +57,12 @@ pack_ref() {
 case "$mode" in
   preset)
     [ -f renovate.json ] || exit 0
-    [[ "$(pack_ref < apm.yml)" =~ -v[0-9]+\.[0-9]+\.[0-9]+-next$ ]] || exit 0
+    [[ "$(pack_ref < apm.yml)" =~ -v[0-9]+\.[0-9]+\.[0-9]+-(dev|next)$ ]] || exit 0
+    line="${BASH_REMATCH[1]}"
     grep -q '//renovate/stable"' renovate.json || exit 0
-    sed 's|//renovate/stable"|//renovate/next"|' renovate.json > renovate.json.new
+    sed "s|//renovate/stable\"|//renovate/$line\"|" renovate.json > renovate.json.new
     mv renovate.json.new renovate.json
-    echo "  → renovate.json follows the pack's next line, as its -next pin in apm.yml does"
+    echo "  → renovate.json follows the pack's $line line, as its -$line pin in apm.yml does"
     ;;
   strip)
     awk -v pack="$pack" '

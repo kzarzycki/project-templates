@@ -12,6 +12,6 @@ python3 scripts/validate-skill.py   # validate the skill package
 
 Edit `SKILL.md` for the skill body and `.claude-plugin/plugin.json` for the manifest.
 
-## License
+{% include "templates/_loop/_readme_section.md.jinja" %}## License
 
 {% if license == 'none' %}Unlicensed — all rights reserved.{% else %}{{ license }} © {{ year }} {{ author }}{% endif %}

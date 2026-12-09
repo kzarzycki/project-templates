@@ -1,1 +1,6 @@
-{%- include "templates/_base/_agents_pointer.md.jinja" -%}
+# {{ project_name }}
+
+{% include "templates/_loop/_agents_md_line.md.jinja" %}{{ description }}
+
+{% include "templates/_base/_claude_conventions.md.jinja" %}
+{% include "templates/_lang/node/_claude_tooling.md.jinja" %}

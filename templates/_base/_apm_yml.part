@@ -7,6 +7,7 @@ author: {{ author | tojson }}
 targets:
 - claude
 - codex
+- antigravity
 dependencies:
 {% if include_engineering_workflow %}
   apm:

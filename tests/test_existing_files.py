@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from tests.test_adopt_merge import NEXT, OWN, TAG, Flow, adopt, commit, git, section_after_intro
+from tests.test_adopt_merge import NEXT, OWN, TAG, Flow, adopt, commit, git, resolve_toward_the_repo, section_after_intro
 from tests.test_agent_layer_generation import ROOT, retag_template, template_repo
 from tests.test_loop_switch import scratch
 
@@ -37,7 +37,8 @@ SEEDS = {
 # Merge files: the repo adds its lines in a hunk of their own. (template source, (old, new) the next tag makes there,
 # the repo's lines, how the guide resolves the adopt conflict from the template's text and the repo's.)
 MERGES = {
-    "CLAUDE.md": (
+    # the repo's own CLAUDE.md, whose lines the guide moves to a section of the template's AGENTS.md
+    "AGENTS.md": (
         "templates/_base/_claude_conventions.md.jinja", ("- **Branches:**", "- **Template change.**\n- **Branches:**"),
         "Own rule.", lambda template, own: section_after_intro(template),
     ),
@@ -94,7 +95,9 @@ class ExistingFilesTest(unittest.TestCase):
         files = {**OWN, **{path: own for path, (_, own) in SEEDS.items() if own is not None}}
 
         def resolve(repo: Path, path: str) -> None:
-            if path in MERGES:
+            if path == "CLAUDE.md":
+                resolve_toward_the_repo(repo, path)
+            elif path in MERGES:
                 own = git(repo, "show", f"HEAD:{path}")
                 (repo / path).write_text(MERGES[path][3](git(repo, "show", f"template-render:{path}"), own))
             else:
