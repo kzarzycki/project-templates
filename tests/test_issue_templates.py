@@ -39,6 +39,12 @@ def dropdown(form: dict, field_id: str) -> list[str] | None:
     return field["attributes"]["options"]
 
 
+def job_condition(workflow: dict) -> str:
+    """The issue-lint job's `if:` condition without its ${{ }}, as the concurrency group repeats it."""
+    condition = workflow["jobs"]["issue-lint"]["if"].strip()
+    return condition.removeprefix("${{").removesuffix("}}").strip()
+
+
 def tracker_areas(project: Path) -> list[str]:
     """issue-tracker.md's components as the pack reads them, as their sorted `area:` labels."""
     components = settings((project / "docs/agents/issue-tracker.md").read_text())["components"]
@@ -102,6 +108,11 @@ class LoopFormsTest(unittest.TestCase):
                                   "issue_comment": {"types": ["created", "edited"]}}, workflow["on"])
                 self.assertEqual({}, workflow["permissions"])
                 self.assertIs(True, workflow["concurrency"]["cancel-in-progress"])
+                # an issue's runs share one group; an event the job skips gets its own, so it never cancels a real run
+                group = workflow["concurrency"]["group"]
+                self.assertIn("&& format('issue-lint-{0}', github.event.issue.number)", group)
+                self.assertIn("|| format('issue-lint-skipped-{0}', github.run_id)", group)
+                self.assertIn(job_condition(workflow), group)  # keyed by the job's own condition, so skips match it
                 [(name, job)] = workflow["jobs"].items()
                 self.assertEqual("issue-lint", name)
                 self.assertEqual({"contents": "read", "issues": "write"}, job["permissions"])

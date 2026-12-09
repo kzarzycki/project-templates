@@ -919,7 +919,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.env["ISSUE_NUMBER"] = "42"
         absent = self.run_task("ci:issue-lint")
         self.assertEqual(0, absent.returncode, absent.stderr)
-        self.assertIn("the gatekeeper skill is not installed", absent.stdout)
+        self.assertIn("the issue linter is not installed", absent.stdout)
         self.assertEqual([], self.commands())
 
         lint.parent.mkdir(parents=True, exist_ok=True)
@@ -928,6 +928,7 @@ class AgentMiseTasksTest(unittest.TestCase):
             "open(os.environ['COMMAND_LOG'], 'a').write(' '.join(['gatekeeper.py', *sys.argv[1:]]) + '\\n')\n"
             "sys.exit(int(os.environ['LINT_EXIT']))\n"
         )
+        (lint.parent / "issue_lint.py").write_text("")  # the linter lint-issue runs, which the pack ships beside it
         for code, expected in ((0, 0), (1, 0), (2, 2), (3, 3)):
             with self.subTest(lint_exit=code):
                 self.log.unlink(missing_ok=True)
@@ -942,6 +943,24 @@ class AgentMiseTasksTest(unittest.TestCase):
         missing = self.run_task("ci:issue-lint")
         self.assertEqual(2, missing.returncode)
         self.assertIn("no ISSUE_NUMBER", missing.stderr)
+        self.assertEqual([], self.commands())
+
+    def test_ci_issue_lint_passes_untouched_on_a_pack_older_than_the_issue_linter(self) -> None:
+        """A repo whose pinned pack has gatekeeper.py but no lint-issue (no issue_lint.py): the job stays green, says
+        to upgrade, and never calls gatekeeper.py, which would exit 2 on the unknown verb."""
+        lint = self.project / ".agents/skills/gatekeeper/scripts/gatekeeper.py"
+        lint.parent.mkdir(parents=True, exist_ok=True)
+        lint.write_text(
+            "import os, sys\n"
+            "open(os.environ['COMMAND_LOG'], 'a').write(' '.join(['gatekeeper.py', *sys.argv[1:]]) + '\\n')\n"
+            "if 'lint-issue' in sys.argv:\n"
+            "    print(\"gatekeeper.py: error: argument command: invalid choice: 'lint-issue'\", file=sys.stderr)\n"
+            "    sys.exit(2)\n"
+        )
+        self.env["ISSUE_NUMBER"] = "1"
+        result = self.run_task("ci:issue-lint")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("upgrade the gatekeeper pack", result.stdout)
         self.assertEqual([], self.commands())
 
     def test_setup_github_on_a_plan_without_rulesets_sets_squash_only_and_skips_the_ruleset(self) -> None:

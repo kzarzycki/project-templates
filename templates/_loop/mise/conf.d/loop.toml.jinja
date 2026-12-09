@@ -126,7 +126,7 @@ esac
 description = "Writes GitHub settings (the ruleset and head branch deletion; on a plan without rulesets, squash-only merges and head branch deletion), then syncs the labels with the pack's labels.py and the issue forms' dropdowns with its issue_forms.py, from the repo's files; runs no checks. --dry-run prints the checks the ruleset would require, the label plan and the forms' drift, and writes nothing; --revert deletes the ruleset."
 usage = '''
 flag "--revert" help="Delete the loop-merge-queue ruleset; the repository settings are restored with the command apply printed"
-flag "--dry-run" help="Print the checks the ruleset would require and what labels.py would change; write nothing to GitHub (no ruleset, settings or labels)"
+flag "--dry-run" help="Print the checks the ruleset would require, what labels.py would change and the issue forms' drift (.github/ISSUE_TEMPLATE/); write nothing (no ruleset, settings, labels or forms)"
 '''
 # The task owns only the ruleset named loop-merge-queue and never reads or changes another one:
 # GitHub layers every active ruleset on a branch, so the repo's own rules keep applying.
@@ -283,8 +283,10 @@ description = "CI's issue lint (issue-lint.yml): lints issue ISSUE_NUMBER and it
 # ponytail: the path is the codex target's copy; without codex, point it at .claude/skills.
 run = '''
 gatekeeper=.agents/skills/gatekeeper/scripts/gatekeeper.py
-if [ ! -f "$gatekeeper" ]; then
-  echo "ci:issue-lint: the gatekeeper skill is not installed; run mise run agent:sync and commit its output. Nothing linted."
+# A pack older than the issue linter has gatekeeper.py without lint-issue: issue_lint.py beside it says the verb is there.
+linter=.agents/skills/gatekeeper/scripts/issue_lint.py
+if [ ! -f "$gatekeeper" ] || [ ! -f "$linter" ]; then
+  echo "ci:issue-lint: the issue linter is not installed; run mise run agent:sync, or upgrade the gatekeeper pack, and commit its output. Nothing linted."
   exit 0
 fi
 [ -n "${ISSUE_NUMBER:-}" ] || { echo "ci:issue-lint: no ISSUE_NUMBER for this run" >&2; exit 2; }
