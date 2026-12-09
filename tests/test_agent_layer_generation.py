@@ -272,6 +272,9 @@ def gatekeeper_scripts() -> Path:
 
 
 _PACK: list[Path] = []
+# Pack scripts a project calls only where the installed pack has them, since the pinned tag may predate them: setup:github
+# syncs the issue forms with issue_forms.py when github-tracker ships it (#237, kzarzycki/agent-skills#3927).
+OPTIONAL_PACK_SCRIPTS = {"github-tracker/scripts/issue_forms.py"}
 
 
 def pinned_pack() -> Path:
@@ -1784,7 +1787,11 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     f"{skill}/scripts/{script}" for skill, script in found
                     if not list(pack.glob(f"*/skills/{skill}/scripts/{script}"))
                 )
-                self.assertEqual([], missing)
+                self.assertEqual([], [name for name in missing if name not in OPTIONAL_PACK_SCRIPTS])
+                # a script newer than the pinned tag runs only where the installed pack has it
+                setup = mise_config(project)["tasks"]["setup:github"]["run"]
+                self.assertIn('forms=.agents/skills/github-tracker/scripts/issue_forms.py', setup)
+                self.assertIn('[ -f "$forms" ] || return 0', setup)
                 if project_type == "software/python":
                     self.assertIn(("gatekeeper", "gatekeeper.py"), found)  # the scan sees the gate's calls
 
