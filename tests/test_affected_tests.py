@@ -233,6 +233,9 @@ class CliTests(unittest.TestCase):
             commit("docs")
             self.assertEqual(select(base), ["tests.test_version_contract"])
             self.assertEqual(select(base, "--tier", "slow"), [])
+            empty = subprocess.run([sys.executable, str(clone / "scripts/affected_tests.py"), "--tier", "slow", base],
+                                   capture_output=True, text=True, check=True)
+            self.assertEqual("", empty.stdout)  # not even a newline: the workflow's guard tests for ''
             tip = git("rev-parse", "HEAD").stdout.strip()
             # a rollback: the old tip is a descendant, and the endpoint diff still shows the change
             (clone / "templates").mkdir(exist_ok=True)

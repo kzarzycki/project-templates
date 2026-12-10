@@ -50,7 +50,7 @@ jobs:
           base=""
           [ "$EVENT" = pull_request ] && base="$PR_BASE"
           [ "$EVENT" = push ] && base="$PUSH_BEFORE"
-          tests=$(python3 scripts/affected_tests.py --tier fast "$base" | tr '\n' ' ')
+          tests=$(python3 scripts/affected_tests.py --tier fast "$base" | paste -sd ' ' -)
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
           echo "Running: $tests"
       - name: Run the fast root tests
@@ -102,7 +102,7 @@ jobs:
           base=""
           [ "$EVENT" = pull_request ] && base="$PR_BASE"
           [ "$EVENT" = push ] && base="$PUSH_BEFORE"
-          tests=$(python3 scripts/affected_tests.py --tier slow "$base" | tr '\n' ' ')
+          tests=$(python3 scripts/affected_tests.py --tier slow "$base" | paste -sd ' ' -)
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
           echo "Running: $tests"
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1

@@ -301,7 +301,9 @@ def main(argv: list[str]) -> None:
     parser.add_argument("base", nargs="?", default="")
     args = parser.parse_args(argv)
     changed = changed_files(args.base) if args.base.strip("0") else None
-    print("\n".join(select(changed, args.tier)))
+    tests = select(changed, args.tier)
+    if tests:  # nothing at all for an empty slow tier, which the workflow's `!= ''` guard reads
+        print("\n".join(tests))
 
 
 if __name__ == "__main__":

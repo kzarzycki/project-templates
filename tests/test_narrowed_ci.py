@@ -463,6 +463,8 @@ class RootCiTiersTest(unittest.TestCase):
         return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
 
     def selection(self, job: str, event: str, base: str | None = None) -> list[str]:
+        """The step's `tests` output, split; its raw value is the selection joined by single spaces, so an empty one
+        is `''`, which verify-slow's guard reads."""
         [step] = [step for step in self.jobs()[job]["steps"] if step.get("id") == "select"]
         payload = {"pull_request": {"base": {"sha": base}}} if event == "pull_request" else {"before": base} if event == "push" else {}
         github = {"event_name": event, "event": payload}
@@ -478,6 +480,7 @@ class RootCiTiersTest(unittest.TestCase):
             [line] = output.read_text().splitlines()
         name, _, value = line.partition("=")
         self.assertEqual("tests", name)
+        self.assertEqual(" ".join(value.split()), value)
         return value.split()
 
     def test_a_pr_and_a_push_run_the_fast_tier_of_what_their_base_diff_touches(self) -> None:
