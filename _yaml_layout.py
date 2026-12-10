@@ -390,7 +390,13 @@ def loop_lines(text: str, file: Path) -> tuple[dict[str, Any], str]:
                 values[key] = "none"
             else:
                 agent, *clauses = [c.strip() for c in raw.split(",")]
-                said = dict(c.split(None, 1) for c in clauses if len(c.split(None, 1)) == 2)
+                pairs = [c.split(None, 1) for c in clauses]
+                if not agent or any(len(p) != 2 or p[0] not in ("gate", "env") for p in pairs):
+                    raise Stop(
+                        f"{file}'s {found[0].strip()!r} is not `Cloud worker: <agent>[, gate <task>][, env <environment>]`"
+                        " or `Cloud worker: none`"
+                    )
+                said = dict(pairs)
                 values[key] = {k: v for k, v in {"agent": agent, "gate": said.get("gate"), "env": said.get("env")}.items() if v}
         elif key in ("placement", "verifier_hosts"):
             if key == "verifier_hosts" or raw.lower().startswith("hosts:"):

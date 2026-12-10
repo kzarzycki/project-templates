@@ -370,6 +370,9 @@ class YamlLayoutMigrationTest(unittest.TestCase):
             ("merge value", ("  low:\n    merge: owner", "  low:\n    merge: sometimes"),
              "`levels.low.merge: sometimes` is none of gates, go, approval"),
             ("unknown key", ("  cap: 4\n", "  cap: 4\n  gate_retries: 2\n"), "`loop.gate_retries` no pack release reads"),
+            ("cloud worker clause", ("Cloud worker: claude-cloud, gate mise run check, env project-env",
+                                     "Cloud worker: claude-cloud, gate mise run check, region eu"),
+             "is not `Cloud worker: <agent>[, gate <task>][, env <environment>]`"),
         ):
             with self.subTest(name):
                 project = self.project(STABLE)
@@ -453,6 +456,15 @@ class YamlLayoutConvertersTest(unittest.TestCase):
         with self.assertRaisesRegex(self.layout.Stop, "`checks.gates` no pack release reads"):
             self.layout.policy({"checks": {"gates": "mise run check"}}, Path("gatekeeper.md"), [])
         self.assertEqual({"checks": {"gate": "mise run check"}}, self.layout.policy({"checks": {"gate": "mise run check"}}, Path("g"), []))
+
+    def test_a_cloud_worker_line_it_cant_read_stops(self) -> None:
+        for line in ("Cloud worker:", "Cloud worker: claude-cloud, region eu", "Cloud worker: claude-cloud, gate", "Cloud worker: , env x"):
+            with self.subTest(line=line):
+                with self.assertRaisesRegex(self.layout.Stop, "is not `Cloud worker: <agent>"):
+                    self.layout.loop_lines(f"# Loop facts\n\n{line}\n", Path("loop.md"))
+        values, _ = self.layout.loop_lines("Cloud worker: claude-cloud, env e, gate g\n", Path("loop.md"))
+        self.assertEqual({"agent": "claude-cloud", "gate": "g", "env": "e"}, values["cloud_worker"])
+        self.assertEqual("none", self.layout.loop_lines("Cloud worker: none (host workers)\n", Path("loop.md"))[0]["cloud_worker"])
 
 
 if __name__ == "__main__":
