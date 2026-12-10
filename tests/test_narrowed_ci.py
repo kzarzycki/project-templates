@@ -517,6 +517,13 @@ class RootCiTiersTest(unittest.TestCase):
             with self.subTest(step=step.get("name") or step.get("uses")):
                 self.assertEqual("${{ steps.select.outputs.tests != '' }}", step["if"])
 
+    def test_verify_caches_the_hook_environments_per_version_of_the_examples_hook_config(self) -> None:
+        [cache] = [step for step in self.jobs()["verify"]["steps"] if step.get("uses", "").startswith("actions/cache@")]
+        self.assertEqual("~/.cache/pre-commit", cache["with"]["path"])
+        config = "examples/agent-layer-mvp/.pre-commit-config.yaml"
+        self.assertTrue((ROOT / config).is_file())
+        self.assertIn(f"hashFiles('{config}')", cache["with"]["key"])  # a hook bump builds afresh, not over stale envs
+
     def test_verify_is_sized_for_the_fast_tier_and_a_red_slow_tier_reports_nightly(self) -> None:
         jobs = self.jobs()
         self.assertLessEqual(jobs["verify"]["timeout-minutes"], 10)
