@@ -1,6 +1,6 @@
 # Lints an issue and its spec against the Issue & Spec Standard and keeps the result in one sticky comment
 # (`<!-- issue-lint -->`): `mise run ci:issue-lint` runs the gatekeeper's `lint-issue --stage auto --post-comment`. It is a
-# nudge: findings never fail the run, and the gatekeeper's approvals hold the spec to docs/agents/gatekeeper.md's
+# nudge: findings never fail the run, and the gatekeeper's approvals hold the spec to .gatekeeper.yml's
 # `issue_lint.mode`. Every trigger runs the default branch's copy of this file and checks out the default branch, so an
 # issue's text is only ever read through the API, never run.
 name: Issue lint

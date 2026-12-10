@@ -1,8 +1,8 @@
 {% from "templates/_loop/_components.jinja" import component_options -%}
 # A ready spec: the size-tiered canonical spec the loop builds from.
-# The `component` dropdown lists docs/agents/issue-tracker.md's components as `area:` labels, sorted:
+# The `component` dropdown lists .gatekeeper.yml's `tracker.components` as `area:` labels, sorted:
 # `mise run setup:github` keeps it in step (github-tracker's issue_forms.py --sync) when that list changes.
-# The category dropdown lists the loop's four kinds, then issue-tracker.md's own categories. The form adds no label:
+# The category dropdown lists the loop's four kinds, then .gatekeeper.yml's `tracker.categories`. The form adds no label:
 # its category, component and size become labels at triage, and approved:spec is only ever the owner's approval.
 name: Ready Spec
 description: A spec ready for the owner's approval, in the canonical size-tiered sections.

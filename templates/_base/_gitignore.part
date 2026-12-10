@@ -11,6 +11,9 @@ fnox.local.toml
 # Personal agent instructions, each developer's own
 CLAUDE.local.md
 AGENTS.local.md
+# One checkout's own loop config and notes
+.agents/loop.local.yml
+.agents/loop.local.md
 
 # Agents' worktrees
 .worktrees/

@@ -1,4 +1,4 @@
-{#- The tracker's components by project type: issue-tracker.md lists each as an `area:` label, and the issue
+{#- The tracker's components by project type: .gatekeeper.yml's `tracker.components` lists each as an `area:` label, and the issue
     forms' `component` dropdowns list the same labels, sorted, so the pack's issue_forms.py --check passes on a new project. -#}
 {% set components_by_type = {
   'ai/mcp': [("server", "the MCP server under `src/`"), ("tests", "the tests under `tests/`")],
@@ -12,7 +12,7 @@
   'software/python': [("src", "the package under `src/`"), ("tests", "the tests under `tests/`")],
 } -%}
 {#- the parts every project has, after the type's own -#}
-{% set shared_components = [("tooling", "mise tasks, git hooks, CI workflows and agent configuration"), ("docs", "the README and the docs outside `docs/agents/`")] -%}
+{% set shared_components = [("tooling", "mise tasks, git hooks, CI workflows and agent configuration"), ("docs", "the README and the docs under `docs/`")] -%}
 {#- A form's `component` dropdown options: every component of the type as its `area:` label, sorted, one per line. -#}
 {% macro component_options(project_type) -%}
 {% set areas = [] -%}
