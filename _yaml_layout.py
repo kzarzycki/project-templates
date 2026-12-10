@@ -290,6 +290,8 @@ def policy(data: Any, file: Path, notes: list[str]) -> dict[str, Any]:
                     raise Stop(f"{file} sets both `loop.opt_out` and `loop.required`, which disagree")
                 kept["required"] = not value
                 notes.append(f"{file}'s `loop.opt_out: {str(value).lower()}` → `loop.required: {str(not value).lower()}`")
+            elif name == "checks" and key not in CHECKS_ORDER:
+                raise Stop(f"{file}'s policy has a key `checks.{key}` no pack release reads: remove or rename it, then update")
             elif name == "loop" and key not in LOOP_KEYS:
                 raise Stop(f"{file}'s policy has a key `loop.{key}` no pack release reads: remove or rename it, then update")
             elif name == "land" and key == "where":

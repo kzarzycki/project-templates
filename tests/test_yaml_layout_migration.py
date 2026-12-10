@@ -449,6 +449,11 @@ class YamlLayoutConvertersTest(unittest.TestCase):
                 self.assertNotIn("where", out["land"])
         self.assertEqual({"needs": ["tool:xcode"]}, self.layout.policy({"land": {"where": "both", "needs": ["tool:xcode"]}}, Path("g"), [])["land"])
 
+    def test_an_unknown_checks_key_stops(self) -> None:
+        with self.assertRaisesRegex(self.layout.Stop, "`checks.gates` no pack release reads"):
+            self.layout.policy({"checks": {"gates": "mise run check"}}, Path("gatekeeper.md"), [])
+        self.assertEqual({"checks": {"gate": "mise run check"}}, self.layout.policy({"checks": {"gate": "mise run check"}}, Path("g"), []))
+
 
 if __name__ == "__main__":
     unittest.main()
