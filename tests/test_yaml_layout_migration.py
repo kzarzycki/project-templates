@@ -7,6 +7,7 @@ loop_config.py. The conversion is _yaml_layout.py's, a temporary migration (#253
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -421,6 +422,29 @@ class YamlLayoutMigrationTest(unittest.TestCase):
         copier = (ROOT / "copier.yml").read_text()
         self.assertIn("_yaml_layout.py' convert", copier)
         self.assertIn("_yaml_layout.py' finish", copier)
+
+
+def converter():
+    """_yaml_layout.py as a module: its converters need only PyYAML (Jinja2 only renders the new seeds)."""
+    spec = importlib.util.spec_from_file_location("_yaml_layout", ROOT / "_yaml_layout.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class YamlLayoutConvertersTest(unittest.TestCase):
+    """The converters on one value each, where a full update would only repeat the fixture."""
+
+    def setUp(self) -> None:
+        self.layout = converter()
+
+    def test_land_where_and_land_needs_keep_both_in_either_order(self) -> None:
+        for land in ({"where": "cloud", "needs": ["tool:xcode"]}, {"needs": ["tool:xcode"], "where": "cloud"}):
+            with self.subTest(order=list(land)):
+                out = self.layout.policy({"land": land}, Path("gatekeeper.md"), [])
+                self.assertEqual({"tool:xcode", "env:loop-work"}, set(out["land"]["needs"]))
+                self.assertNotIn("where", out["land"])
+        self.assertEqual({"needs": ["tool:xcode"]}, self.layout.policy({"land": {"where": "both", "needs": ["tool:xcode"]}}, Path("g"), [])["land"])
 
 
 if __name__ == "__main__":

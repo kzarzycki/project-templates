@@ -46,7 +46,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import jinja2
 import yaml
 
 OLD = Path("docs/agents")
@@ -188,7 +187,10 @@ class Template:
     """The new template's loop seeds as this checkout has them, rendered with the project's answers."""
 
     def __init__(self, root: Path, answers: dict[str, Any]) -> None:
+        import jinja2  # copier's own Python has it; the module's converters need only PyYAML
+
         self.root = root
+        self.jinja2 = jinja2
         self.env = jinja2.Environment(loader=jinja2.FunctionLoader(self.source), keep_trailing_newline=True)
         self.context = {
             "project_type": answers.get("project_type", ""),
@@ -204,7 +206,7 @@ class Template:
     def render(self, name: str) -> str | None:
         try:
             return self.env.get_template(name).render(self.context)
-        except jinja2.TemplateError:
+        except self.jinja2.TemplateError:
             return None
 
 
@@ -293,12 +295,15 @@ def policy(data: Any, file: Path, notes: list[str]) -> dict[str, Any]:
             elif name == "land" and key == "where":
                 if value not in WHERE_NEEDS:
                     raise Stop(f"{file}'s `land.where: {value}` is not cloud, host or both")
-                needs = list(dict.fromkeys([*(section.get("needs") or []), *WHERE_NEEDS[value]]))
+                needs = list(dict.fromkeys([*(kept.get("needs") or []), *(section.get("needs") or []), *WHERE_NEEDS[value]]))
                 if needs:
                     kept["needs"] = needs
                 notes.append(f"{file}'s `land.where: {value}` → `land.needs: {needs}`")
             elif name == "levels":
                 kept[key] = level(value, f"levels.{key}", file, notes)
+            elif name == "land" and key == "needs" and isinstance(value, list):
+                # beside `where`, in either order: the needs it gave stay
+                kept["needs"] = list(dict.fromkeys([*value, *(kept.get("needs") or [])]))
             else:
                 kept[key] = value
         if name == "land" and "where" in section and "needs" in section and "needs" not in kept:
