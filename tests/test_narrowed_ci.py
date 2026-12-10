@@ -26,15 +26,14 @@ SCRIPTS = Path(".agents/skills/gatekeeper/scripts")
 # ci.yml calls loop-checks.yml from its job `loop`: a linter reads the pair, so it checks the call too.
 CI_PAIR = (".github/workflows/ci.yml", ".github/workflows/loop-checks.yml")
 
-# The pack's reader of loop.md (gatekeeper.py at the pinned release: AFFECTED, FULL_GATE, narrowing), as far as
-# ci:narrowed uses it; the tests run the task against it, so its grammar is the pack's, not the task's.
+# The pack's reader of .gatekeeper.yml (gatekeeper.py at the pinned release: Policy, settings, narrowing), as far as
+# ci:narrowed uses it; the tests run the task against it, so its reading is the pack's, not the task's.
 GATEKEEPER = '''\
 #!/usr/bin/env -S uv run -q --script
 # /// script
 # requires-python = ">=3.9"
 # dependencies = ["PyYAML==6.0.3"]
 # ///
-import re
 import sys
 
 try:
@@ -42,16 +41,34 @@ try:
 except ImportError:
     sys.exit("gatekeeper.py needs PyYAML")
 
-AFFECTED = re.compile(r"^Affected tests:[ \\t]*(.+?)[ \\t]*$", re.MULTILINE)
-FULL_GATE = re.compile(r"^Gate:[ \\t]*`?full`?[ \\t]*$", re.MULTILINE)
+
+class Refused(Exception):
+    pass
 
 
-def narrowing(text):
-    found = AFFECTED.search(text)
-    if found is None or FULL_GATE.search(text):
-        return None
-    return found.group(1).strip().strip("`")
+class Policy(str):
+    """.gatekeeper.yml's text, pure YAML, which settings() reads whole."""
+
+
+def settings(policy):
+    data = yaml.safe_load(policy) or {}
+    if not isinstance(data, dict):
+        raise Refused(f".gatekeeper.yml is not YAML sections of key: value, but {data!r}")
+    for name, section in data.items():
+        if section is not None and not isinstance(section, dict):
+            raise Refused(f".gatekeeper.yml has a setting {name} outside a section")
+    return {"affected_tests": (data.get("checks") or {}).get("affected")}
+
+
+def narrowing(text=None):
+    return settings(text).get("affected_tests")
 '''
+# .gatekeeper.yml with the narrowed command, with the full gate only, and with no checks section at all.
+NARROWED = "checks:\n  gate: mise run check:all\n  affected: mise run check-fast\n"
+FULL = "checks:\n  gate: mise run check:all\n"
+NO_CHECKS = "spec:\n  auto:\n    - bug\n"
+# A file the pack refuses (`checks` is no section): it cannot answer, so the check runs full and says why.
+REFUSED = "checks: mise run check-fast\n"
 
 
 def tasks_comment(project: Path, name: str) -> str:
@@ -165,7 +182,7 @@ class NarrowedCiTest(unittest.TestCase):
 
     def narrowed(self, event: str, base: str | None, head: str | None, pack: bool = True,
                  env: dict[str, str] | None = None) -> str:
-        """`ci:narrowed`'s answer in a repository whose HEAD^1 holds loop.md `base` and whose HEAD holds `head`."""
+        """`ci:narrowed`'s answer in a repository whose HEAD^1 holds .gatekeeper.yml `base` and whose HEAD holds `head`."""
         project = render("software/python") if "ci:narrowed" not in _TASKS else Path()
         repo = Path(tempfile.mkdtemp(prefix="narrowed-repo-"))
         self.addCleanup(shutil.rmtree, repo, True)
@@ -173,12 +190,11 @@ class NarrowedCiTest(unittest.TestCase):
         (repo / SCRIPTS).mkdir(parents=True)
         if pack:
             (repo / SCRIPTS / "gatekeeper.py").write_text(GATEKEEPER)
-        (repo / "docs/agents").mkdir(parents=True)
         for text in (base, head):
             if text is None:
-                (repo / "docs/agents/loop.md").unlink(missing_ok=True)
+                (repo / ".gatekeeper.yml").unlink(missing_ok=True)
             else:
-                (repo / "docs/agents/loop.md").write_text(text)
+                (repo / ".gatekeeper.yml").write_text(text)
             (repo / "touch").write_text(str(text))
             git(repo, "add", "-A")
             git(repo, "commit", "-q", "--allow-empty", "-m", "x")
@@ -189,43 +205,35 @@ class NarrowedCiTest(unittest.TestCase):
         self.assertIsNotNone(found, result.stdout)
         return found[1]
 
-    def test_narrowing_is_the_packs_reading_of_loop_md_in_every_spelling(self) -> None:
-        line = "Affected tests: mise run check-fast\n"
+    def test_narrowing_is_the_packs_reading_of_the_policy_in_every_spelling(self) -> None:
         cases = (
-            ("# Loop facts\n", "false"),  # the seed: no selector
-            (line, "true"),
-            (line + "Gate: full\n", "false"),
-            (line + "Gate: `full`\n", "false"),
-            (line + "Gate:  full\n", "false"),  # two spaces
-            (line + "Gate:\tfull\n", "false"),
-            ("Affected tests:\n", "false"),  # no command
-            ("  Affected tests: mise run check-fast\n", "false"),  # indented: the pack reads from the line's start
-            (line + "Gate: full is not set\n", "true"),  # prose, not the opt-out line
+            (NO_CHECKS, "false"),  # no checks section: the full gate
+            (FULL, "false"),  # checks without affected: the full gate
+            (NARROWED, "true"),
+            ("checks:\n  affected: mise run check-fast\n", "true"),  # the gate left at its default
+            (FULL + "  # affected: mise run check-fast\n", "false"),  # commented out while the selector is fixed
         )
         for text, expected in cases:
             for event in ("pull_request", "push"):
                 with self.subTest(event=event, text=text):
                     self.assertEqual(expected, self.narrowed(event, text, text))
 
-    def test_a_pr_reads_loop_md_from_its_base_and_a_push_from_the_tree(self) -> None:
-        line = "Affected tests: mise run check-fast\n"
-        # A PR that adds the line, or drops the opt-out, does not loosen its own gate.
-        self.assertEqual("false", self.narrowed("pull_request", "# Loop facts\n", line))
-        self.assertEqual("false", self.narrowed("pull_request", None, line))  # the base has no loop.md
-        self.assertEqual("false", self.narrowed("pull_request", line + "Gate: full\n", line))
-        self.assertEqual("true", self.narrowed("pull_request", line, "# Loop facts\n"))
-        self.assertEqual("true", self.narrowed("push", "# Loop facts\n", line))  # main's own tree
-        self.assertEqual("false", self.narrowed("push", line, None))
+    def test_a_pr_reads_the_policy_from_its_base_and_a_push_from_the_tree(self) -> None:
+        # A PR that adds checks.affected does not loosen its own gate.
+        self.assertEqual("false", self.narrowed("pull_request", NO_CHECKS, NARROWED))
+        self.assertEqual("false", self.narrowed("pull_request", None, NARROWED))  # the base has no .gatekeeper.yml
+        self.assertEqual("false", self.narrowed("pull_request", FULL, NARROWED))
+        self.assertEqual("true", self.narrowed("pull_request", NARROWED, NO_CHECKS))
+        self.assertEqual("true", self.narrowed("push", NO_CHECKS, NARROWED))  # main's own tree
+        self.assertEqual("false", self.narrowed("push", NARROWED, None))
 
     def test_only_a_pr_or_a_push_narrows_and_an_unreadable_pack_means_full(self) -> None:
-        line = "Affected tests: mise run check-fast\n"
         for event in ("schedule", "merge_group", "workflow_dispatch"):
             with self.subTest(event=event):
-                self.assertEqual("false", self.narrowed(event, line, line))
-        self.assertEqual("false", self.narrowed("pull_request", line, line, pack=False))
+                self.assertEqual("false", self.narrowed(event, NARROWED, NARROWED))
+        self.assertEqual("false", self.narrowed("pull_request", NARROWED, NARROWED, pack=False))
 
     def test_a_python3_without_pyyaml_still_narrows_and_a_failing_pack_warns(self) -> None:
-        line = "Affected tests: mise run check-fast\n"
         # The first python3 on PATH cannot import yaml, as on a runner image, a mise python or a clean venv.
         bin_dir = Path(tempfile.mkdtemp(prefix="no-yaml-"))
         self.addCleanup(shutil.rmtree, bin_dir, True)
@@ -237,11 +245,17 @@ class NarrowedCiTest(unittest.TestCase):
         self.assertNotEqual(0, probe.returncode)  # the premise
         for event in ("pull_request", "push"):
             with self.subTest(event=event):
-                self.assertEqual("true", self.narrowed(event, line, line, env={"PATH": path}))
+                self.assertEqual("true", self.narrowed(event, NARROWED, NARROWED, env={"PATH": path}))
                 self.assertNotIn("::warning::", self.last_stderr)
         # A pack that cannot answer runs the full check, and says why.
-        self.assertEqual("false", self.narrowed("push", line, line, pack=False))
+        self.assertEqual("false", self.narrowed("push", NARROWED, NARROWED, pack=False))
         self.assertIn("::warning::ci:narrowed ran the full check", self.last_stderr)
+        # So does a .gatekeeper.yml the pack refuses: the warning carries the pack's reason.
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event, text=REFUSED):
+                self.assertEqual("false", self.narrowed(event, REFUSED, REFUSED))
+                self.assertIn("::warning::ci:narrowed ran the full check", self.last_stderr)
+                self.assertIn("outside a section", self.last_stderr)
 
     def check(self, **env: str) -> subprocess.CompletedProcess[str]:
         run = task(render("software/python") if "ci:check" not in _TASKS else Path(), "ci:check")
@@ -303,17 +317,18 @@ class NarrowedCiTest(unittest.TestCase):
         self.assertIn("::error::", failed.stderr)
         self.assertEqual("", failed.stdout)
 
-    def test_loop_md_says_ci_narrows_and_seeds_a_selector_per_language(self) -> None:
+    def test_the_policy_narrows_ci_and_seeds_a_selector_per_language(self) -> None:
         for project_type, answers in (("software/python", {}), ("software/node", {}), ("software/java", {}),
                                       ("ai/mcp", {"language": "python"}), ("ai/mcp", {"language": "node"})):
             with self.subTest(project_type=project_type, **answers):
                 project = render(project_type, **answers)
-                loop = (project / "docs/agents/loop.md").read_text()
-                self.assertIn("`Affected tests: <command>`", loop)
-                self.assertIn("`Gate: full`", loop)
+                loop = (project / ".agents/loop.md").read_text()
+                self.assertIn("`checks.affected`", loop)
+                self.assertIn("Without `checks.affected` every gate", loop)  # the way back to the full gate
                 self.assertNotIn("which this seed leaves out", loop)
-                lines = [line for line in loop.splitlines() if line.startswith("Affected tests:")]
-                self.assertEqual(["Affected tests: mise run test:affected"], lines)  # exactly one, a single mise task
+                checks = yaml.safe_load((project / ".gatekeeper.yml").read_text())["checks"]
+                self.assertEqual("mise run test:affected", checks["affected"])  # a single mise task
+                self.assertEqual("mise run check:all", checks["gate"])
                 tasks = mise_config(project)["tasks"]
                 run = tasks["test:affected"]["run"]
                 self.assertIn("mise run --skip-tools check:lint", run)  # the whole-repo lints (and tsc for node)
@@ -332,17 +347,24 @@ class NarrowedCiTest(unittest.TestCase):
                     self.assertNotIn("testmon", run)
                     self.assertIn("kzarzycki/agent-skills#2217", tasks_comment(project, "test:affected"))
 
-    def test_the_seeded_line_is_left_out_where_no_task_backs_it(self) -> None:
+    def test_the_seeded_command_is_left_out_where_no_task_backs_it(self) -> None:
         for project_type, answers in (("data/dbt", {}), ("infra/terraform", {})):
             with self.subTest(project_type=project_type, **answers):
-                loop = (render(project_type, **answers) / "docs/agents/loop.md").read_text()
-                self.assertEqual([], [line for line in loop.splitlines() if line.startswith("Affected tests:")])
-                self.assertIn("Write your selector's command there", loop)
+                project = render(project_type, **answers)
+                checks = yaml.safe_load((project / ".gatekeeper.yml").read_text())["checks"]
+                self.assertEqual({"gate": "mise run check:all"}, checks)
+                self.assertIn("Set your selector's command there", (project / ".agents/loop.md").read_text())
 
     def test_the_seed_paragraph_is_gone_with_ci_off(self) -> None:
-        loop = (render("software/python", include_ci=False) / "docs/agents/loop.md").read_text()
-        self.assertEqual([], [line for line in loop.splitlines() if line.startswith("Affected tests:")])
-        self.assertNotIn("`Affected tests: <command>`", loop)
+        project = render("software/python", include_ci=False)
+        loop = (project / ".agents/loop.md").read_text()
+        policy = yaml.safe_load((project / ".gatekeeper.yml").read_text())
+        self.assertEqual({"gate": "mise run check:all"}, policy["checks"])
+        self.assertNotIn("`checks.affected`", loop)
+        # No CI is no key: the gatekeeper's local-ci record is the merge proof without one (#252).
+        self.assertNotIn("loop", policy)
+        for name in (".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md"):
+            self.assertIsNone(re.search(r"^\s*(loop\.)?ci:\s*false", (project / name).read_text(), re.M), name)
 
     def test_without_the_loop_ci_is_unchanged(self) -> None:
         for answers in ({"loop": False}, {"include_engineering_workflow": False}, {"include_agent_layer": False}):

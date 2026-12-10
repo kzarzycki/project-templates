@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from tests.test_agent_layer_generation import LEAVES, MISE, ROOT, mise_config, render, settings
+from tests.test_agent_layer_generation import LEAVES, MISE, ROOT, mise_config, render
 from tests.test_loop_switch import LOOP_TEXT
 
 FORMS = ".github/ISSUE_TEMPLATE"
@@ -45,9 +45,14 @@ def job_condition(workflow: dict) -> str:
     return condition.removeprefix("${{").removesuffix("}}").strip()
 
 
+def policy(project: Path) -> dict:
+    """The project's .gatekeeper.yml, pure YAML, as safe_load reads it."""
+    return yaml.safe_load((project / ".gatekeeper.yml").read_text())
+
+
 def tracker_areas(project: Path) -> list[str]:
-    """issue-tracker.md's components as the pack reads them, as their sorted `area:` labels."""
-    components = settings((project / "docs/agents/issue-tracker.md").read_text())["components"]
+    """.gatekeeper.yml's `tracker.components` as the pack reads them, as their sorted `area:` labels."""
+    components = policy(project)["tracker"]["components"]
     return sorted(name if name.startswith("area:") else f"area:{name}" for name in components)
 
 
@@ -75,6 +80,7 @@ class LoopFormsTest(unittest.TestCase):
                     self.assertEqual(name, form["name"], stem)
                     self.assertEqual(labels, form.get("labels"), stem)
                     self.assertEqual(areas, dropdown(form, "component"), stem)
+                    self.assertIn(".gatekeeper.yml's `tracker.components`", (folder / f"{stem}.yml").read_text(), stem)
                     ids = [field["id"] for field in form["body"] if "id" in field]
                     self.assertEqual(len(ids), len(set(ids)), stem)  # GitHub refuses a form with a repeated id
                     for field in form["body"]:
@@ -153,9 +159,8 @@ class LoopFormsTest(unittest.TestCase):
     def test_the_seed_policy_sets_the_issue_linter_to_warn(self) -> None:
         for project_type, answers, project in self.projects:
             with self.subTest(project_type=project_type, **answers):
-                policy = (project / "docs/agents/gatekeeper.md").read_text()
-                self.assertEqual({"mode": "warn"}, settings(policy, "Policy")["issue_lint"])
-                self.assertIn("off lints nothing, warn reports each", policy)
+                self.assertEqual({"mode": "warn"}, policy(project)["issue_lint"])
+                self.assertIn("off lints nothing, warn reports each", (project / ".gatekeeper.yml").read_text())
 
     def test_the_workflow_passes_actionlint_and_zizmor(self) -> None:
         project = self.projects[0][2]
@@ -236,8 +241,9 @@ class PackEndToEndTest(unittest.TestCase):
     def test_issue_forms_check_finds_a_component_the_forms_lack_and_sync_adds_it(self) -> None:
         project = render()
         self.install(project)
-        tracker = project / "docs/agents/issue-tracker.md"
-        tracker.write_text(tracker.read_text().replace("components:\n", "components:\n  area:api: the HTTP API\n", 1))
+        tracker = project / ".gatekeeper.yml"
+        tracker.write_text(tracker.read_text().replace("  components:\n", "  components:\n    area:api: the HTTP API\n", 1))
+        self.assertIn("area:api", tracker_areas(project))
         check = self.forms(project, "--check")
         self.assertEqual(1, check.returncode, check.stdout + check.stderr)
         self.assertIn("missing area:api", check.stdout)

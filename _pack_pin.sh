@@ -3,10 +3,16 @@
 # ref (apm resolves that to the default branch, which moves); the project owns the ref from its first pin,
 # and Renovate moves it. Run from the project root.
 #   first                   Pin a ref-less pack line to the newest stable release tag (`<package>-vX.Y.Z`,
-#                           no `-dev` or `-next`), read with `git ls-remote` from github.com/<owner>/<repo>. Called by
-#                           _post_gen.sh at generation. Offline, or with no tag found, it changes nothing,
-#                           says how to pin by hand and exits 0. A line that already has a ref is left alone,
-#                           so a `copier update` re-running it never touches the project's pin.
+#                           no `-dev` or `-next`) at or above FLOOR, read with `git ls-remote` from
+#                           github.com/<owner>/<repo>, else to FLOOR itself: the files the template renders (the
+#                           loop's .gatekeeper.yml and .agents/loop.yml) are read by no older pack (#252). Called by
+#                           _post_gen.sh at generation. Offline, it pins FLOOR and says so. A line that already has a
+#                           ref is left alone.
+#   floor <pack>            Copier migration (copier.yml), after every update's merge: a release pin below FLOOR
+#                           (`<package>-vX.Y.Z`, with or without `-dev`/`-next`) is raised to FLOOR, in one line. A
+#                           newer pin, a ref-less line and a ref that is no release (a branch, a commit) stay as
+#                           they are. The project then re-vendors with `mise run agent:sync`; until it does,
+#                           lint:pack-lock fails.
 #   strip|restore <pack>    Copier migration (copier.yml) for a project generated before the template stopped
 #                           setting the ref. Without it the update's three-way merge deletes the project's
 #                           ref, or conflicts with the one Renovate has since moved.
@@ -26,15 +32,34 @@
 #                           the project's pin. An adopted repo's `-dev` or `-next` pin moves the line at its next update.
 set -euo pipefail
 
-mode="${1:?first|preset|strip|restore}"
+# The oldest engineering pack release the rendered files work with: the first to read .gatekeeper.yml and
+# .agents/loop.yml (kzarzycki/agent-skills#4036). The template's one statement of it; README.md names it too.
+FLOOR=engineering-v0.37.45-dev
+
+mode="${1:?first|floor|preset|strip|restore}"
+
+# A release tag's version as a sortable key, X.Y.Z then 1 for a stable release, 0 for a -dev or -next one; empty for a
+# ref that is no release of the package.
+release_key() {
+  [[ "$1" =~ ^[A-Za-z0-9_.-]+-v([0-9]+)\.([0-9]+)\.([0-9]+)(-(dev|next))?$ ]] || return 0
+  printf '%010d.%010d.%010d.%d\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$([ -z "${BASH_REMATCH[4]}" ] && echo 1 || echo 0)"
+}
+# Whether release $1 sorts below release $2.
+older() { [ "$(release_key "$1")" \< "$(release_key "$2")" ]; }
 [ -f apm.yml ] || exit 0
 
 if [ "$mode" = first ]; then
   pack=$(sed -n 's|^    - \([A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*\)$|\1|p' apm.yml | head -1)
   [ -n "$pack" ] || exit 0
   package="${pack##*/}"
+  floor="$FLOOR"
+  [ "$package" = engineering ] || floor=""
   tag=$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "https://github.com/${pack%/*}" "refs/tags/$package-v*" 2>/dev/null \
     | sed 's|.*refs/tags/||' | grep -E "^$package-v[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -1 || true)
+  if [ -n "$floor" ] && { [ -z "$tag" ] || older "$tag" "$floor"; }; then
+    [ -n "$tag" ] || echo "  → could not read $pack's release tags (offline?): pinning the floor release" >&2
+    tag="$floor"
+  fi
   if [ -z "$tag" ]; then
     echo "  → could not read $pack's release tags (offline?): apm.yml names it with no ref, which installs the default branch; add 'ref: $package-vX.Y.Z' under it" >&2
     exit 0
@@ -55,6 +80,17 @@ pack_ref() {
 }
 
 case "$mode" in
+  floor)
+    ref="$(pack_ref < apm.yml)"
+    { [ -n "$ref" ] && [ -n "$(release_key "$ref")" ] && older "$ref" "$FLOOR"; } || exit 0
+    awk -v pack="$pack" -v ref="$FLOOR" '
+      held { held = 0; if ($0 ~ /^      ref:/) { print "      ref: " ref; next } }
+      $0 == "    - git: " pack { held = 1 }
+      { print }
+    ' apm.yml > apm.yml.new
+    mv apm.yml.new apm.yml
+    echo "  → apm.yml's $pack pin $ref is below $FLOOR, the oldest release that reads this template's files: raised to it; run mise run agent:sync and commit its output"
+    ;;
   preset)
     [ -f renovate.json ] || exit 0
     [[ "$(pack_ref < apm.yml)" =~ -v[0-9]+\.[0-9]+\.[0-9]+-(dev|next)$ ]] || exit 0
@@ -84,5 +120,5 @@ case "$mode" in
     ' apm.yml > apm.yml.new
     mv apm.yml.new apm.yml
     ;;
-  *) echo "usage: $0 first, or $0 preset|strip|restore <pack>" >&2; exit 2 ;;
+  *) echo "usage: $0 first, or $0 floor|preset|strip|restore <pack>" >&2; exit 2 ;;
 esac

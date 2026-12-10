@@ -12,15 +12,16 @@ from tests.test_adopt_merge import NEXT, OWN, TAG, Flow, adopt, commit, git, res
 from tests.test_agent_layer_generation import ROOT, retag_template, template_repo
 from tests.test_loop_switch import scratch
 
-AGENTS = "templates/_loop/agents"
+LOOP = "templates/_loop"
 LEAF = "templates/software/python"  # the flow renders project_type=software/python
 # Seeds: the repo rewrites them wholesale. `own` is the repo's text before adopting it, or None when the repo has no
 # such file and the template writes it at adoption (the repo rewrites it afterwards).
 SEEDS = {
-    "docs/agents/loop.md": (f"{AGENTS}/loop.md.jinja", "# Our loop\n\nOur own text.\n"),
-    "docs/agents/coding-standards.md": (f"{AGENTS}/coding-standards.md.jinja", "# Our standards\n"),
-    "docs/agents/gatekeeper.md": (f"{AGENTS}/gatekeeper.md.jinja", None),
-    "docs/agents/issue-tracker.md": (f"{AGENTS}/issue-tracker.md.jinja", None),
+    # the loop's seeds (#252): its policy, its operational config, its prose and the domain facts
+    ".gatekeeper.yml": (f"{LOOP}/gatekeeper.yml.jinja", None),
+    ".agents/loop.yml": (f"{LOOP}/loop.yml.jinja", None),
+    ".agents/loop.md": (f"{LOOP}/loop.md.jinja", "# Our loop\n\nOur own text.\n"),
+    "docs/coding-standards.md": (f"{LOOP}/coding-standards.md.jinja", "# Our standards\n"),
     # #184's seeds in the leaf the flow renders. A leaf file that is one include line has no newline to change, so the
     # row names the shared partial it includes.
     "README.md": (f"{LEAF}/README.md.jinja", OWN["README.md"]),
@@ -66,8 +67,11 @@ class ExistingFilesTest(unittest.TestCase):
         for pattern, name, expected in [
             ("/README.md", "README.md", True), ("/README.md", "docs/README.md", False),
             ("/src/", "src/own/__init__.py", True), ("/src/", "tests/src/x.py", False), ("/src/", "src.py", False),
-            ("docs/agents/*.md", "docs/agents/loop.md", True), ("docs/agents/*.md", "x/docs/agents/loop.md", False),
-            ("docs/agents/*.md", "docs/agents/old/loop.md", False),
+            ("/docs/coding-standards.md", "docs/coding-standards.md", True),
+            ("/docs/coding-standards.md", "x/docs/coding-standards.md", False),
+            ("/.gatekeeper.yml", ".gatekeeper.yml", True), ("/.gatekeeper.yml", "docs/.gatekeeper.yml", False),
+            ("/.agents/loop.md", ".agents/loop.md", True), ("/.agents/loop.md", ".agents/loop.local.md", False),
+            ("/.agents/loop.yml", "x/.agents/loop.yml", False),
             ("README.md", "docs/README.md", True), ("build/", "a/build/x", True), ("build/", "build", False),
         ]:
             with self.subTest(pattern=pattern, name=name):

@@ -40,11 +40,11 @@ def _tests(*names: str) -> tuple[str, ...]:
 
 # The modules that render a project of every template type (they loop over LEAVES), or read every type's files.
 EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_slot", "issue_templates", "loop_switch",
-                    "narrowed_ci", "version_contract", "workflow_policy")
+                    "narrowed_ci", "version_contract", "workflow_policy", "yaml_layout")
 # Besides EVERY_TYPE, the modules that render one type: by its name, or as render()'s and template_repo()'s default.
 BY_TYPE = {
     "software/python": _tests("adopt_merge", "agent_mise_tasks", "cloud_precommit_guards", "compiled_update",
-                              "existing_files", "python_selector", "seeds"),
+                              "existing_files", "python_selector", "seeds", "yaml_layout_e2e", "yaml_layout_migration"),
     "software/node": _tests("agent_mise_tasks", "seeds"),
     "software/java": (),
     "data/dbt": _tests("seeds"),
@@ -104,7 +104,6 @@ SLOW: dict[str, float] = {
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_engineering_workflow_converges_offline_for_claude_and_codex": 10.7,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_every_leaf_lands_through_a_ruleset_requiring_its_own_jobs": 6.7,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_every_leaf_renders_a_hook_config_that_passes_its_own_eof_lint": 11.5,
-    "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_every_leaf_seeds_a_gatekeeper_policy_the_pinned_gatekeeper_loads": 23.2,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_every_pack_script_a_rendered_project_calls_exists_at_the_pinned_pack": 7.5,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_gate_script_is_asked_only_for_the_apple_leaf": 2.7,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_no_template_helper_lands_in_a_render": 6.0,
@@ -148,8 +147,8 @@ SLOW: dict[str, float] = {
     "tests.test_narrowed_ci.NarrowedCiTest.test_a_loop_off_workflow_of_every_template_passes_actionlint_and_zizmor": 6.6,
     "tests.test_narrowed_ci.NarrowedCiTest.test_every_leaf_narrows_a_pr_and_a_push_and_runs_the_full_parts_nightly": 6.0,
     "tests.test_narrowed_ci.NarrowedCiTest.test_loop_check_fails_when_the_narrowed_run_or_the_nightly_failed_or_was_cancelled": 3.9,
-    "tests.test_narrowed_ci.NarrowedCiTest.test_loop_md_says_ci_narrows_and_seeds_a_selector_per_language": 3.4,
-    "tests.test_narrowed_ci.NarrowedCiTest.test_narrowing_is_the_packs_reading_of_loop_md_in_every_spelling": 2.8,
+    "tests.test_narrowed_ci.NarrowedCiTest.test_the_policy_narrows_ci_and_seeds_a_selector_per_language": 3.4,
+    "tests.test_narrowed_ci.NarrowedCiTest.test_narrowing_is_the_packs_reading_of_the_policy_in_every_spelling": 2.8,
     "tests.test_narrowed_ci.NarrowedCiTest.test_the_narrowed_run_replaces_the_parts_and_the_check_waits_for_it": 13.3,
     "tests.test_narrowed_ci.NarrowedCiTest.test_without_the_loop_ci_is_unchanged": 3.4,
     "tests.test_next_tag.CopierFollowsDevTagsTest.test_a_project_pins_a_dev_tag_with_vcs_ref_and_a_plain_update_stays_on_stable": 3.8,
@@ -165,6 +164,19 @@ SLOW: dict[str, float] = {
     "tests.test_seeds.StarterSeedTest.test_each_leafs_starter_code_the_repo_has_is_byte_identical_after_copy_and_after_update": 9.8,
     "tests.test_workflow_policy.WorkflowPolicyTest.test_ghalint_passes_on_a_generated_project_of_every_template": 12.6,
     "tests.test_workflow_policy.WorkflowPolicyTest.test_the_generated_check_fails_on_a_job_without_timeout_minutes": 3.3,
+    # #252's modules, measured on GitHub as the rest: verify-slow of PR #256's CI run 48599456932 (2026-12-10), which ran
+    # the slow tier with --durations 0. The e2e class is one mark, its setUpClass's mise install and agent:sync (about a
+    # minute, on the network) being what makes each of its tests slow; the sum is its tests' own time.
+    "tests.test_yaml_layout.YamlLayoutTest.test_each_type_generates_the_yaml_layout_with_the_loop_on_and_none_of_it_off": 12.4,
+    "tests.test_yaml_layout.YamlLayoutTest.test_nothing_reads_the_old_docs_agents_paths": 7.1,
+    "tests.test_yaml_layout.YamlLayoutTest.test_the_floor_pack_loads_each_seed_with_no_ignored_or_deprecated_line": 48.6,
+    "tests.test_yaml_layout_e2e.YamlLayoutE2ETest": 77.2,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_a_project_that_kept_the_seeds_gets_the_new_seeds": 4.3,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_a_value_that_cant_be_converted_stops_the_update_with_nothing_changed": 13.8,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_old_file_and_its_destination_both_holding_the_projects_content_stop_the_update": 11.0,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_dev_release_converts_every_setting_and_keeps_the_prose": 7.9,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_stable_release_converts_every_setting_and_keeps_the_prose": 7.2,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_updated_project_fails_a_required_check_until_it_re_vendors": 3.7,
 }
 
 

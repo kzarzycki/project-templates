@@ -74,7 +74,7 @@ loop:
   type: bool
   default: "{{ (engineering_loop | default(true)) and include_mise and include_agent_layer and include_engineering_workflow }}"
   when: "{{ include_mise and include_agent_layer and include_engineering_workflow }}"
-  help: Turn the engineering loop on (the docs/agents/ files it reads, its CI check and its mise tasks)?
+  help: Turn the engineering loop on (the .gatekeeper.yml and .agents/ files it reads, its CI check and its mise tasks)?
 
 merge_queue:
   type: bool
@@ -124,7 +124,7 @@ include_example:
 include_ci:
   type: bool
   default: true
-  help: "Add the CI workflow? Turn it off when the merge proof is a local run (loop.md `ci: false`); the repo's own workflows stay as they are."
+  help: "Add the CI workflow? Turn it off when the merge proof is a local run (the gatekeeper's local-ci record); the repo's own workflows stay as they are."
 
 github_repository:
   type: str
@@ -170,6 +170,7 @@ _exclude:
   - "_apm_keep.sh"
   - "_ci_caller.py"
   - "_loop_docs.py"
+  - "_yaml_layout.py"
   - "{% if license == 'none' %}LICENSE{% endif %}"
   - "{% if not include_mise %}mise.toml{% endif %}"
   - "{% if not (include_mise and include_agent_layer) %}apm.yml{% endif %}"
@@ -214,7 +215,11 @@ _skip_if_exists:
   - "/Sources/"
   - "/Tests/"
   - "{% if project_type == 'apple/xcode' %}/{{ gate_script }}{% endif %}"  # the gate script, at the path the repo answered
-  - "docs/agents/*.md"
+  # The loop's seeds (#252): its policy, operational config, prose and domain facts are the project's own.
+  - "/.gatekeeper.yml"
+  - "/.agents/loop.yml"
+  - "/.agents/loop.md"
+  - "/docs/coding-standards.md"
   - ".github/PULL_REQUEST_TEMPLATE.md"  # a repo's own template wins, on copy and update (#176, #184)
 
 # Projects generated before the template stopped setting the pack's version keep their ref across the
@@ -233,6 +238,20 @@ _migrations:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' keep"
     after:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' restore"
+
+  # Every update, before the merge: docs/agents/ becomes .gatekeeper.yml, .agents/loop.yml, .agents/loop.md and
+  # docs/coding-standards.md (#252), since the merge deletes the old files, filled-in seeds included. It stops the update,
+  # changing nothing, where a value can't be converted or an old file and its destination both hold the project's own
+  # content. Copier's own Python runs it, for PyYAML and Jinja2. ponytail: temporary, removed by #253.
+  - command: "'{{ _copier_python }}' '{{ _copier_conf.src_path }}/_yaml_layout.py' convert '{{ _copier_conf.src_path }}'"
+    when: "{{ _stage == 'before' }}"
+  # ...and after it, the project's edits to the cloud setup script land in .agents/scripts/cloud-setup.sh, which the
+  # merge has just rendered.
+  - "'{{ _copier_python }}' '{{ _copier_conf.src_path }}/_yaml_layout.py' finish '{{ _copier_conf.src_path }}'"
+
+  # Every update, after the merge: a pack pin below the floor the rendered files need is raised to it (#252), before the
+  # preset below reads it. The project re-vendors with mise run agent:sync; lint:pack-lock fails until it does.
+  - "bash '{{ _copier_conf.src_path }}/_pack_pin.sh' floor kzarzycki/agent-skills/engineering"
 
   # Every update, after the merge: renovate.json's pack preset follows the pins' release line. A migration and not a
   # task, since copier runs tasks on the fresh render before it puts the project's own apm.yml back.

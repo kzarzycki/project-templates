@@ -20,16 +20,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 # A real pack release the tests that read the pack from GitHub run against. The template sets no version.
 # Renovate can't bump it (it isn't apm.yml); move it with the README's pack notes, one literal tag.
-PACK_REF = "engineering-v0.37.19-dev"
+PACK_REF = "engineering-v0.37.45-dev"
 MISE = shutil.which("mise")
 assert MISE is not None
-
-
-def settings(text: str, heading: str = "Settings") -> dict:
-    """A docs/agents/ file's ```yaml block under `## <heading>` as the pack's approvals.py reads it, with safe_load."""
-    found = re.search(rf"^## {heading}\n.*?^```yaml[ \t]*\n(.*?)^```[ \t]*$", text, re.DOTALL | re.MULTILINE)
-    assert found, f"no ```yaml block under ## {heading}"
-    return yaml.safe_load(found[1])
 
 
 def evaluate(expression: str, github: dict) -> object:
@@ -258,9 +251,9 @@ LEAVES = (
 )
 
 
-# The seeded gatekeeper.md must satisfy this gatekeeper's policy loader: the first line of releases that knows the seed's
-# `issue_lint` section (#237), which gatekeeper-v0.37.21-dev added.
-GATEKEEPER_REF = "gatekeeper-v0.37.24-dev"
+# The seeded .gatekeeper.yml must satisfy this gatekeeper's policy loader: the floor's gatekeeper, the first release that
+# reads .gatekeeper.yml (#252); the template's floor (_pack_pin.sh's FLOOR) is the engineering pack that pins it.
+GATEKEEPER_REF = "gatekeeper-v0.37.45-dev"
 _GATEKEEPER: list[Path] = []
 
 
@@ -422,7 +415,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertIn("grep -q '^\\[tasks.check\\]$' mise.toml", workflow)
         self.assertIn("run: mise run check:all", workflow)
         self.assertIn("run: mise run ci:parts", workflow)
-        self.assertIn("test -f docs/agents/loop.md", workflow)
+        self.assertIn("test -f .gatekeeper.yml", workflow)
+        self.assertIn("test ! -e docs/agents", workflow)
         self.assertIn("test \"$(cat CLAUDE.md)\" = '@AGENTS.md'", workflow)  # #227: the instructions live in AGENTS.md
         self.assertIn("grep -q '^Before any change, read `CLAUDE.local.md` and `AGENTS.local.md`' AGENTS.md", workflow)
         self.assertNotIn("grep -q 'CLAUDE.md' AGENTS.md", workflow)
@@ -1195,7 +1189,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                         self.assertIn("## Engineering loop\n", readme)
                         section = readme.split("## Engineering loop\n", 1)[1].split("\n## ", 1)[0]
                         for words in ("`engineering-loop`", "`Engineering loop: off`", "`CLAUDE.local.md`", "`AGENTS.local.md`",
-                                      "won't load the skill", "`docs/agents/gatekeeper.md`", "`loop.required`", "approvals to merge"):
+                                      "won't load the skill", "`.gatekeeper.yml`", "`loop.required`", "approvals to merge"):
                             self.assertIn(words, section)
                         self.assertLess(readme.index("## Engineering loop"), readme.index("## License"))
                     else:
@@ -1324,23 +1318,25 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     claude = (project / "CLAUDE.md").read_text()
                     (project / "CLAUDE.md").write_text(claude.replace("## Tooling", f"## Ours\n\n{own}\n\n## Tooling", 1))
                     loop_md.write_text(loop_md.read_text().replace(OLD_LOOP_RULE, OLD_LOOP_RULE + " Ours too.", 1))
-                own_loop_md = loop_md.read_text()
                 subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True)
                 commit_project(project, "own")
-                updated = subprocess.run(["copier", "update", "--trust", "--defaults", "--skip-tasks", "--conflict", "inline",
+                subprocess.run(["copier", "update", "--trust", "--defaults", "--skip-tasks", "--conflict", "inline",
                                           "--vcs-ref", "v0.19.0-dev.1"], cwd=project, check=True, capture_output=True, text=True)
-                # the seeds follow (_loop_docs.py): README gains the section once; loop.md loses the old rule unless edited
+                # the seeds follow: README gains the section once (_loop_docs.py); loop.md becomes .agents/loop.md
+                # (_yaml_layout.py), which loses the old rule unless the project edited it
                 readme = (project / "README.md").read_text()
                 self.assertEqual(1, readme.count("## Engineering loop\n"))
                 self.assertLess(readme.index("## Engineering loop\n"), readme.index("## License\n"))
+                self.assertFalse(loop_md.exists())
+                new_loop_md = (project / ".agents/loop.md").read_text()
+                self.assertTrue(new_loop_md.startswith(
+                    "# Loop facts\n\nThe `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on."))
+                self.assertNotIn(LOOP_LINE_MARK, new_loop_md)
                 if edited:
-                    self.assertEqual(own_loop_md, loop_md.read_text(), "a project-edited rule stays")
-                    self.assertIn("loop.md's loop rule is the project's own wording", updated.stdout + updated.stderr)
+                    self.assertIn(" Ours too.", new_loop_md, "a project-edited rule stays")
+                    self.assertIn("## From docs/agents/loop.md", new_loop_md)
                 else:
-                    self.assertNotIn(OLD_LOOP_RULE, loop_md.read_text())
-                    self.assertNotIn(LOOP_LINE_MARK, loop_md.read_text())
-                    self.assertTrue(loop_md.read_text().startswith(
-                        "# Loop facts\n\nThe `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on."))
+                    self.assertNotIn(OLD_LOOP_RULE, new_loop_md)
                 unmerged = subprocess.run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=project,
                                           capture_output=True, text=True, check=True).stdout
                 agents = (project / "AGENTS.md").read_text()
@@ -1463,21 +1459,25 @@ class AgentLayerGenerationTest(unittest.TestCase):
                  "pass_filenames": False, "always_run": True, "stages": ["pre-push"]},
                 hooks[name],
             )
-        loop_seed = (project / "docs/agents/loop.md").read_text()
-        approvals_seed = (project / "docs/agents/gatekeeper.md").read_text()  # the policy moved out of loop.md
+        loop_seed = (project / ".agents/loop.md").read_text()
+        approvals_seed = (project / ".gatekeeper.yml").read_text()  # the policy, pure YAML (#252)
         self.assertNotIn("Settings", loop_seed)
         self.assertIn("Only people approve", loop_seed)
-        # The seed's policy as the pack reads it: the verifier judges risk, CI, CODEOWNERS and loop.md stay the owner's.
-        # Only the old line form is gone; the alternatives are documented, not switched on.
+        self.assertNotIn("docs/agents", loop_seed + approvals_seed)
+        # The seed's policy as the pack reads it: the verifier judges risk, CI, CODEOWNERS and the loop's files stay the
+        # owner's. The alternatives are documented, not switched on.
+        policy = yaml.safe_load(approvals_seed)
+        tracker = policy.pop("tracker")
         self.assertEqual(
             {
                 "spec": {"auto": ["bug", "follow-up", "sub-issue"]},
+                "checks": {"gate": "mise run check:all", "affected": "mise run test:affected"},
                 "issue_lint": {"mode": "warn"},  # #237: the issue linter reports and blocks nothing until a repo enforces it
-                "risk": {"verifier": True, "paths": [".github/**", "CODEOWNERS", "docs/agents/gatekeeper.md", "docs/agents/loop.md"]},
+                "risk": {"verifier": True, "paths": [".github/**", "CODEOWNERS", ".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md"]},
                 "land": None,  # no merge queue: the batch keys stay at their defaults
                 "select": {"unkeyed": []},
             },
-            settings(approvals_seed, "Policy"),
+            policy,
         )
         self.assertNotRegex(approvals_seed, re.compile(r"^[ \t]*[-*] +(?:spec|plan|merge|risk|bot|signoff):", re.MULTILINE))
         # Uncommented, the seed's bot entry is the pack's updater named by its branch, over the routine group's files.
@@ -1494,12 +1494,12 @@ class AgentLayerGenerationTest(unittest.TestCase):
             self.assertIn(line, loop_seed)
         # board maps each loop column to the board column of its own name, as the pack's board.py reads it.
         loop_columns = ["Intent", "Needs owner", "Ready", "Build", "Verify", "Sign-off", "Done"]
-        tracker = settings((project / "docs/agents/issue-tracker.md").read_text())
         self.assertEqual({column: column for column in loop_columns}, tracker["board"])
         self.assertEqual(["components", "board"], list(tracker))  # categories, labels and renames are commented out
+        self.assertIsNone(yaml.safe_load((project / ".agents/loop.yml").read_text()))  # every operational key commented
         for name, headings in (
             (
-                "loop.md",
+                ".agents/loop.md",
                 (
                     "Owner",
                     "Proof on a branch",
@@ -1510,27 +1510,20 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     "Worktree",
                     "Ledger",
                     "Verifier checklist",
+                    "Never on GitHub",
                 ),
             ),
-            (
-                "issue-tracker.md",
-                ("Settings", "Never on GitHub"),
-            ),
-            ("coding-standards.md", ("Domain facts",)),
-            ("gatekeeper.md", ("Policy",)),
+            ("docs/coding-standards.md", ("Domain facts",)),
         ):
-            text = (project / "docs/agents" / name).read_text()
+            text = (project / name).read_text()
             self.assertNotIn("Landing exceptions", text)
-            if name == "issue-tracker.md":
-                self.assertTrue(
-                    text.startswith("Tracker: GitHub (github-tracker's github.md)\n")  # the pack's tracker skill
-                )
             self.assertEqual(
                 [f"## {heading}" for heading in headings],
                 re.findall(r"^## .*", text, re.MULTILINE),
             )
         self.assertTrue((project / "AGENTS.md").read_text().splitlines()[2].startswith(LOOP_LINE_MARK))
-        self.assertNotIn(LOOP_LINE_MARK, (project / "docs/agents/loop.md").read_text())
+        self.assertNotIn(LOOP_LINE_MARK, (project / ".agents/loop.md").read_text())
+        self.assertFalse((project / "docs/agents").exists())
         self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
 
     def test_every_leaf_lands_through_a_ruleset_requiring_its_own_jobs(self) -> None:
@@ -1605,11 +1598,11 @@ class AgentLayerGenerationTest(unittest.TestCase):
                                  yaml.safe_load((project / ".github/check-paths.yml").read_text()))
 
                 # The tracker's components as the pack's labels.py reads them: each an `area:` label with its text.
-                tracker = settings((project / "docs/agents/issue-tracker.md").read_text())
-                components = tracker["components"]
+                policy = yaml.safe_load((project / ".gatekeeper.yml").read_text())
+                components = policy["tracker"]["components"]
                 self.assertGreater(len(components), 2)  # the leaf's own parts, then tooling and docs
                 self.assertEqual([], [name for name, text in components.items() if not name.startswith("area:") or not text])
-                self.assertIs(True, settings((project / "docs/agents/gatekeeper.md").read_text(), "Policy")["risk"]["verifier"])
+                self.assertIs(True, policy["risk"]["verifier"])
 
                 # Every step that runs a command runs a mise task: the task is the check's one definition.
                 for workflow in (project / ".github/workflows").glob("*.yml"):
@@ -1831,7 +1824,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
                 tasks = mise_config(project)["tasks"]
                 self.assertFalse((project / "docs/agents").exists())
-                self.assertEqual(set(), {"loop:approvals", "loop:land", "ci:approvals", "setup:github"} & set(tasks))
+                for name in (".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md", "docs/coding-standards.md"):
+                    self.assertFalse((project / name).exists(), name)
+                self.assertEqual(set(), {"loop:approvals", "loop:land", "ci:approvals", "setup:github", "lint:loop-config"} & set(tasks))
                 self.assertFalse((project / ".github/workflows/approvals.yml").exists())
                 self.assertFalse((project / ".github/workflows/gate.yml").exists())
                 self.assertFalse((project / ".github/rulesets").exists())
@@ -1853,8 +1848,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
         ruleset = json.loads((project / ".github/rulesets/loop-merge-queue.json").read_text())
         [checks] = [rule["parameters"] for rule in ruleset["rules"] if rule["type"] == "required_status_checks"]
         self.assertEqual([{"context": "loop:approvals"}], checks["required_status_checks"])
-        # The pack's approvals.py reads `ci: false` as no CI and then wants its local-ci record.
-        self.assertEqual({"ci": False}, settings((project / "docs/agents/gatekeeper.md").read_text(), "Policy")["loop"])
+        # No `loop.ci`: the pack has none (#242), and with no CI the merge proof is local-ci's record.
+        self.assertNotIn("loop", yaml.safe_load((project / ".gatekeeper.yml").read_text()))
 
         # The approvals workflow reruns on local-ci's record, a PR comment, instead of on CI's completion.
         text = (project / ".github/workflows/approvals.yml").read_text()
@@ -1930,11 +1925,16 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 if project_type == "software/python":
                     self.assertIn(("gatekeeper", "gatekeeper.py"), found)  # the scan sees the gate's calls
 
-    def test_regeneration_keeps_filled_docs_agents_files(self) -> None:
+    def test_regeneration_keeps_the_filled_loop_seeds(self) -> None:
         project = render()
-        filled = "Tracker: GitHub\n\n## Components\n\n- `api`: the service.\n"
-        for name in ("loop.md", "issue-tracker.md", "coding-standards.md", "gatekeeper.md"):
-            (project / "docs/agents" / name).write_text(filled)
+        filled = {
+            ".gatekeeper.yml": "spec:\n  auto: true\n",
+            ".agents/loop.yml": "backend: omnigent\n",
+            ".agents/loop.md": "# Loop facts\n\n## Owner\n\n@someone\n",
+            "docs/coding-standards.md": "# Coding standards\n\n- Money is integer cents.\n",
+        }
+        for name, text in filled.items():
+            (project / name).write_text(text)
 
         subprocess.run(
             ["copier", "copy", "--trust", "--defaults", "--skip-tasks", "--overwrite",
@@ -1943,41 +1943,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
             check=True, capture_output=True, text=True,
         )
 
-        for name in ("loop.md", "issue-tracker.md", "coding-standards.md", "gatekeeper.md"):
-            self.assertEqual(filled, (project / "docs/agents" / name).read_text())
-
-    def test_every_leaf_seeds_a_gatekeeper_policy_the_pinned_gatekeeper_loads(self) -> None:
-        for project_type, answers in LEAVES:
-            for extra in ({}, {"merge_queue": True}, {"include_ci": False}):
-                with self.subTest(project_type=project_type, **answers, **extra):
-                    project = render(project_type, **answers, **extra)
-                    policy = (project / "docs/agents/gatekeeper.md").read_text()
-                    loop = (project / "docs/agents/loop.md").read_text()
-                    self.assertEqual(["## Policy"], re.findall(r"^## .*", policy, re.MULTILINE))
-                    self.assertNotRegex(loop, r"^## Settings", "the policy lives in gatekeeper.md")
-                    self.assertNotIn("§ Settings", loop)
-                    block = settings(policy, "Policy")
-                    self.assertEqual({"unkeyed": []}, block["select"])  # no step of the seeded gate reads outside the tree
-                    self.assertIn("never reused", policy)  # the empty list says what belongs in it
-                    # `land` follows the merge-queue answer; the batch keys stay at their defaults, named in a comment.
-                    self.assertEqual({"queue": "github"} if extra.get("merge_queue") else None, block["land"])
-                    self.assertIn("batch_wait_seconds", policy)
-                    self.assertEqual({"ci": False} if extra.get("include_ci") is False else None, block.get("loop"))
-                    self.assertEqual({"spec", "issue_lint", "risk", "land", "select"} | ({"loop"} if "loop" in block else set()), set(block))
-                    # the pinned gatekeeper's own loader: no refusal, and no deprecation but `ci: false`'s
-                    stderr = self.load_policy(project)
-                    self.assertEqual([] if extra.get("include_ci") is not False else ["ignored: gatekeeper.md's `loop.ci` is gone (#654): land merges every landable PR as one batch and runs no gate of its own: remove it"], stderr)
-
-    def load_policy(self, project: Path) -> list[str]:
-        """The stderr lines of gatekeeper.py (GATEKEEPER_REF's) choosing and reading the project's policy, as approvals.py does."""
-        scripts = gatekeeper_scripts()
-        code = (
-            "import sys; sys.path.insert(0, sys.argv[1]); import gatekeeper as g, pathlib; p = pathlib.Path(sys.argv[2]) / 'docs/agents'\n"
-            "g.settings(g.chosen((p / 'loop.md').read_text(), (p / 'gatekeeper.md').read_text()))"
-        )
-        result = subprocess.run([sys.executable, "-c", code, str(scripts), str(project)], capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stderr)
-        return result.stderr.splitlines()
+        for name, text in filled.items():
+            self.assertEqual(text, (project / name).read_text(), name)
 
     def test_content_leaf_gate_is_only_mise_run_check(self) -> None:
         project = render("authoring/content")
@@ -2566,7 +2533,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         project = scratch / "project"
         generate_project(template, project)
         # The project pins the pack (the setup step, or its owner) and moves to the next line.
-        pin_pack(project, "engineering-v0.35.12")
+        pin_pack(project, "engineering-v0.38.0")  # above the template's floor, which an update would raise it to
         renovate = project / "renovate.json"
         stable = '"github>kzarzycki/agent-skills//renovate/stable"'
         self.assertIn(stable, renovate.read_text())
@@ -2580,7 +2547,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         update_project(project)
 
         manifest = (project / "apm.yml").read_text()
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.35.12"}],
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.0"}],
                          yaml.safe_load(manifest)["dependencies"]["apm"])
         self.assertIn("(a template change)", manifest)
         config = json.loads(renovate.read_text())
@@ -2593,16 +2560,16 @@ class PackVersionOwnershipTest(unittest.TestCase):
         scratch = self.scratch()
         # Today's template: the hidden answer, written into apm.yml, and the regex in renovate.json.
         before = template_repo(scratch, "template", "v0.14.2", {
-            "copier.yml": ("_exclude:\n", 'engineering_capability_ref:\n  type: str\n  when: false\n  default: "engineering-v0.35.10"\n\n_exclude:\n'),
+            "copier.yml": ("_exclude:\n", 'engineering_capability_ref:\n  type: str\n  when: false\n  default: "engineering-v0.38.0"\n\n_exclude:\n'),
             "templates/_base/_apm_yml.part": ("  apm:\n\n    - {{ engineering_capability_source }}\n\n{% else %}", "  apm:\n{% if engineering_capability_ref %}\n    - git: {{ engineering_capability_source }}\n      ref: {{ engineering_capability_ref }}\n{% else %}\n    - {{ engineering_capability_source }}\n{% endif %}\n{% else %}"),
         })
         project = scratch / "project"
         generate_project(before, project)
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.35.10"}],
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.0"}],
                          yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
-        # Renovate has moved it since, and the project added a key of its own.
+        # Renovate has moved it since (above the template's floor), and the project added a key of its own.
         manifest = project / "apm.yml"
-        manifest.write_text(manifest.read_text().replace("engineering-v0.35.10", "engineering-v0.35.12").replace("mcp: []", "mcp: []\n# project note"))
+        manifest.write_text(manifest.read_text().replace("engineering-v0.38.0", "engineering-v0.38.2").replace("mcp: []", "mcp: []\n# project note"))
         commit_project(project, "renovate bump")
 
         # The template as it is now, one release later.
@@ -2614,7 +2581,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         update_project(project)
 
         text = manifest.read_text()
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.35.12"}],
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.2"}],
                          yaml.safe_load(text)["dependencies"]["apm"])
         self.assertIn("# project note", text)
         self.assertNotIn("<<<<<<<", text)
@@ -2641,31 +2608,71 @@ class PackVersionOwnershipTest(unittest.TestCase):
         env = {**os.environ, "GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}
         return subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "first"], cwd=project, env=env, capture_output=True, text=True)
 
-    def test_setup_pins_the_newest_stable_release_tag_once(self) -> None:
+    def test_setup_pins_the_newest_stable_release_tag_at_or_above_the_floor_once(self) -> None:
         scratch = self.scratch()
-        remote = self.pack_remote(scratch, ("engineering-v0.9.1", "engineering-v0.10.0", "engineering-v0.11.0-next", "gatekeeper-v9.0.0", "engineering-v0.2.0"))
+        remote = self.pack_remote(scratch, ("engineering-v0.9.1", "engineering-v0.38.0", "engineering-v0.38.1", "engineering-v0.39.0-next",
+                                            "engineering-v0.39.0-dev", "gatekeeper-v9.0.0", "engineering-v0.2.0"))
         project = render(include_mise=True, include_agent_layer=True)
 
         result = self.run_first_pin(project, scratch, f"file://{remote}")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.10.0"}],
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.1"}],
                          yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
         # A later release is the project's (Renovate's) to take: a second run leaves the pin where it is.
-        subprocess.run(["git", "tag", "engineering-v0.12.0"], cwd=remote, check=True)
+        subprocess.run(["git", "tag", "engineering-v0.40.0"], cwd=remote, check=True)
         self.assertEqual(0, self.run_first_pin(project, scratch, f"file://{remote}").returncode)
-        self.assertIn("ref: engineering-v0.10.0", (project / "apm.yml").read_text())
+        self.assertIn("ref: engineering-v0.38.1", (project / "apm.yml").read_text())
 
-    def test_setup_offline_leaves_the_pack_ref_less_and_says_how_to_pin_it(self) -> None:
+    def test_setup_pins_the_floor_when_no_stable_release_reaches_it(self) -> None:
+        scratch = self.scratch()
+        # every stable release predates the floor (0.37.45-dev); a newer -dev tag is no stable release
+        remote = self.pack_remote(scratch, ("engineering-v0.37.44", "engineering-v0.10.0", "engineering-v0.37.50-dev"))
+        project = render(include_mise=True, include_agent_layer=True)
+
+        result = self.run_first_pin(project, scratch, f"file://{remote}")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}],
+                         yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
+
+    def test_an_update_raises_a_release_pin_below_the_floor_and_leaves_any_other_ref(self) -> None:
+        project = render(include_mise=True, include_agent_layer=True)
+        manifest = project / "apm.yml"
+        refless = manifest.read_text()
+        for ref, expected in (
+            ("engineering-v0.37.19-dev", PACK_REF),
+            ("engineering-v0.36.0", PACK_REF),
+            ("engineering-v0.37.44", PACK_REF),
+            (PACK_REF, PACK_REF),
+            ("engineering-v0.37.45", "engineering-v0.37.45"),  # the stable release of the floor's version is newer
+            ("engineering-v0.38.0-next", "engineering-v0.38.0-next"),
+            ("main", "main"),  # a branch or a commit is the project's choice
+        ):
+            with self.subTest(ref=ref):
+                manifest.write_text(refless)
+                pin_pack(project, ref)
+                result = subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "floor", "kzarzycki/agent-skills/engineering"],
+                                        cwd=project, capture_output=True, text=True)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": expected}],
+                                 yaml.safe_load(manifest.read_text())["dependencies"]["apm"])
+                self.assertEqual(ref != expected, "raised to it" in result.stdout, result.stdout)
+        manifest.write_text(refless)
+        self.assertEqual(0, subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "floor", "kzarzycki/agent-skills/engineering"],
+                                           cwd=project, capture_output=True).returncode)
+        self.assertEqual(refless, manifest.read_text())  # a ref-less line installs the default branch: left alone
+
+    def test_setup_offline_pins_the_floor_and_says_so(self) -> None:
         scratch = self.scratch()
         project = render(include_mise=True, include_agent_layer=True)
-        before = (project / "apm.yml").read_text()
 
         result = self.run_first_pin(project, scratch, f"file://{scratch}/missing")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(before, (project / "apm.yml").read_text())
-        self.assertIn("add 'ref: engineering-vX.Y.Z'", result.stderr)
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}],
+                         yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
+        self.assertIn("pinning the floor release", result.stderr)
 
     def test_a_next_pin_moves_renovate_to_the_packs_next_preset_and_a_stable_pin_leaves_the_line_alone(self) -> None:
         # #187: the stable preset's pattern matches no `-next` ref, so a -next pin under it never gets a bump.
@@ -2737,7 +2744,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         template = template_repo(scratch, "template", "v0.6.0")
         project = scratch / "project"
         generate_project(template, project)
-        pin_pack(project, "engineering-v0.36.6-next")
+        pin_pack(project, "engineering-v0.38.6-next")  # above the floor, which an update would raise it to
         commit_project(project, "pin the next line")
         retag_template(template, "v0.7.0", {"templates/_base/_renovate.json.jinja": ('"timezone": "UTC"', '"timezone": "Europe/Warsaw"')})
         update_project(project)
@@ -2746,7 +2753,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertIn("github>kzarzycki/agent-skills//renovate/next", config["extends"])
         self.assertNotIn("github>kzarzycki/agent-skills//renovate/stable", config["extends"])
         self.assertEqual("Europe/Warsaw", config["timezone"])  # the template's change arrived too
-        self.assertIn("ref: engineering-v0.36.6-next", (project / "apm.yml").read_text())
+        self.assertIn("ref: engineering-v0.38.6-next", (project / "apm.yml").read_text())
 
     def test_post_gen_follows_the_pins_preset_on_copy(self) -> None:
         lines = (ROOT / "_post_gen.sh").read_text().splitlines()
@@ -2761,10 +2768,9 @@ class PackVersionOwnershipTest(unittest.TestCase):
 
 
 class LoopDocsMigrationTest(unittest.TestCase):
-    """_loop_docs.py, the update's migration that brings the two seeds README.md and docs/agents/loop.md to the loop (#227)."""
+    """_loop_docs.py, the update's migration that brings the seed README.md to the loop (#227, #252)."""
 
     SECTION = (ROOT / "templates/_loop/_readme_section.md.jinja").read_text().removeprefix("{% if loop %}").removesuffix("{% endif %}")
-    OPENING = "The `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on. Its project facts are in `docs/agents/`.\n"
 
     def run_it(self, project: Path, loop: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(ROOT / "_loop_docs.py"), str(ROOT), loop], cwd=project, capture_output=True, text=True, check=False)
@@ -2792,31 +2798,29 @@ class LoopDocsMigrationTest(unittest.TestCase):
             (project / "docs/agents/loop.md").write_text(loop_md)
         return project
 
-    def old_loop_md(self, key: str) -> str:
-        return (f"# Loop facts\n\nEvery change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions "
-                f"say `Engineering loop: off` and `docs/agents/gatekeeper.md` sets `{key}` under `loop`. Its project facts are in "
-                "`docs/agents/`.\n\nThe `engineering-loop` skill reads this file at every step but the gate.\nReplace each prompt.\n\n## Owner\n\nada\n")
-
-    def test_the_section_is_the_partials_text_and_the_opening_the_seeds(self) -> None:
+    def test_the_section_is_the_partials_text(self) -> None:
         self.assertTrue(self.SECTION.startswith("## Engineering loop\n\n") and self.SECTION.endswith("merge.\n\n"), self.SECTION)
-        self.assertIn(self.OPENING, (render() / "docs/agents/loop.md").read_text())
+        self.assertIn("`.gatekeeper.yml`", self.SECTION)
 
-    def test_both_released_wordings_of_the_old_rule_give_way_to_the_opening_and_nothing_else_changes(self) -> None:
-        for key in ("opt_out: true", "required: false"):
-            with self.subTest(key=key):
-                project = self.project(loop_md=self.old_loop_md(key))
+    def test_a_released_section_gives_way_to_the_current_one_and_a_reworded_one_stays(self) -> None:
+        old = self.SECTION.replace("`.gatekeeper.yml`", "`docs/agents/gatekeeper.md`")
+        self.assertNotEqual(old, self.SECTION)
+        for readme, expected in (
+            (f"# own\n\n{old}## License\n\nMIT\n", f"# own\n\n{self.SECTION}## License\n\nMIT\n"),
+            (f"# own\n\n{old[:-1]}", f"# own\n\n{self.SECTION[:-1]}"),  # the section ends the file
+            (f"# own\n\n{old}".replace("\n", "\r\n"), f"# own\n\n{self.SECTION}".replace("\n", "\r\n")),
+        ):
+            with self.subTest(readme=readme):
+                project = self.project(readme=readme, agents=f"# own\n\n{self.LINE}\n")
+                (project / "README.md").write_bytes(readme.encode())
                 for _ in range(2):  # idempotent
-                    self.assertEqual(0, self.run_it(project, "true").returncode)
-                    self.assertEqual(f"# Loop facts\n\n{self.OPENING}Replace each prompt.\n\n## Owner\n\nada\n",
-                                     (project / "docs/agents/loop.md").read_text())
-
-    def test_an_edited_rule_stays_and_the_script_says_so(self) -> None:
-        edited = self.old_loop_md("required: false").replace("Its project facts", "Our facts", 1)
-        project = self.project(loop_md=edited)
-        result = self.run_it(project, "true")
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(edited, (project / "docs/agents/loop.md").read_text())
-        self.assertIn("project's own wording: left as it is", result.stdout)
+                    result = self.run_it(project, "true")
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual(expected.encode(), (project / "README.md").read_bytes())
+        reworded = f"# own\n\n{old.replace('your PR still needs', 'our PRs need')}"
+        project = self.project(readme=reworded, agents=f"# own\n\n{self.LINE}\n")
+        self.assertEqual(0, self.run_it(project, "true").returncode)
+        self.assertEqual(reworded, (project / "README.md").read_text())
 
     def test_loop_on_adds_the_section_before_license_once(self) -> None:
         readme = "# own\n\nIntro.\n\n## Setup\n\nRun it.\n\n## License\n\nMIT\n"
@@ -2906,12 +2910,6 @@ class LoopDocsMigrationTest(unittest.TestCase):
                 commit_project(project, "loop on")
                 self.assertEqual(0, self.run_it(project, "false").returncode)
                 self.assertEqual(readme.encode(), (project / "README.md").read_bytes())
-        loop_md = self.old_loop_md("required: false").replace("\n", "\r\n")
-        project = self.project(loop_md="x")
-        (project / "docs/agents/loop.md").write_bytes(loop_md.encode())
-        self.assertEqual(0, self.run_it(project, "true").returncode)
-        expected = f"# Loop facts\n\n{self.OPENING}Replace each prompt.\n\n## Owner\n\nada\n".replace("\n", "\r\n")
-        self.assertEqual(expected.encode(), (project / "docs/agents/loop.md").read_bytes())
 
     def readme_after(self, readme: str, loop: str) -> tuple[str, str]:
         project = self.project()
@@ -2942,25 +2940,6 @@ class LoopDocsMigrationTest(unittest.TestCase):
         self.assertEqual(unclosed + "\n" + self.SECTION[:-1], after)
         quoted = "# Project\n\n## Example\n\n```markdown\n" + self.SECTION + "## License\n\nMIT\n```\n"
         self.assertEqual(quoted, self.readme_after(quoted, "false")[0])
-
-    def test_loop_md_replaces_only_its_opening_paragraph(self) -> None:
-        # F6: a quote of the old rule elsewhere (fenced code, a later section) is the project's text
-        old = self.old_loop_md("required: false")
-        quote = "\n## Historical wording\n\n```markdown\n" + old.split("# Loop facts\n\n", 1)[1].split("Replace each prompt.", 1)[0] + "```\n"
-        edited = old.replace("Its project facts", "Our facts", 1) + quote
-        project = self.project(loop_md=edited)
-        result = self.run_it(project, "true")
-        self.assertEqual(edited, (project / "docs/agents/loop.md").read_text())
-        self.assertIn("project's own wording: left as it is", result.stdout)
-        project = self.project(loop_md=old + quote)
-        self.assertEqual(0, self.run_it(project, "true").returncode)
-        self.assertEqual(f"# Loop facts\n\n{self.OPENING}Replace each prompt.\n\n## Owner\n\nada\n" + quote,
-                         (project / "docs/agents/loop.md").read_text())
-        later = "# Loop facts\n\nOur own opening.\n\n## Notes\n\n" + old.split("# Loop facts\n\n", 1)[1]
-        project = self.project(loop_md=later)
-        result = self.run_it(project, "true")
-        self.assertEqual(later, (project / "docs/agents/loop.md").read_text())
-        self.assertEqual("", result.stdout, "a rule outside the opening is not reported as the opening")
 
     def test_setext_headings_count(self) -> None:
         # F7: an underlined Engineering loop heading is the project's section; an underlined License heading bounds it

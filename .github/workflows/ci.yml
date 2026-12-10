@@ -225,10 +225,12 @@ jobs:
           test ! -e .github/workflows/gate.yml
           grep -Eq '^ *(- )?(repo: [^l]|rev:)' .pre-commit-config.yaml && exit 1
           python3 -m json.tool .github/rulesets/loop-merge-queue.json >/dev/null
-          test -f docs/agents/loop.md
-          test -f docs/agents/issue-tracker.md
-          test -f docs/agents/coding-standards.md
-          grep -q 'engineering-loop' docs/agents/loop.md
+          test -f .gatekeeper.yml
+          test -f .agents/loop.yml
+          test -f .agents/loop.md
+          test -f docs/coding-standards.md
+          test ! -e docs/agents
+          grep -q 'engineering-loop' .agents/loop.md
           test -f .github/workflows/loop-ci.yml
           grep -q 'loop-check' .github/rulesets/loop-merge-queue.json
       - name: Run every check the generated CI runs

@@ -1,7 +1,7 @@
 # Loop facts
 
-The `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on. Its project facts are in `docs/agents/`.
-Replace each prompt with this project's fact; keep the headings. The policy is in `gatekeeper.md`.
+The `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on. No script reads a setting here: the policy is `.gatekeeper.yml` and the loop's operational config `.agents/loop.yml`.
+Replace each prompt with this project's fact; keep the headings.
 
 ## Owner
 
@@ -22,7 +22,7 @@ recomputation or an invariant.
 
 ## Approvals
 
-Only people approve; the rest is the standing policy in `docs/agents/gatekeeper.md`, which
+Only people approve; the rest is the standing policy in `.gatekeeper.yml`, which
 `mise run loop:approvals` evaluates. `spec.auto` with `bug`, `follow-up` and
 `sub-issue` approves the spec of a bug, a `Found while #<n>` follow-up, or a writer's sub-issue of an epic the
 owner approved; any other spec waits for the owner. A PR lands on its gates
@@ -35,17 +35,18 @@ The seed's `risk` rule lets the verifier judge every change and keeps a few
 paths the owner's whatever it says. `verifier: true` holds when the verifier's
 newest pass on the head says anything but `Risk: low`, so the owner sees only
 what no check can settle. The paths hold on their own: CI's workflows and
-rulesets under `.github/`, `CODEOWNERS`, and this file, since each decides what
-the gates require and who approves. `risk` also takes `labels` (such as
-`size:XL` or `area:<name>`, one per line) and `always: true`, which holds every
-merge for the owner. `cap: <n>` under `loop` changes the verifier's pass cap
-from the skill's default, and a `plan` section with `labels` asks for the
-owner's approval of a matching plan. Required reviews go in branch protection,
-which the loop obeys. The template ships no `CODEOWNERS`: GitHub would ask its
-owners to review every PR the loop opens. Keep paths to a team with a push
-ruleset instead, and ask someone for a review by name when it needs one.
+rulesets under `.github/`, `CODEOWNERS`, `.gatekeeper.yml` and the loop's
+`.agents/loop.yml` and this file, since each decides what the gates require and
+who approves. `risk` also takes `labels` (such as `size:XL` or `area:<name>`,
+one per line) and `always: true`, which holds every merge for the owner.
+`cap: <n>` under `loop` changes the verifier's pass cap from the skill's
+default, and a `plan` section with `labels` asks for the owner's approval of a
+matching plan. Required reviews go in branch protection, which the loop obeys.
+The template ships no `CODEOWNERS`: GitHub would ask its owners to review every
+PR the loop opens. Keep paths to a team with a push ruleset instead, and ask
+someone for a review by name when it needs one.
 
-Three settings the seed leaves out of gatekeeper.md change this. `auto: true` under `spec`, in place of
+Three settings the seed leaves out of `.gatekeeper.yml` change this. `auto: true` under `spec`, in place of
 the list, approves every spec by policy, epics included, except
 one the `risk` rule matches or one opened by an account without write access,
 which waits for the owner; the rule then holds the spec instead of the merge,
@@ -60,33 +61,31 @@ passes `loop:approvals`, its author merges it, and no risk rule holds it.
 Renovate (`mise run deps:renovate`) labels `verify` the updates an agent
 reviews: the template, the agent packages and every major. Its routine group
 runs on the developer's token, so its PRs are the developer's and a verifier
-reviews them too. The commented `bot.renovate` entry in gatekeeper.md exempts them
+reviews them too. The commented `bot.renovate` entry in `.gatekeeper.yml` exempts them
 instead: it names Renovate by its `renovate/` branch, and holds only when every
 commit is the developer's (`deps:renovate` sets Renovate's git author to
 your git identity) and every file matches its `paths`. The `risk` rule still holds a match on its own paths, so
 a workflow update keeps waiting for the owner until `.github/**` narrows to
 what it means to keep, such as `.github/rulesets/**`.
 {% if not include_ci %}
-`ci: false` says this project has no CI: the merge proof is the local check
+This project has no CI: the merge proof is the record the local check
 `uv run .agents/skills/gatekeeper/scripts/gatekeeper.py record checks <pr>`
-records on the head. A check that reads environment variables names them in
-`local_ci_env`, one per line.
+pushes for the head, a run of `checks.gate`. A check that reads environment
+variables names them in `local_ci_env` under `loop`, one per line.
 {% endif %}
 {% if include_ci %}
 {% set seeded = project_type in ['software/python', 'software/node', 'software/java', 'ai/mcp'] %}
-CI narrows a pull request's and a push to the default branch's check when this file has an
-`Affected tests: <command>` line: the `affected` job runs `approvals.py affected-tests`
+CI narrows a pull request's and a push to the default branch's check when `.gatekeeper.yml` sets
+`checks.affected`: the `affected` job runs `approvals.py affected-tests`
 in place of the check: parts, and a nightly run of the full parts opens an issue naming
-the merges since the last green when it ends red. {% if seeded %}This seed's line names `test:affected`, which
+the merges since the last green when it ends red. {% if seeded %}The seed's command is `test:affected`, which
 runs the whole-repo lints, then the tests the change affects against `GATE_BASE`{% if project_type == 'software/node' or (project_type == 'ai/mcp' and language == 'node') %}
 (vitest `--changed`){% elif project_type == 'software/python' or project_type == 'ai/mcp' %}
 (`scripts/affected_tests.py`, whose docstring has its rules){% else %}; this language has no base-relative selector, so it runs
 the whole unit suite until the pack's selector (kzarzycki/agent-skills#2217) replaces it{% endif %}.
-{% else %}Write your selector's command there; this project has no seeded line. {% endif %}The line `Gate: full` returns every gate to the
-full check, so a project with a weak selector can keep it while the selector is fixed.
-{% if seeded %}
-Affected tests: mise run test:affected
-{% endif %}{% endif %}
+{% else %}Set your selector's command there; this project's seed sets none. {% endif %}Without `checks.affected` every gate
+runs the full check, so a project with a weak selector can comment it out while the selector is fixed.
+{% endif %}
 ## Risk criteria
 
 Optional. What makes a change risky here beyond the `risk` rule, in words,
@@ -109,3 +108,9 @@ The path of the file that lists known limitations, one line each.
 ## Verifier checklist
 
 The path of any checks the verifier runs beyond the gate, or "None".
+
+## Never on GitHub
+
+What must never appear in an issue, comment, commit message or PR, such as
+customer data, credentials or private figures, and what to write instead.
+"None" is an answer.

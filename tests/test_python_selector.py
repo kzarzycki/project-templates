@@ -111,7 +111,8 @@ def rules(root: Path, scripts: Path = SELECTOR.parent) -> dict:
 
 
 def policy(select_block: str) -> str:
-    return f"# Gatekeeper policy\n\n## Policy\n\n```yaml\nselect:\n{select_block}```\n"
+    """.gatekeeper.yml, pure YAML, whose top-level `select:` section holds `select_block` beside the policy's others."""
+    return f"# The gatekeeper's policy\n\nchecks:\n  gate: mise run check:all\n\nselect:\n{select_block}"
 
 
 class Issue3224Test(unittest.TestCase):
@@ -241,7 +242,7 @@ class SelectionTest(unittest.TestCase):
         git(root, "commit", "--no-verify", "-qam", "build: bump pyyaml")
         base = git(root, "rev-parse", "HEAD~1")
         self.assertEqual({"tests/test_yaml.py"}, selected(root, base, GATE_IN_QUEUE="1"))
-        write(root, {"docs/agents/gatekeeper.md": policy("  build_inputs_in_queue: full\n")})
+        write(root, {".gatekeeper.yml": policy("  build_inputs_in_queue: full\n")})
         git(root, "add", "-A")
         git(root, "commit", "--no-verify", "-qm", "docs: queue runs the whole suite")
         self.assertEqual({"tests"}, selected(root, base, GATE_IN_QUEUE="1"))
@@ -266,7 +267,7 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual({"tests/test_yaml.py"}, selected(root, change(root, "src/app/GUIDE.md")))
 
     def test_an_anchored_non_product_glob_matches_the_top_level_only(self) -> None:
-        root = repo({**self.SUITE, "docs/agents/gatekeeper.md": policy("  non_product:\n    - /*.txt\n")})
+        root = repo({**self.SUITE, ".gatekeeper.yml": policy("  non_product:\n    - /*.txt\n")})
         done = select(root, change(root, "NOTES.txt"))
         self.assertEqual((0, ""), (done.returncode, done.stdout), done.stderr)
         self.assertIn("0 selected: non-product", done.stderr)
@@ -318,9 +319,9 @@ class RulesTest(unittest.TestCase):
         root = repo({"pyproject.toml": "[project]\nname = 'x'\n"})
         self.assertEqual(["."], rules(root)["roots"])
 
-    def test_gatekeeper_md_and_pyproject_set_the_rules(self) -> None:
+    def test_the_policy_and_pyproject_set_the_rules(self) -> None:
         root = repo({
-            "docs/agents/gatekeeper.md": policy("  build_inputs:\n    - app.cfg\n  non_product:\n    - notes/*\n"),
+            ".gatekeeper.yml": policy("  build_inputs:\n    - app.cfg\n  non_product:\n    - notes/*\n"),
             "pyproject.toml": '[tool.affected_tests]\ntest_roots = ["checks"]\nsweeps = ["checks/test_s.py"]\n',
             "checks/test_s.py": TEST,
         })
@@ -331,15 +332,15 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(["checks/test_s.py"], found["sweeps"])
 
     def test_an_empty_build_inputs_list_means_none_not_the_defaults(self) -> None:
-        root = repo({"docs/agents/gatekeeper.md": policy("  build_inputs: []\n"), "pyproject.toml": ""})
+        root = repo({".gatekeeper.yml": policy("  build_inputs: []\n"), "pyproject.toml": ""})
         self.assertEqual([], rules(root)["build_inputs"])
 
     def test_a_rule_the_selector_does_not_know_or_of_the_wrong_type_is_refused(self) -> None:
         for files, said in (
             ({"pyproject.toml": '[tool.affected_tests]\ndoc_tests = ["x"]\n'}, "has no key `doc_tests`"),
             ({"pyproject.toml": '[tool.affected_tests]\nsweeps = "tests/test_s.py"\n'}, "`sweeps` must be a list"),
-            ({"docs/agents/gatekeeper.md": policy("  non_product: notes/*\n")}, "`non_product` must be a list"),
-            ({"docs/agents/gatekeeper.md": policy("  build_inputs_in_queue: flor\n")}, "must be floor or full"),
+            ({".gatekeeper.yml": policy("  non_product: notes/*\n")}, "`non_product` must be a list"),
+            ({".gatekeeper.yml": policy("  build_inputs_in_queue: flor\n")}, "must be floor or full"),
         ):
             with self.subTest(said=said):
                 root = repo(files)
@@ -358,7 +359,7 @@ class OldestPythonTest(unittest.TestCase):
                                  capture_output=True, text=True, check=True).stdout.strip()
         self.assertEqual("(3, 10)", version)
         root = repo({
-            "docs/agents/gatekeeper.md": policy("  non_product:\n    - /*.txt\n"),
+            ".gatekeeper.yml": policy("  non_product:\n    - /*.txt\n"),
             "pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n\n[tool.affected_tests]\n'
                               'sweeps = ["tests/test_sweep.py"]\n',
             "app.py": "", "tests/test_app.py": "import app\n", "tests/test_sweep.py": TEST,

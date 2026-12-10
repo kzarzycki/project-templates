@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_agent_layer_generation import ROOT, render
+from tests.test_agent_layer_generation import ROOT, pinned_pack, render
 from tests.test_loop_switch import GIT, IGNORE, commit, copier, publish, scratch
 from tests.test_seeds import caller
 
@@ -882,7 +882,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         )
 
     def test_setup_github_syncs_the_issue_forms_after_the_labels(self) -> None:
-        """#237: the forms' dropdowns follow issue-tracker.md as the labels do; a dry run only checks them."""
+        """#237: the forms' dropdowns follow .gatekeeper.yml's tracker as the labels do; a dry run only checks them."""
         for rules in ("rulesets", "free"):
             with self.subTest(rules=rules):
                 self.log.unlink(missing_ok=True)
@@ -1636,6 +1636,11 @@ class AgentMiseTasksTest(unittest.TestCase):
         subprocess.run(["git", "add", "-A"], cwd=project, check=True)
         commit = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit"]
         subprocess.run([*commit, "--no-verify", "-qm", "chore: scaffold"], cwd=project, check=True)
+        # The skill agent:sync vendors for lint:loop-config, which fails naming agent:sync without it in a repo with
+        # .gatekeeper.yml (#246, #252): the pinned pack's loop_config.py then checks the seeded .gatekeeper.yml and
+        # .agents/loop.yml. Left untracked, so the whole-repo lints read only the project's own files.
+        shutil.copytree(pinned_pack() / "omnigent/skills/omnigent-agents", project / ".agents/skills/omnigent-agents",
+                        ignore=shutil.ignore_patterns("__pycache__", "tests"))
         fake = Path(tempfile.mkdtemp(prefix="no-pre-commit-"))
         (fake / "pre-commit").write_text('#!/bin/sh\necho called >> "$0.log"\nexit 99\n')
         (fake / "pre-commit").chmod(0o755)

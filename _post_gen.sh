@@ -70,6 +70,19 @@ if [ -f mise.toml ] && command -v mise >/dev/null 2>&1; then
   fi
 fi
 
+# 2b. the engineering pack at its pin, before the first commit (#252): with the loop on, the commit hook
+#     (lint:loop-config) and the push guards run its scripts, and fail naming agent:sync where they are missing.
+#     Best-effort, as the steps around it: offline it says what to run. Never on update, where the project
+#     re-vendors itself (lint:pack-lock holds a raised pin until it has).
+if [ "$operation" != update ] && [ -f apm.yml ] && command -v mise >/dev/null 2>&1 \
+  && grep -q '^\[tasks\."agent:sync"\]' mise.toml 2>/dev/null; then
+  if mise run --quiet agent:sync >/dev/null 2>&1; then
+    log "engineering pack vendored (mise run agent:sync)"
+  else
+    log "mise run agent:sync failed (offline?): run it before the first commit; the loop's hooks need the pack"
+  fi
+fi
+
 # 3. install dependencies per pack (best-effort; never fail the scaffold), with the
 #    pinned toolchain when mise installed it
 case "$language" in
