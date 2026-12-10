@@ -164,20 +164,19 @@ SLOW: dict[str, float] = {
     "tests.test_seeds.StarterSeedTest.test_each_leafs_starter_code_the_repo_has_is_byte_identical_after_copy_and_after_update": 9.8,
     "tests.test_workflow_policy.WorkflowPolicyTest.test_ghalint_passes_on_a_generated_project_of_every_template": 12.6,
     "tests.test_workflow_policy.WorkflowPolicyTest.test_the_generated_check_fails_on_a_job_without_timeout_minutes": 3.3,
-    # #252's modules, measured locally (this branch's cloud VM, Python 3.14, the whole suite with --durations 0, 2026-12-10),
-    # not on GitHub: the next nightly re-measures them. The e2e class is one mark, its setUpClass's mise install and
-    # agent:sync (about a minute, on the network) being what makes each of its tests slow; the sum is its tests' own time.
-    "tests.test_yaml_layout.YamlLayoutTest.test_each_type_generates_the_yaml_layout_with_the_loop_on_and_none_of_it_off": 14.2,
-    "tests.test_yaml_layout.YamlLayoutTest.test_generation_vendors_the_pack_before_the_first_commit_and_an_update_does_not": 2.0,
-    "tests.test_yaml_layout.YamlLayoutTest.test_nothing_reads_the_old_docs_agents_paths": 7.8,
-    "tests.test_yaml_layout.YamlLayoutTest.test_the_floor_pack_loads_each_seed_with_no_ignored_or_deprecated_line": 42.1,
-    "tests.test_yaml_layout_e2e.YamlLayoutE2ETest": 63.4,
-    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_a_project_that_kept_the_seeds_gets_the_new_seeds": 6.9,
-    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_a_value_that_cant_be_converted_stops_the_update_with_nothing_changed": 29.4,
-    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_old_file_and_its_destination_both_holding_the_projects_content_stop_the_update": 22.1,
-    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_dev_release_converts_every_setting_and_keeps_the_prose": 13.2,
-    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_stable_release_converts_every_setting_and_keeps_the_prose": 12.4,
-    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_updated_project_fails_a_required_check_until_it_re_vendors": 7.1,
+    # #252's modules, measured on GitHub as the rest: verify-slow of PR #256's CI run 48599456932 (2026-12-10), which ran
+    # the slow tier with --durations 0. The e2e class is one mark, its setUpClass's mise install and agent:sync (about a
+    # minute, on the network) being what makes each of its tests slow; the sum is its tests' own time.
+    "tests.test_yaml_layout.YamlLayoutTest.test_each_type_generates_the_yaml_layout_with_the_loop_on_and_none_of_it_off": 12.4,
+    "tests.test_yaml_layout.YamlLayoutTest.test_nothing_reads_the_old_docs_agents_paths": 7.1,
+    "tests.test_yaml_layout.YamlLayoutTest.test_the_floor_pack_loads_each_seed_with_no_ignored_or_deprecated_line": 48.6,
+    "tests.test_yaml_layout_e2e.YamlLayoutE2ETest": 77.2,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_a_project_that_kept_the_seeds_gets_the_new_seeds": 4.3,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_a_value_that_cant_be_converted_stops_the_update_with_nothing_changed": 13.8,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_old_file_and_its_destination_both_holding_the_projects_content_stop_the_update": 11.0,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_dev_release_converts_every_setting_and_keeps_the_prose": 7.9,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_stable_release_converts_every_setting_and_keeps_the_prose": 7.2,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_updated_project_fails_a_required_check_until_it_re_vendors": 3.7,
 }
 
 
