@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Copier migration, after every update's merge (copier.yml): README.md and docs/agents/loop.md follow the loop (#227).
+"""Copier migration, after every update's merge (copier.yml): README.md follows the loop (#227).
 
-Both files are seeds (`_skip_if_exists`), so an update never merges a template change into them. This script makes
-the two changes the loop line's move needs, and only where the file still holds the template's own text:
+README.md is a seed (`_skip_if_exists`), so an update never merges a template change into it. This script makes the
+changes the loop line's move needs, and only where the file still holds the template's own text:
 
 - README.md: with the loop on, add the `## Engineering loop` section when the loop line arrives with this update and
   the file has no Engineering loop heading. The line arrives when the merged AGENTS.md holds it and the one the
@@ -20,14 +20,13 @@ the two changes the loop line's move needs, and only where the file still holds 
   before the section and none after it, and a file with no final newline (or an empty one) gets a section with none
   either, so removal knows what to take back. One case stays normalized: if the file had no final newline and a
   formatter later gave the appended section one, removal can't tell, and the file comes back with a final newline.
-- docs/agents/loop.md: an earlier release opened it with the loop rule ("Every change that lands as a PR runs the
-  `engineering-loop` skill, unless ..."), which now lives in AGENTS.md. Where loop.md's opening paragraph, the lines
-  right after its title, is that rule exactly as a release rendered it (`opt_out: true` or `required: false`), it
-  gives way to the seed's current opening sentence. An edited opening stays, and the script says so; a copy of the
-  rule anywhere else in the file (a quote, a later section) is the project's text and is not touched.
+- README.md, with the loop on: a section that is exactly a released section's text (OLD_SECTIONS, which named the
+  policy's old home, docs/agents/gatekeeper.md) gives way to the current one (#252), whatever its line endings.
+  (docs/agents/loop.md's old loop rule, which this script once replaced, is _yaml_layout.py's now: it converts that
+  file before the merge.)
 
 The texts come from the template itself: the section from templates/_loop/_readme_section.md.jinja, the line
-from templates/_loop/_agents_md_line.md.jinja, the sentence from templates/_loop/agents/loop.md.jinja. Each file keeps
+from templates/_loop/_agents_md_line.md.jinja. Each file keeps
 its own line endings (CRLF or LF), and the text added follows them. Idempotent. Run from the project root.
 
 Usage: _loop_docs.py <template root> <loop answer: true|false>
@@ -42,14 +41,13 @@ from pathlib import Path
 
 HEADING = "## Engineering loop\n"
 LICENSE = "## License\n"
-OLD_RULE = (
-    "Every change that lands as a PR runs the `engineering-loop` skill, unless your personal instructions say "
-    "`Engineering loop: off` and `docs/agents/gatekeeper.md` sets `{key}` under `loop`. Its project facts are in "
-    "`docs/agents/`.\n\nThe `engineering-loop` skill reads this file at every step but the gate.\n"
+# The section's text in earlier releases (v0.20.0), which an update replaces with the current one where a README holds it.
+OLD_SECTIONS = (
+    "## Engineering loop\n\nAgents run the `engineering-loop` skill for every change, as the line under the title of "
+    "`AGENTS.md` tells them. To work without it, put `Engineering loop: off` in your `CLAUDE.local.md` or "
+    "`AGENTS.local.md` (both gitignored), and the agent won't load the skill. Where `docs/agents/gatekeeper.md` keeps "
+    "`loop.required` on, your PR still needs the loop's approvals to merge.\n\n",
 )
-OLD_KEYS = ("opt_out: true", "required: false")  # the paragraph's two released wordings
-OLD_START = "Every change that lands as a PR runs the `engineering-loop` skill"
-NEW_START = "The `engineering-loop` skill reads this file at every step but the gate"
 
 
 def unguarded(template: Path, partial: str) -> str:
@@ -72,14 +70,6 @@ def line_arrives(line: str) -> bool:
         # no AGENTS.md in HEAD (the project had none) means the line arrives; no repository, or no HEAD, says nothing
         return "does not exist in" in committed.stderr or "exists on disk, but not in" in committed.stderr
     return line not in committed.stdout
-
-
-def loop_opening(template: Path) -> str:
-    """The seed's current opening sentence, the line that replaces the old rule."""
-    for line in (template / "templates/_loop/agents/loop.md.jinja").read_text().splitlines(keepends=True):
-        if line.startswith(NEW_START):
-            return line
-    raise SystemExit("_loop_docs.py: loop.md.jinja has no opening sentence to read")
 
 
 ATX = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
@@ -190,6 +180,16 @@ def sync_readme(path: Path, section: str, line: str, loop: bool) -> None:
             updated = text + eol + eol + tail[:-1].replace("\n", eol)
         write(path, updated)
         print("  → README.md gains the Engineering loop section")
+    elif loop and heading:
+        first = heading[0]
+        after = next((i for i in outline.starts() if i > first), len(lines))
+        found = "".join(lines[first:after])
+        for old in OLD_SECTIONS:
+            for current, earlier in ((section, old), (tail, old[:-1])):
+                if same(found, earlier):
+                    write(path, "".join(lines[:first]) + current.replace("\n", eol) + "".join(lines[after:]))
+                    print("  → README.md's Engineering loop section names the loop's new files")
+                    return
     elif not loop and heading:
         first = heading[0]
         after = next((i for i in outline.starts() if i > first), len(lines))  # the next heading, ATX or setext
@@ -213,38 +213,12 @@ def sync_readme(path: Path, section: str, line: str, loop: bool) -> None:
         print("  → README.md's Engineering loop section is the project's own wording: left as it is; remove it by hand")
 
 
-def sync_loop_md(path: Path, opening: str) -> None:
-    """Replace the old loop rule where it is loop.md's opening paragraph, the lines right after its title; a copy of
-    it anywhere else (a quote in fenced code, a later section) is the project's text."""
-    if not path.is_file():
-        return
-    text, _ = read(path)
-    lines = text.splitlines(keepends=True)
-    outline = Outline(lines)
-    start = outline.atx[0] + 1 if outline.atx else 0
-    first = next((i for i in range(start, len(lines)) if bare(lines[i]).strip()), None)
-    if first is None:
-        return
-    for key in OLD_KEYS:
-        old = OLD_RULE.format(key=key).splitlines()
-        if [bare(entry) for entry in lines[first : first + len(old)]] == old:
-            last = lines[first + len(old) - 1]
-            replaced = bare(opening) + (last[len(bare(last)) :] or "")
-            write(path, "".join(lines[:first]) + replaced + "".join(lines[first + len(old) :]))
-            print("  → docs/agents/loop.md drops the loop rule, which AGENTS.md now holds")
-            return
-    if bare(lines[first]).startswith(OLD_START):
-        print("  → docs/agents/loop.md's loop rule is the project's own wording: left as it is. AGENTS.md now holds "
-              "the loop line; remove the rule from loop.md by hand")
-
-
 def main() -> None:
     template, answer = Path(sys.argv[1]), sys.argv[2].strip().lower()
     if answer not in ("true", "false"):
         raise SystemExit(f"_loop_docs.py: the loop answer is true or false, not {sys.argv[2]!r}")
     line = unguarded(template, "_agents_md_line.md.jinja").strip()
     sync_readme(Path("README.md"), unguarded(template, "_readme_section.md.jinja"), line, answer == "true")
-    sync_loop_md(Path("docs/agents/loop.md"), loop_opening(template))
 
 
 if __name__ == "__main__":

@@ -170,6 +170,7 @@ _exclude:
   - "_apm_keep.sh"
   - "_ci_caller.py"
   - "_loop_docs.py"
+  - "_yaml_layout.py"
   - "{% if license == 'none' %}LICENSE{% endif %}"
   - "{% if not include_mise %}mise.toml{% endif %}"
   - "{% if not (include_mise and include_agent_layer) %}apm.yml{% endif %}"
@@ -237,6 +238,16 @@ _migrations:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' keep"
     after:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' restore"
+
+  # Every update, before the merge: docs/agents/ becomes .gatekeeper.yml, .agents/loop.yml, .agents/loop.md and
+  # docs/coding-standards.md (#252), since the merge deletes the old files, filled-in seeds included. It stops the update,
+  # changing nothing, where a value can't be converted or an old file and its destination both hold the project's own
+  # content. Copier's own Python runs it, for PyYAML and Jinja2. ponytail: temporary, removed by #253.
+  - command: "'{{ _copier_python }}' '{{ _copier_conf.src_path }}/_yaml_layout.py' convert '{{ _copier_conf.src_path }}'"
+    when: "{{ _stage == 'before' }}"
+  # ...and after it, the project's edits to the cloud setup script land in .agents/scripts/cloud-setup.sh, which the
+  # merge has just rendered.
+  - "'{{ _copier_python }}' '{{ _copier_conf.src_path }}/_yaml_layout.py' finish '{{ _copier_conf.src_path }}'"
 
   # Every update, after the merge: a pack pin below the floor the rendered files need is raised to it (#252), before the
   # preset below reads it. The project re-vendors with mise run agent:sync; lint:pack-lock fails until it does.
