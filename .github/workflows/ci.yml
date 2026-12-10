@@ -36,6 +36,12 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           install: false
+      # The pre-commit hook environments: the example's `mise install` builds its hooks (gitleaks' Go build alone took
+      # 46 s), which the slow tier's hook tests used to warm before it ran.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('examples/agent-layer-mvp/.pre-commit-config.yaml') }}
       - name: Install root test tools
         run: uv tool install copier==9.17.0 && uv tool install pre-commit==4.6.0
       - name: Select the fast root tests this change touches
