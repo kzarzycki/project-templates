@@ -14,7 +14,7 @@ ALL = at.all_modules()
 
 class SelectTests(unittest.TestCase):
     def test_docs_only_runs_the_version_contract(self):
-        self.assertEqual(at.select(["docs/knowledge/gotchas.md", ".gitignore"]), ["tests.test_version_contract"])
+        self.assertEqual(at.select(["docs/knowledge/gotchas.md", ".gitignore", ".gatekeeper.yml"]), ["tests.test_version_contract"])
 
     def test_readme_and_examples_run_everything(self):
         for path in ("README.md", "examples/agent-layer-mvp/apm.yml"):

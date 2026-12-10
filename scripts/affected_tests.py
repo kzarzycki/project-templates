@@ -25,7 +25,7 @@ ALL = (
     "README.md", "examples/",  # test_agent_layer_generation asserts on both
 )
 # The tests that read these files; nothing else in the suite looks at them.
-CHEAP = ("docs/", ".claude-plugin/", ".gitignore")
+CHEAP = ("docs/", ".claude-plugin/", ".gitignore", ".gatekeeper.yml")
 
 
 def all_modules() -> list[str]:
