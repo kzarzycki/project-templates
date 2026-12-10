@@ -21,8 +21,9 @@ jobs:
   # The root tests run in two tiers (scripts/affected_tests.py): this job the fast one, verify-slow the tests SLOW marks.
   verify:
     runs-on: ubuntu-latest
-    # ~2x this job with the fast tier of every module (FAST_MIN min), rounded up: a hung job stops here, not at GitHub's 6 hours.
-    timeout-minutes: 8
+    # This job with the fast tier of every module took 3.7 to 5.8 min (one-type PRs 3.1 to 4.0, run 48573866690):
+    # ~1.7x the slowest, rounded up. A hung job stops here, not at GitHub's 6 hours.
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -87,8 +88,8 @@ jobs:
     # The slow tier: every slow test on a nightly or manual run; on a PR or a push to main only the slow tests a critical
     # path (copier.yml, post-generation, the pack pin, a migration script) selects, else it stops after the selection.
     runs-on: ubuntu-latest
-    # ~2x this job with the whole slow tier (SLOW_MIN min), rounded up.
-    timeout-minutes: 25
+    # ~2x this job with the whole slow tier (14.5 min, manual run 48574804467), rounded up.
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
