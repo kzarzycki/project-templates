@@ -731,9 +731,9 @@ def finish() -> None:
     if not STASH.is_dir():
         return
     if (STASH / "cloud-setup.sh").is_file():
+        # the merge rendered it executable; only its text is the project's
         NEW_SETUP.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(STASH / "cloud-setup.sh", NEW_SETUP)
-        NEW_SETUP.chmod(0o755)
     if (STASH / "policy").is_file():
         say(
             f"read the converted {POLICY} before merging this update: its PR is judged against a base with no {POLICY},"

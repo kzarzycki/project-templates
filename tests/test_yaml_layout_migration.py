@@ -273,6 +273,13 @@ class YamlLayoutMigrationTest(unittest.TestCase):
         self.assertEqual({"frontend": "area:web"}, tracker["renames"])
         self.assertEqual("Doing", tracker["board"]["Build"])
 
+        # A section the project left as the template had it keeps the new seed's text, its comments included.
+        policy_text = (project / ".gatekeeper.yml").read_text()
+        self.assertIn(
+            "select:\n  # Checks whose pass is never reused, because they read what no record key covers (a live service,\n",
+            policy_text,
+        )
+
         # .agents/loop.yml holds the operational values, and the pack's strict check passes both files.
         checked = loop_config(project, "check")
         self.assertEqual(0, checked.returncode, checked.stdout + checked.stderr)
