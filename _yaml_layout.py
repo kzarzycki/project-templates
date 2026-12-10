@@ -315,11 +315,6 @@ def level(value: Any, where: str, file: Path, notes: list[str]) -> Any:
     return out
 
 
-def line(text: str, label: str) -> str | None:
-    found = re.search(rf"^{re.escape(label)}:[ \t]*(\S.*?)[ \t]*$", text, re.MULTILINE)
-    return found[1] if found else None
-
-
 # each setting line the old pack read (its LOOP_LINES): the line's pattern, as that pack matched it
 LINES = {
     "affected_tests": re.compile(r"^Affected tests:[ \t]*(.+?)[ \t]*$", re.MULTILINE),

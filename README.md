@@ -118,8 +118,7 @@ the runner knows that name. It prints the names it required and why, so a mismat
 and not when the first PR waits for a check that never comes.
 
 With the engineering loop on, a PR or a push to the default branch runs narrowed when
-`docs/agents/loop.md` has an `Affected tests: <command>` line and no `Gate: full`
-line: an `affected` job runs the pack's `approvals.py affected-tests` in place of
+`.gatekeeper.yml` sets `checks.affected`: an `affected` job runs the pack's `approvals.py affected-tests` in place of
 the parts, against `HEAD^1` on a PR (the first parent of the merge commit
 `actions/checkout` makes, so the default branch as it is now) and against the push's previous
 commit on the default branch. A new project has no such line, so its CI runs the parts as
@@ -315,7 +314,7 @@ or text. The loop turns itself on with one line, under the title of `AGENTS.md`,
 `engineering-loop` `SKILL.md` gives: before any change, read `CLAUDE.local.md` and `AGENTS.local.md` if they exist,
 and unless one says `Engineering loop: off`, load the `engineering-loop` skill. A developer who works without the
 loop puts `Engineering loop: off` in one of those two gitignored files, and the agent doesn't load the skill; where
-gatekeeper.md keeps `required` on under `loop`, their PR still needs the loop's approvals to merge. The generated
+`.gatekeeper.yml` keeps `required` on under `loop`, their PR still needs the loop's approvals to merge. The generated
 `README.md` says the same in its `## Engineering loop` section. A loop-off project has neither the line nor the
 section. `README.md` is a seed, which no update merges into, so after every update a migration (`_loop_docs.py`)
 adds the section when the loop line arrives with that update (the committed `AGENTS.md` lacks it: an update from
@@ -323,10 +322,10 @@ before the line moved there, or turning the loop on) and the file has no such he
 is off and it is there as the template renders it. A section the project deleted or reworded, and an adopted repo's
 own README, stay as they are. Apart from that line and that
 section, the loop adds its own files and edits no shared one:
-`docs/agents/`,
+`.gatekeeper.yml`, `.agents/loop.yml`, `.agents/loop.md`, `docs/coding-standards.md`,
 `.mise/conf.d/loop.toml` (its mise tasks, including `ci:narrowed`),
 in a Python project `scripts/affected_tests.py` (the pytest selector `test:affected` runs; it reads
-`build_inputs` and `non_product` from gatekeeper.md's `select:` and `test_roots` and `sweeps` from
+`build_inputs` and `non_product` from `.gatekeeper.yml`'s `select:` and `test_roots` and `sweeps` from
 `[tool.affected_tests]` in `pyproject.toml`, and its docstring has every rule),
 `.github/workflows/loop-ci.yml` (the narrowed run, the nightly and the `loop-check`
 required check, which the loop's ruleset lists), the approvals workflows and the
@@ -335,33 +334,41 @@ answered `engineering_loop` before keeps that answer as `loop` with one plain `c
 the update adds `loop-ci.yml` and `.mise/conf.d/loop.toml`, and the
 ruleset gains `loop-check` (run `mise run setup:github` to apply it). The loop can be turned on only in
 a project made from this template. The loop reads this project's
-facts from four files, seeded with a heading and a short prompt per fact:
+facts from four seeds, each the project's own once written (`_skip_if_exists`), and needs the engineering pack at
+`engineering-v0.37.45-dev` or later, the template's floor (below):
 
-- `docs/agents/gatekeeper.md`: a `## Policy` block of YAML the pack's `approvals.py`
-  reads (the spec policy, the risk rule, the skill for each stage the project
-  changes, `land`, which names GitHub's merge queue when you asked for one, and
-  `select.unkeyed`, the checks whose pass is never reused, empty until the
-  project has one that reads outside the tree);
-- `docs/agents/loop.md`: in prose the owner, proof on a branch, acceptance references,
+- `.gatekeeper.yml`: the policy, pure YAML, which the pack's gatekeeper reads from the base branch: the spec
+  policy, `checks` (the merge check `checks.gate`, `mise run check:all`, and in the Python, Node, Java and MCP
+  projects with CI the narrowed `checks.affected`), the risk rule, the skill for each stage the project changes,
+  `land`, which names GitHub's merge queue when you asked for one, `select.unkeyed`, the checks whose pass is never
+  reused, empty until the project has one that reads outside the tree, and `tracker`: the components, extra labels
+  and categories, renames and the board's name for each loop column;
+- `.agents/loop.yml`: the loop's operational config (backend, agents, placement, cloud worker), every key a
+  commented example, so the pack's defaults apply; one checkout's own values go in the gitignored
+  `.agents/loop.local.yml`;
+- `.agents/loop.md`: in prose the owner, proof on a branch, acceptance references,
   why a person must approve, the project's risk criteria, how a finding is
-  judged in use, the worktree command, the ledger path and any extra verifier
-  checklist;
-- `docs/agents/issue-tracker.md`: the tracker, a `## Settings` block of YAML with
-  the components, extra labels and categories, renames and the board's name for
-  each loop column, then what never reaches GitHub;
-- `docs/agents/coding-standards.md`: domain facts only.
+  judged in use, the worktree command, the ledger path, any extra verifier
+  checklist and what never reaches GitHub; no script reads a setting from it;
+- `docs/coding-standards.md`: domain facts only.
+
+`lint:loop-config`, a pre-commit hook on `.gatekeeper.yml`, `.agents/loop.yml` and `.agents/loop.local.yml` and a
+`lint:` task `mise run check` runs, is the pack's `loop_config.py check`: it refuses a key or a value the pack
+doesn't know. In a repo with `.gatekeeper.yml`, the push guards (`push_merge_guard`, `hold_guard`) and
+`lint:loop-config` fail naming `mise run agent:sync` when the pack's script is missing, instead of passing unseen
+(#246); without `.gatekeeper.yml` they stay quiet.
 
 `mise run loop:approvals <point> [pr]` (alias `gate`) checks the proof each loop
 step leaves on GitHub, with the pack's `approvals.py`. The gates are the merge
 approval: the verifier's verdict is a review on the PR, and a PR whose proofs
-hold needs no person's label. Only people approve: `docs/agents/gatekeeper.md` §
-Policy is the owner's standing policy (`spec.auto`: `bug`, `follow-up`,
+hold needs no person's label. Only people approve: `.gatekeeper.yml` is the
+owner's standing policy (`spec.auto`: `bug`, `follow-up`,
 `sub-issue`), and a high-risk PR, one with `risk:high` or matching the `risk` rule, waits for the
 owner's `approved:merge` label; a push removes it. The seed's rule is
 `verifier: true`, which holds when the verifier's pass on the head says
 anything but `Risk: low`, plus the paths no check can settle: `.github/**`,
-`CODEOWNERS`, `docs/agents/gatekeeper.md` and `docs/agents/loop.md`. `always: true` asks for the label on
-every merge. § Approvals explains three settings the seed leaves off:
+`CODEOWNERS`, `.gatekeeper.yml`, `.agents/loop.yml` and `.agents/loop.md`. `always: true` asks for the label on
+every merge. `.agents/loop.md` § Approvals explains three settings the seed leaves off:
 `spec.auto: true`, a `signoff` section and `required: false` under `loop`. The
 `.github/workflows/approvals.yml` workflow posts the merge result as the
 `loop:approvals` commit status on the PR head: pending while it waits for CI's
@@ -434,7 +441,7 @@ nothing on the default branch, so `loop:land`'s proofs are the only gate. Any ot
 that read stops the task before a write.
 Last, it runs the pack's `labels.py`, the labels' one definition: renames in
 place first (`bug`, `enhancement`, `chore` and `documentation` to their `kind:`
-names, and § Renamed labels in `docs/agents/issue-tracker.md`), so every issue
+names, and `tracker.renames` in `.gatekeeper.yml`), so every issue
 keeps its label, then creates the loop's labels (states, `kind:`, sizes) and an
 `area:` label for each component the tracker lists, and deletes an unlisted
 label only once nothing carries it. `mise run setup:github --dry-run` prints that
@@ -449,9 +456,8 @@ A project without CI, for example a private repo with GitHub Actions off or one
 whose own workflows only release, answers `include_ci=false`. It then gets no CI
 workflow and no `.github/check-paths.yml`, and no `ci:parts` or `ci:check` task;
 no workflow but `approvals.yml` and `approvals_relay.yml` are written, so the repo's own workflows stay as
-they are. The ruleset requires only `loop:approvals`, and the seeded
-`docs/agents/gatekeeper.md` has `ci: false` under `loop` in its policy. The merge approval then stops looking for
-a green `loop / check`. Its proof instead is
+they are. The ruleset requires only `loop:approvals`, so the merge approval asks for no green `loop / check`, and
+the seeded `.gatekeeper.yml` sets no CI key: the pack has none (#242). Its proof instead is
 `uv run .agents/skills/gatekeeper/scripts/gatekeeper.py record checks <pr>`, run
 on a clean checkout at the PR's head commit. It runs `mise run check:all` there and,
 when the check passes without changing the tree, posts `Local check passed` with
@@ -809,6 +815,25 @@ git checkout --theirs -- CLAUDE.md
 The `grep` keeps each line of your old `CLAUDE.md` that `AGENTS.md` doesn't already have: your own lines, and a
 template line the release reworded, which you delete. Read the end of `AGENTS.md`, then `git add -A` and commit.
 
+Updating to the next release after v0.20.0 moves the loop to the files the engineering pack reads from
+`engineering-v0.37.45-dev` on (#252): `docs/agents/` becomes `.gatekeeper.yml` (the policy, its check commands under
+`checks:` and the tracker under `tracker:`), `.agents/loop.yml` (the operational config), `.agents/loop.md` (the
+prose) and `docs/coding-standards.md`, and `.claude/claude-cloud-setup.sh` becomes `.agents/scripts/cloud-setup.sh`.
+The update converts what the project wrote, with `_yaml_layout.py`, a migration that runs before the merge, since the
+merge deletes the old files, filled-in seeds included: every setting keeps its value at the key the pack reads
+(`loop.gate`, `gate_steps`, `machine_exit` and `required_checks` under `checks:`; `Affected tests:`, `Test report:`,
+`Gate base:`, `Gate cost:` and the other setting lines of `loop.md` under `checks:` or in `.agents/loop.yml`;
+`merge: owner` as `approval`; a glob naming a moved file names its new path too), a key the pack removed is dropped and
+named in one line, all prose and domain facts move, and the cloud setup script keeps the project's edits. What still
+holds the template's own text gives way to the new seed. Other files under `docs/agents/` stay. The update stops,
+changing nothing, where a value can't be converted or an old file and its new destination both hold the project's own
+content, and says which and why: fix that file, commit, and update again. It also raises a pack pin below the floor,
+`engineering-v0.37.45-dev`, to it, in one line: the new files work with no older pack. Then run
+`mise run agent:sync` and commit what it changes; until you do, `lint:pack-lock` (in `mise run check:lint`, so CI's
+required lint job and the local-ci gate) fails. Read the converted `.gatekeeper.yml` before merging: the update's PR is
+judged against a base with no `.gatekeeper.yml`, so under the pack's default policy. The conversion is temporary
+(#253 removes it once adopters have updated).
+
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run
 `mise run agent:intake -- --refresh`, then `agent:sync`, and commit what they
@@ -944,16 +969,18 @@ Mend's hosted Renovate does not fit: its free tier runs no scripts and no
 
 ### The pack's version and release line (agent layer)
 
-The template sets no version of the engineering pack, so `copier update` never moves it. Both
-choices are the project's:
+The template states one version of the engineering pack, its floor: `engineering-v0.37.45-dev`
+(`FLOOR` in `_pack_pin.sh`), the oldest release that reads the files it renders (`.gatekeeper.yml`,
+`.agents/loop.yml`). Above the floor, both choices are the project's:
 
 - **The version.** `apm.yml` names the pack as `kzarzycki/agent-skills/engineering`, and apm
   resolves a dependency with no `ref:` to the pack's default branch. So the setup step
-  (`_post_gen.sh`, `_pack_pin.sh first`) writes the newest stable `engineering-vX.Y.Z` tag
-  under it once, at generation, found with `git ls-remote --tags` on the pack's repo (a `-dev`
-  or `-next` tag never counts). Offline it changes nothing and says so: add `ref: engineering-vX.Y.Z`
-  by hand, or the pack installs from the default branch. From then on the ref is the project's
-  line in `apm.yml`; Renovate moves it, and so can you.
+  (`_post_gen.sh`, `_pack_pin.sh first`) writes the newest stable `engineering-vX.Y.Z` tag at or
+  above the floor under it once, at generation, found with `git ls-remote --tags` on the pack's repo (a `-dev`
+  or `-next` tag never counts), else the floor itself, offline too. From then on the ref is the project's
+  line in `apm.yml`; Renovate moves it, and so can you. `copier update` raises a release pin below the floor to it
+  (`_pack_pin.sh floor`), in one line, and leaves a newer pin, a branch or a commit alone; `lint:pack-lock` then
+  fails until `mise run agent:sync` has re-vendored the pack.
 - **The release line.** `renovate.json` extends the pack's preset,
   `github>kzarzycki/agent-skills//renovate/stable`, which holds the manager that finds the pin and
   follows stable tags only. To follow the `-dev` tags too, change that one line to
@@ -964,7 +991,7 @@ choices are the project's:
   leaves the line as the project set it.
 
 `copier update` carries template changes into `apm.yml` and `renovate.json` and keeps those
-two lines. A project generated before this change keeps its ref too: the update's migration
+two lines, but for a pin below the floor. A project generated before this change keeps its ref too: the update's migration
 (`_pack_pin.sh strip`, then `restore`) takes the ref out of `apm.yml` for the merge and puts it
 back, read from the file as last committed. It handles the plain form the template wrote, a `git:`
 line with `ref:` under it; a pack entry edited beyond that is merged like any other file, so
@@ -1120,7 +1147,7 @@ git diff --name-only --diff-filter=U
 
 | Files | Rule |
 |---|---|
-| The paths `_skip_if_exists` lists in `copier.yml`: `README.md`, `LICENSE`, `pyproject.toml`, `.env.example`, `fnox.toml`, `docs/adr/0001-record-architecture-decisions.md`, `docs/agents/*.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/ci.yml`, `.github/check-paths.yml`, and the starter code (`src/`, `tests/test_smoke.py` and each leaf's equivalent, the apple leaf's gate script included) | Seed: `copy` and `update` write one only when it is missing, and never touch one the repo has. A seed the repo deletes comes back at the next update, except the ADR seed while `docs/adr/` holds another ADR. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
+| The paths `_skip_if_exists` lists in `copier.yml`: `README.md`, `LICENSE`, `pyproject.toml`, `.env.example`, `fnox.toml`, `docs/adr/0001-record-architecture-decisions.md`, the loop's `.gatekeeper.yml`, `.agents/loop.yml`, `.agents/loop.md` and `docs/coding-standards.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/ci.yml`, `.github/check-paths.yml`, and the starter code (`src/`, `tests/test_smoke.py` and each leaf's equivalent, the apple leaf's gate script included) | Seed: `copy` and `update` write one only when it is missing, and never touch one the repo has. A seed the repo deletes comes back at the next update, except the ADR seed while `docs/adr/` holds another ADR. It is for a file the repo rewrites wholesale: merging that would conflict at every template change to it, because the repo's text shares no line with the template's. |
 | Every other file the template renders | Merge: `copier update` brings each template change in and keeps the repo's edits. An update never brings back a file the repo deleted. |
 
 Two parts every repo shares stay in a side file the template keeps current, which the seed includes:
