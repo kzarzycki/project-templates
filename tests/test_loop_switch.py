@@ -22,14 +22,15 @@ IGNORE = shutil.ignore_patterns(*SKIP)
 # main as it was before the loop became one folder: the latest release of the template, for the migration test.
 BEFORE = "83ad6114e69b6f353cf8fb670c9e2427779ce2fa"
 # `loop:` is the loop's task namespace (loop:approvals); ci.yml's job `loop`, which calls the merge checks in every project, is not.
-LOOP_TEXT = re.compile(r"engineering[- ]loop|gatekeeper|approvals|\bloop:(?=\S)|loop\.md|\bthe loop\b|docs/agents|\bloop-check\b", re.I)
+LOOP_TEXT = re.compile(r"engineering[- ]loop|gatekeeper|approvals|\bloop:(?=\S)|loop\.md|loop\.yml|\bthe loop\b|docs/agents|\bloop-check\b", re.I)
 # The files the loop owns: nothing of these paths is in a project made with the loop off.
 LOOP_PATHS = (
-    "docs/agents", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
+    ".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md", "docs/coding-standards.md", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
     ".github/workflows/loop-ci.yml", ".github/workflows/issue-lint.yml", ".github/ISSUE_TEMPLATE/spec.yml", ".mise",
 )
-# Files every project has whose content the loop sets: its issue forms add a kind label and a component dropdown (#237).
-LOOP_SHAPED = {".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/enhancement.yml"}
+# Files every project has whose content the loop sets: its issue forms add a kind label and a component dropdown (#237),
+# and pre-commit checks .gatekeeper.yml and .agents/loop.yml on commit (lint:loop-config, #252).
+LOOP_SHAPED = {".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/enhancement.yml", ".pre-commit-config.yaml"}
 # The shared files the loop edits (#227): its line under AGENTS.md's title, and README.md's Engineering loop section,
 # which the update's _loop_docs.py migration adds or removes since README.md is a seed no merge reaches.
 LINE_FILE = "AGENTS.md"
@@ -237,6 +238,7 @@ class MigrationTest(unittest.TestCase):
            ".github/workflows/issue-lint.yml", ".github/ISSUE_TEMPLATE/spec.yml",  # #237
            *TOOLCHAIN_LOOP_FILES}  # the project is a Python one
     MOVED = ".github/rulesets/main.json"  # the loop's ruleset before #172: copier removes it on update
+    LAYOUT = {".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md", "docs/coding-standards.md"}  # docs/agents/'s (#252)
 
     def setUp(self) -> None:
         self.dir = scratch()
@@ -286,11 +288,19 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual("v0.15.0", answers["_commit"])
         self.assertIs(True, answers["loop"])
         self.assertNotIn("engineering_loop", answers)
-        before = loop_files(old)
+        before = loop_files(old) | {name for name in files(old) if name.startswith("docs/agents/")}
         self.assertIn("docs/agents/loop.md", before)
-        self.assertEqual((before - {self.MOVED}) | self.NEW, loop_files(project))
-        for name in sorted(n for n in before if n.startswith("docs/agents/")):
-            self.assertEqual((old / name).read_bytes(), (project / name).read_bytes(), name)
+        # #252: the untouched docs/agents/ seeds give way to the YAML layout's, as a fresh project has them.
+        old_layout = {name for name in before if name.startswith("docs/agents/")}
+        self.assertEqual({"docs/agents/loop.md", "docs/agents/gatekeeper.md", "docs/agents/issue-tracker.md",
+                          "docs/agents/coding-standards.md"}, old_layout)
+        self.assertEqual((before - {self.MOVED} - old_layout) | self.NEW | self.LAYOUT, loop_files(project))
+        self.assertFalse((project / "docs/agents").exists())
+        # The project never edited them, so each is the new seed, as a fresh project has it: the conversion compares
+        # them with that release's own render and finds nothing of the project's to carry.
+        fresh = render("software/python")
+        for name in sorted(self.LAYOUT):
+            self.assertEqual((fresh / name).read_text(), (project / name).read_text(), name)
         self.assertEqual(["check", "lint"], required_checks(old)[:2])
         # ci.yml's job `loop` calls the merge checks, so GitHub names them `loop / check` and `loop / lint` (#184).
         self.assertEqual(["loop / check", "loop / lint", "loop-check", "loop:approvals"], required_checks(project))

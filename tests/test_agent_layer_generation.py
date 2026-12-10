@@ -25,13 +25,6 @@ MISE = shutil.which("mise")
 assert MISE is not None
 
 
-def settings(text: str, heading: str = "Settings") -> dict:
-    """A docs/agents/ file's ```yaml block under `## <heading>` as the pack's approvals.py reads it, with safe_load."""
-    found = re.search(rf"^## {heading}\n.*?^```yaml[ \t]*\n(.*?)^```[ \t]*$", text, re.DOTALL | re.MULTILINE)
-    assert found, f"no ```yaml block under ## {heading}"
-    return yaml.safe_load(found[1])
-
-
 def evaluate(expression: str, github: dict) -> object:
     """A GitHub Actions expression (`${{ }}` optional) over a `github` context, for the operators and
     functions the rendered workflows use. Like Actions, && and || return an operand and startsWith ignores
@@ -2540,7 +2533,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         project = scratch / "project"
         generate_project(template, project)
         # The project pins the pack (the setup step, or its owner) and moves to the next line.
-        pin_pack(project, "engineering-v0.35.12")
+        pin_pack(project, "engineering-v0.38.0")  # above the template's floor, which an update would raise it to
         renovate = project / "renovate.json"
         stable = '"github>kzarzycki/agent-skills//renovate/stable"'
         self.assertIn(stable, renovate.read_text())
@@ -2554,7 +2547,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         update_project(project)
 
         manifest = (project / "apm.yml").read_text()
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.35.12"}],
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.0"}],
                          yaml.safe_load(manifest)["dependencies"]["apm"])
         self.assertIn("(a template change)", manifest)
         config = json.loads(renovate.read_text())
@@ -2567,16 +2560,16 @@ class PackVersionOwnershipTest(unittest.TestCase):
         scratch = self.scratch()
         # Today's template: the hidden answer, written into apm.yml, and the regex in renovate.json.
         before = template_repo(scratch, "template", "v0.14.2", {
-            "copier.yml": ("_exclude:\n", 'engineering_capability_ref:\n  type: str\n  when: false\n  default: "engineering-v0.35.10"\n\n_exclude:\n'),
+            "copier.yml": ("_exclude:\n", 'engineering_capability_ref:\n  type: str\n  when: false\n  default: "engineering-v0.38.0"\n\n_exclude:\n'),
             "templates/_base/_apm_yml.part": ("  apm:\n\n    - {{ engineering_capability_source }}\n\n{% else %}", "  apm:\n{% if engineering_capability_ref %}\n    - git: {{ engineering_capability_source }}\n      ref: {{ engineering_capability_ref }}\n{% else %}\n    - {{ engineering_capability_source }}\n{% endif %}\n{% else %}"),
         })
         project = scratch / "project"
         generate_project(before, project)
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.35.10"}],
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.0"}],
                          yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
-        # Renovate has moved it since, and the project added a key of its own.
+        # Renovate has moved it since (above the template's floor), and the project added a key of its own.
         manifest = project / "apm.yml"
-        manifest.write_text(manifest.read_text().replace("engineering-v0.35.10", "engineering-v0.35.12").replace("mcp: []", "mcp: []\n# project note"))
+        manifest.write_text(manifest.read_text().replace("engineering-v0.38.0", "engineering-v0.38.2").replace("mcp: []", "mcp: []\n# project note"))
         commit_project(project, "renovate bump")
 
         # The template as it is now, one release later.
@@ -2588,7 +2581,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         update_project(project)
 
         text = manifest.read_text()
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.35.12"}],
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.2"}],
                          yaml.safe_load(text)["dependencies"]["apm"])
         self.assertIn("# project note", text)
         self.assertNotIn("<<<<<<<", text)
@@ -2615,31 +2608,71 @@ class PackVersionOwnershipTest(unittest.TestCase):
         env = {**os.environ, "GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}
         return subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "first"], cwd=project, env=env, capture_output=True, text=True)
 
-    def test_setup_pins_the_newest_stable_release_tag_once(self) -> None:
+    def test_setup_pins_the_newest_stable_release_tag_at_or_above_the_floor_once(self) -> None:
         scratch = self.scratch()
-        remote = self.pack_remote(scratch, ("engineering-v0.9.1", "engineering-v0.10.0", "engineering-v0.11.0-next", "gatekeeper-v9.0.0", "engineering-v0.2.0"))
+        remote = self.pack_remote(scratch, ("engineering-v0.9.1", "engineering-v0.38.0", "engineering-v0.38.1", "engineering-v0.39.0-next",
+                                            "engineering-v0.39.0-dev", "gatekeeper-v9.0.0", "engineering-v0.2.0"))
         project = render(include_mise=True, include_agent_layer=True)
 
         result = self.run_first_pin(project, scratch, f"file://{remote}")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.10.0"}],
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.1"}],
                          yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
         # A later release is the project's (Renovate's) to take: a second run leaves the pin where it is.
-        subprocess.run(["git", "tag", "engineering-v0.12.0"], cwd=remote, check=True)
+        subprocess.run(["git", "tag", "engineering-v0.40.0"], cwd=remote, check=True)
         self.assertEqual(0, self.run_first_pin(project, scratch, f"file://{remote}").returncode)
-        self.assertIn("ref: engineering-v0.10.0", (project / "apm.yml").read_text())
+        self.assertIn("ref: engineering-v0.38.1", (project / "apm.yml").read_text())
 
-    def test_setup_offline_leaves_the_pack_ref_less_and_says_how_to_pin_it(self) -> None:
+    def test_setup_pins_the_floor_when_no_stable_release_reaches_it(self) -> None:
+        scratch = self.scratch()
+        # every stable release predates the floor (0.37.45-dev); a newer -dev tag is no stable release
+        remote = self.pack_remote(scratch, ("engineering-v0.37.44", "engineering-v0.10.0", "engineering-v0.37.50-dev"))
+        project = render(include_mise=True, include_agent_layer=True)
+
+        result = self.run_first_pin(project, scratch, f"file://{remote}")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}],
+                         yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
+
+    def test_an_update_raises_a_release_pin_below_the_floor_and_leaves_any_other_ref(self) -> None:
+        project = render(include_mise=True, include_agent_layer=True)
+        manifest = project / "apm.yml"
+        refless = manifest.read_text()
+        for ref, expected in (
+            ("engineering-v0.37.19-dev", PACK_REF),
+            ("engineering-v0.36.0", PACK_REF),
+            ("engineering-v0.37.44", PACK_REF),
+            (PACK_REF, PACK_REF),
+            ("engineering-v0.37.45", "engineering-v0.37.45"),  # the stable release of the floor's version is newer
+            ("engineering-v0.38.0-next", "engineering-v0.38.0-next"),
+            ("main", "main"),  # a branch or a commit is the project's choice
+        ):
+            with self.subTest(ref=ref):
+                manifest.write_text(refless)
+                pin_pack(project, ref)
+                result = subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "floor", "kzarzycki/agent-skills/engineering"],
+                                        cwd=project, capture_output=True, text=True)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": expected}],
+                                 yaml.safe_load(manifest.read_text())["dependencies"]["apm"])
+                self.assertEqual(ref != expected, "raised to it" in result.stdout, result.stdout)
+        manifest.write_text(refless)
+        self.assertEqual(0, subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "floor", "kzarzycki/agent-skills/engineering"],
+                                           cwd=project, capture_output=True).returncode)
+        self.assertEqual(refless, manifest.read_text())  # a ref-less line installs the default branch: left alone
+
+    def test_setup_offline_pins_the_floor_and_says_so(self) -> None:
         scratch = self.scratch()
         project = render(include_mise=True, include_agent_layer=True)
-        before = (project / "apm.yml").read_text()
 
         result = self.run_first_pin(project, scratch, f"file://{scratch}/missing")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(before, (project / "apm.yml").read_text())
-        self.assertIn("add 'ref: engineering-vX.Y.Z'", result.stderr)
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}],
+                         yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
+        self.assertIn("pinning the floor release", result.stderr)
 
     def test_a_next_pin_moves_renovate_to_the_packs_next_preset_and_a_stable_pin_leaves_the_line_alone(self) -> None:
         # #187: the stable preset's pattern matches no `-next` ref, so a -next pin under it never gets a bump.
@@ -2711,7 +2744,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         template = template_repo(scratch, "template", "v0.6.0")
         project = scratch / "project"
         generate_project(template, project)
-        pin_pack(project, "engineering-v0.36.6-next")
+        pin_pack(project, "engineering-v0.38.6-next")  # above the floor, which an update would raise it to
         commit_project(project, "pin the next line")
         retag_template(template, "v0.7.0", {"templates/_base/_renovate.json.jinja": ('"timezone": "UTC"', '"timezone": "Europe/Warsaw"')})
         update_project(project)
@@ -2720,7 +2753,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertIn("github>kzarzycki/agent-skills//renovate/next", config["extends"])
         self.assertNotIn("github>kzarzycki/agent-skills//renovate/stable", config["extends"])
         self.assertEqual("Europe/Warsaw", config["timezone"])  # the template's change arrived too
-        self.assertIn("ref: engineering-v0.36.6-next", (project / "apm.yml").read_text())
+        self.assertIn("ref: engineering-v0.38.6-next", (project / "apm.yml").read_text())
 
     def test_post_gen_follows_the_pins_preset_on_copy(self) -> None:
         lines = (ROOT / "_post_gen.sh").read_text().splitlines()

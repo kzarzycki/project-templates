@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
 
@@ -11,12 +15,16 @@ HOOK_TYPES = "-t pre-commit -t commit-msg -t pre-push"
 
 class CloudPrecommitGuardsTest(unittest.TestCase):
     def test_cloud_setup_installs_all_hook_types_and_a_template_dir(self) -> None:
-        project = render(include_agent_layer=True)
-        script = (project / ".claude" / "claude-cloud-setup.sh").read_text()
-        self.assertIn('git config --global init.templateDir "$HOME/.git-template"', script)
-        self.assertIn(f'mise exec -- pre-commit init-templatedir "$HOME/.git-template" {HOOK_TYPES}', script)
-        self.assertIn(f"mise exec -- pre-commit install {HOOK_TYPES}", script)
-        self.assertLess(script.index("mise install"), script.index("init.templateDir"))
+        # .agents/scripts/cloud-setup.sh (#252, was .claude/claude-cloud-setup.sh), the loop on or off
+        for loop in (True, False):
+            with self.subTest(loop=loop):
+                project = render(include_agent_layer=True, loop=loop)
+                self.assertFalse((project / ".claude" / "claude-cloud-setup.sh").exists())
+                script = (project / ".agents" / "scripts" / "cloud-setup.sh").read_text()
+                self.assertIn('git config --global init.templateDir "$HOME/.git-template"', script)
+                self.assertIn(f'mise exec -- pre-commit init-templatedir "$HOME/.git-template" {HOOK_TYPES}', script)
+                self.assertIn(f"mise exec -- pre-commit install {HOOK_TYPES}", script)
+                self.assertLess(script.index("mise install"), script.index("init.templateDir"))
 
     def test_setup_dev_installs_all_hook_types(self) -> None:
         task = mise_config(render())["tasks"]["setup:dev"]
@@ -37,7 +45,36 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
             self.assertIn(f".claude/hooks/engineering-hooks/hooks/{name}.py", hook["entry"])
             self.assertIn("--git-pre-push", hook["entry"])
             self.assertIn("unset $(git rev-parse --local-env-vars)", hook["entry"])
-            self.assertIn("|| exit 0", hook["entry"])
+
+    def _push(self, entry: str, *, policy: bool, guard: bool) -> subprocess.CompletedProcess[str]:
+        """A guard hook's entry run in a scratch git repo, with or without .gatekeeper.yml and the guard script."""
+        repo = Path(tempfile.mkdtemp(prefix="push-guard-"))
+        self.addCleanup(shutil.rmtree, repo, True)
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        if policy:
+            (repo / ".gatekeeper.yml").write_text("checks:\n  gate: mise run check:all\n")
+        if guard:
+            path = repo / entry.split("f=", 1)[1].split(";", 1)[0]
+            path.parent.mkdir(parents=True)
+            path.write_text("import sys\nprint('guarded', *sys.argv[1:])\n")
+        return subprocess.run(["sh", "-c", entry], cwd=repo, capture_output=True, text=True)
+
+    def test_a_missing_guard_fails_the_push_in_a_loop_repo_and_stays_quiet_elsewhere(self) -> None:
+        hooks = self._hooks(include_agent_layer=True)
+        for name in ("push_merge_guard", "hold_guard"):
+            entry = hooks[name]["entry"]
+            with self.subTest(name, policy=True, guard=False):  # #246: a guard that exits 0 unseen guards nothing
+                done = self._push(entry, policy=True, guard=False)
+                self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+                self.assertIn(f"{name} found no", done.stderr)
+                self.assertIn("mise run agent:sync", done.stderr)
+            with self.subTest(name, policy=False, guard=False):
+                done = self._push(entry, policy=False, guard=False)
+                self.assertEqual((0, "", ""), (done.returncode, done.stdout, done.stderr))
+            for policy in (True, False):
+                with self.subTest(name, policy=policy, guard=True):
+                    done = self._push(entry, policy=policy, guard=True)
+                    self.assertEqual((0, "guarded --git-pre-push\n"), (done.returncode, done.stdout), done.stderr)
 
     def test_without_agent_layer_no_push_guards(self) -> None:
         hooks = self._hooks(include_agent_layer=False)

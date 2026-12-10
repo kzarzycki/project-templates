@@ -18,9 +18,11 @@ from tests.test_agent_layer_generation import (
     PACK_REF,
     ROOT,
     gatekeeper_scripts,
+    isolated_agent_env,
     mise_config,
     pinned_pack,
     render,
+    run_mise_task,
 )
 from tests.test_yaml_layout_migration import FLOOR, loop_config
 
@@ -118,7 +120,7 @@ class YamlLayoutTest(unittest.TestCase):
         hooks = {hook["id"]: hook for repo in yaml.safe_load((project / ".pre-commit-config.yaml").read_text())["repos"]
                  for hook in repo["hooks"]}
         hook = hooks["lint:loop-config"]
-        self.assertEqual("mise run lint:loop-config", hook["entry"])
+        self.assertEqual("mise run lint:loop-config --", hook["entry"])
         self.assertFalse(hook["pass_filenames"])
         for path, runs in ((".gatekeeper.yml", True), (".agents/loop.yml", True), (".agents/loop.local.yml", True),
                            (".agents/loop.md", False), ("x/.gatekeeper.yml", False)):
@@ -126,6 +128,19 @@ class YamlLayoutTest(unittest.TestCase):
         task = mise_config(project)["tasks"]["lint:loop-config"]["run"]
         self.assertIn("checker=.agents/skills/omnigent-agents/scripts/loop_config.py", task)
         self.assertTrue(list(pinned_pack().glob("*/skills/omnigent-agents/scripts/loop_config.py")))
+
+    def test_lint_loop_config_without_the_pack_fails_naming_agent_sync_only_in_a_loop_repo(self) -> None:
+        # a render has no vendored pack: the checker is missing, as in a project that was never synced
+        project = render()
+        env = isolated_agent_env(project)
+        failed = run_mise_task(project, env, "lint:loop-config")
+        self.assertEqual(1, failed.returncode, failed.stdout + failed.stderr)
+        self.assertIn("loop_config.py is missing", failed.stderr)
+        self.assertIn("run mise run agent:sync", failed.stderr)
+        (project / ".gatekeeper.yml").unlink()
+        quiet = run_mise_task(project, env, "lint:loop-config")
+        self.assertEqual(0, quiet.returncode, quiet.stdout + quiet.stderr)
+        self.assertNotIn("agent:sync", quiet.stdout + quiet.stderr)
 
     def test_nothing_reads_the_old_docs_agents_paths(self) -> None:
         # every generated file of every type (the README section, the issue forms, the workflows, the mise tasks, the
