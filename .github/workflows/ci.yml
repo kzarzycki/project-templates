@@ -20,8 +20,9 @@ permissions: {}
 jobs:
   verify:
     runs-on: ubuntu-latest
-    # ~2x the slowest recent successful run (8.6 min), rounded up: a hung job stops here, not at GitHub's 6 hours.
-    timeout-minutes: 18
+    # ~1.5x a full root suite run (27 min on a laptop; 17.6 min of a cancelled 18-min job on main), rounded up:
+    # a hung job stops here, not at GitHub's 6 hours.
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
