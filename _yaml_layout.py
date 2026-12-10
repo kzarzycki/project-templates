@@ -19,9 +19,10 @@ the pack reads:
   .agents/scripts/cloud-setup.sh, which `finish` writes once the merge has rendered it.
 
 Only the project's own content moves. What a file holds is compared with the template's text of the release the
-project last updated to (its answers' `_commit`, rendered from the template's own git history): a section or a
-setting equal to the template's gives way to the new template's, so an untouched seed becomes the new seed. Without
-that release (a template without its history), everything in the old files counts as the project's.
+project last updated to (copier's `VERSION_FROM`, else the answers' `_commit`), which this renders with copier itself
+from the template's git history and the project's answers, whatever that release's layout: a section or a setting
+equal to the template's gives way to the new template's, so an untouched seed becomes the new seed. Where that render
+fails (a template without its history), everything in the old files counts as the project's, and it says so.
 
 It stops before writing anything, naming the file and the reason, when a value can't be converted (a malformed
 setting line, a key no pack release knows, a list of hosts the pack no longer has) or when an old file and its new
@@ -184,11 +185,10 @@ def load(text: str, where: str) -> Any:
 
 
 class Template:
-    """The template's files at one release (`ref`, from its git history) or as this checkout has them (None), rendered
-    with the project's answers as copier renders them."""
+    """The new template's loop seeds as this checkout has them, rendered with the project's answers."""
 
-    def __init__(self, root: Path, ref: str | None, answers: dict[str, Any]) -> None:
-        self.root, self.ref = root, ref
+    def __init__(self, root: Path, answers: dict[str, Any]) -> None:
+        self.root = root
         self.env = jinja2.Environment(loader=jinja2.FunctionLoader(self.source), keep_trailing_newline=True)
         self.context = {
             "project_type": answers.get("project_type", ""),
@@ -199,18 +199,26 @@ class Template:
         }
 
     def source(self, name: str) -> str | None:
-        if self.ref is None:
-            return read(self.root / name)
-        shown = subprocess.run(
-            ["git", "-C", str(self.root), "show", f"{self.ref}:{name}"], capture_output=True, check=False
-        )
-        return shown.stdout.decode("utf-8") if shown.returncode == 0 else None
+        return read(self.root / name)
 
     def render(self, name: str) -> str | None:
         try:
             return self.env.get_template(name).render(self.context)
         except jinja2.TemplateError:
             return None
+
+
+def last_release(root: Path, ref: str, given: dict[str, Any], scratch: Path) -> Path | None:
+    """The project as the template's release `ref` renders it from the project's answers (copier's own render, as the
+    update's old copy is), or None where copier can't."""
+    data = scratch / "answers.yml"
+    data.write_text(yaml.safe_dump({k: v for k, v in given.items() if not str(k).startswith("_")}))
+    done = subprocess.run(
+        [sys.executable, "-m", "copier", "copy", "--trust", "--defaults", "--skip-tasks", "--quiet", "--vcs-ref", ref,
+         "--data-file", str(data), str(root), str(scratch / "project")],
+        capture_output=True, text=True, check=False,
+    )
+    return scratch / "project" if done.returncode == 0 else None
 
 
 def answers() -> dict[str, Any]:
@@ -646,11 +654,19 @@ def convert(root: Path) -> None:
     if not (old_files and loop_on(given)) and not OLD_SETUP.is_file():
         return
     ref = os.environ.get("VERSION_FROM") or given.get("_commit")
-    last = Template(root, ref, given) if ref else None
-    if last is not None and last.source("copier.yml") is None:
-        say(f"the template's release {ref} is not in its history here: every line of docs/agents/ counts as the project's")
-        last = None
-    new = Template(root, None, given)
+    scratch = Path(tempfile.mkdtemp(prefix="yaml-layout-"))
+    try:
+        last = last_release(root, str(ref), given, scratch) if ref else None
+        if last is None:
+            say(f"the template's release {ref} could not be rendered here: every line of docs/agents/ counts as the project's")
+        convert_with(root, given, old_files, last)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def convert_with(root: Path, given: dict[str, Any], old_files: list[Path], last: Path | None) -> None:
+    """`convert`'s work, `last` the project as its last release rendered it (None: unknown)."""
+    new = Template(root, given)
     writes: dict[Path, str] = {}
     notes: list[str] = []
 
@@ -664,10 +680,7 @@ def convert(root: Path) -> None:
         baseline = None
         if last is not None:
             try:
-                baseline = Converted(
-                    last.render("templates/_loop/agents/gatekeeper.md.jinja"), last.render("templates/_loop/agents/loop.md.jinja"),
-                    last.render("templates/_loop/agents/issue-tracker.md.jinja"), [],
-                )
+                baseline = Converted(read(last / GATEKEEPER_MD), read(last / LOOP_MD), read(last / TRACKER_MD), [])
             except Stop:
                 baseline = None
         own_policy = baseline is None or project.policy != baseline.policy or any(c not in baseline.comments for c in project.comments)
@@ -685,7 +698,7 @@ def convert(root: Path) -> None:
                 raise Stop(f"{LOOP_NEW} and {OLD}'s prose both hold the project's own text: merge them into {LOOP_NEW}, then update")
             writes[LOOP_NEW] = prose
         standards = read(STANDARDS_MD)
-        seed = last.render("templates/_loop/agents/coding-standards.md.jinja") if last else None
+        seed = read(last / STANDARDS_MD) if last else None
         if standards is not None and (seed is None or normal(standards) != normal(seed)):
             if held(STANDARDS, "templates/_loop/coding-standards.md.jinja"):
                 raise Stop(f"{STANDARDS} and {STANDARDS_MD} both hold the project's own facts: merge them into {STANDARDS}, then update")
@@ -693,7 +706,7 @@ def convert(root: Path) -> None:
     setup = None
     if OLD_SETUP.is_file():
         mine = read(OLD_SETUP) or ""
-        base = last.render("templates/_base/_claude_cloud_setup.sh") if last else None
+        base = read(last / OLD_SETUP) if last else None
         if base is None or mine != base:
             setup = merged_setup(mine, base, new.render("templates/_base/_claude_cloud_setup.sh") or "")
     # every check passed: write
