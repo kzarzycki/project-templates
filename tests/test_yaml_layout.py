@@ -6,8 +6,11 @@ with its own loaders, which refuse a key or value they don't know and say `ignor
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -141,6 +144,30 @@ class YamlLayoutTest(unittest.TestCase):
         quiet = run_mise_task(project, env, "lint:loop-config")
         self.assertEqual(0, quiet.returncode, quiet.stdout + quiet.stderr)
         self.assertNotIn("agent:sync", quiet.stdout + quiet.stderr)
+
+    def test_generation_vendors_the_pack_before_the_first_commit_and_an_update_does_not(self) -> None:
+        # _post_gen.sh run by copier on copy: a mise that logs its calls, so the order is the script's own
+        for operation, vendors in (("copy", True), ("update", False)):
+            with self.subTest(operation=operation):
+                project = render()
+                scratch = Path(tempfile.mkdtemp(prefix="post-gen-"))
+                self.addCleanup(shutil.rmtree, scratch, True)
+                log = scratch / "mise.log"
+                (scratch / "mise").write_text('#!/bin/sh\necho "$*" >> "$MISE_LOG"\n')
+                (scratch / "mise").chmod(0o755)
+                env = {**os.environ, "PATH": f"{scratch}{os.pathsep}{os.environ['PATH']}", "MISE_LOG": str(log),
+                       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                       "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+                done = subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "software/python", "python", operation, "main"],
+                                      cwd=project, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+                calls = log.read_text().splitlines()
+                self.assertEqual(vendors, "run --quiet agent:sync" in calls, calls)
+                if vendors:
+                    self.assertIn("engineering pack vendored", done.stdout)
+                    self.assertLess(calls.index("install"), calls.index("run --quiet agent:sync"))
+                    commit = next(i for i, call in enumerate(calls) if call.startswith("exec -- git commit"))
+                    self.assertLess(calls.index("run --quiet agent:sync"), commit)
 
     def test_nothing_reads_the_old_docs_agents_paths(self) -> None:
         # every generated file of every type (the README section, the issue forms, the workflows, the mise tasks, the
