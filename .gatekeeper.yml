@@ -3,12 +3,13 @@
 # under templates/ and is separate.
 
 checks:
-  # the whole root unittest suite CI runs (job `verify`): with no base the selector lists every tests.<name> module, as
-  # the nightly run does (tests/ has no __init__.py, so `unittest discover` finds nothing). The repo has no root
-  # mise.toml, so the default `mise run check:all` can't run
+  # the whole root unittest suite, slow tier included: with no base the selector lists every tests.<name> module, as the
+  # nightly's two jobs (verify, verify-slow) do together (tests/ has no __init__.py, so `unittest discover` finds
+  # nothing). The repo has no root mise.toml, so the default `mise run check:all` can't run
   gate: sh -c 'mise exec github:microsoft/apm@0.33.0 -- uv run --with PyYAML==6.0.3 -- python3 -m unittest $(python3 scripts/affected_tests.py)'
-  # the narrowed check: the root test modules the change touches against the base the gatekeeper sets in GATE_BASE
-  # (the selector picks every module when it is empty or git can't diff against it)
+  # the narrowed check: what a PR's CI runs, against the base the gatekeeper sets in GATE_BASE: the fast tier of the tests
+  # the change touches, plus the slow tests a critical path selects (scripts/affected_tests.py's docstring). The selector
+  # picks every test when GATE_BASE is empty or git can't diff against it
   affected: sh -c 'mise exec github:microsoft/apm@0.33.0 -- uv run --with PyYAML==6.0.3 -- python3 -m unittest $(python3 scripts/affected_tests.py "$GATE_BASE")'
 
 levels:

@@ -25,6 +25,12 @@ Durable, reusable lessons. Each entry is the gotcha + the fix, actionable cold.
   Any diff-coverage / changed-lines gate that defaults the base to `main` on push
   compares HEAD against itself → empty diff → the gate silently passes. Scope such
   gates to `if: github.event_name == 'pull_request'`.
+- **This repo's PR and push CI skips its slow root tests.** `scripts/affected_tests.py` maps each changed
+  path to the test modules that cover it, and `SLOW` marks each test of 2 s or more (with its GitHub timing):
+  job `verify` runs the rest, and job `verify-slow` runs the slow ones only nightly, by hand, or when a critical
+  path (`copier.yml`, post-generation, the pack pin, a migration script) changed. A new test module that renders the
+  template goes into the map (`EVERY_TYPE`/`BY_TYPE`), or `tests/test_affected_tests.py` fails; a test that
+  crosses 2 s in a nightly's `--durations` lines gets a mark.
 - **`astral-sh/setup-uv` with `enable-cache: true` hard-fails when no `uv.lock`
   exists** ("No file matched to [**/uv.lock]"). Drop the cache for repos without a
   Python lockfile (e.g. template/tooling repos).

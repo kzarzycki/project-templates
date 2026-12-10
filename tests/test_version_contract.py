@@ -78,6 +78,7 @@ class VersionContractTest(unittest.TestCase):
     def test_generated_workflows_pin_current_actions(self) -> None:
         expected = {
             "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",  # pragma: allowlist secret
+            "actions/cache": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",  # pragma: allowlist secret
             "actions/setup-python": "ece7cb06caefa5fff74198d8649806c4678c61a1",  # pragma: allowlist secret
             "actions/setup-node": "820762786026740c76f36085b0efc47a31fe5020",  # pragma: allowlist secret
             "actions/setup-java": "03ad4de0992f5dab5e18fcb136590ce7c4a0ac95",  # pragma: allowlist secret

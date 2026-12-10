@@ -15,7 +15,10 @@ from pathlib import Path
 
 import yaml
 
-from tests.test_agent_layer_generation import mise_config, LEAVES, MISE, render
+from tests.test_agent_layer_generation import mise_config, LEAVES, MISE, ROOT, evaluate, render
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import affected_tests as root_selector  # noqa: E402
 
 AFFECTED = ".agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests"
 NIGHTLY = ".agents/skills/engineering-loop/scripts/nightly.py red"
@@ -450,6 +453,82 @@ class LintFloorTests(unittest.TestCase):
         self.assertEqual({"new.txt"}, seen("main"))  # a deleted file is not linted either
         self.assertIn("old.txt", seen(None))  # no base: the whole repo, as a local run
         self.assertIn("old.txt", seen("0" * 40))  # a base git can't resolve: the whole repo
+
+
+class RootCiTiersTest(unittest.TestCase):
+    """The template's own ci.yml (#258): a PR and a push run the fast tier, plus the slow tests a critical path selects;
+    a nightly and a manual run run every test. Each job's selection step runs here as the runner runs it."""
+
+    def jobs(self) -> dict:
+        return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+
+    def selection(self, job: str, event: str, base: str | None = None) -> list[str]:
+        """The step's `tests` output, split; its raw value is the selection joined by single spaces, so an empty one
+        is `''`, which verify-slow's guard reads."""
+        [step] = [step for step in self.jobs()[job]["steps"] if step.get("id") == "select"]
+        payload = {"pull_request": {"base": {"sha": base}}} if event == "pull_request" else {"before": base} if event == "push" else {}
+        github = {"event_name": event, "event": payload}
+        env = {name: "" if (value := evaluate(str(expression), github)) is None else str(value)
+               for name, expression in step["env"].items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            script, output = Path(tmp) / "step.sh", Path(tmp) / "output"
+            script.write_text(step["run"])
+            output.touch()
+            # GitHub's default shell for a run step
+            subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=ROOT, check=True,
+                           capture_output=True, text=True, env={**os.environ, **env, "GITHUB_OUTPUT": str(output)})
+            [line] = output.read_text().splitlines()
+        name, _, value = line.partition("=")
+        self.assertEqual("tests", name)
+        self.assertEqual(" ".join(value.split()), value)
+        return value.split()
+
+    def test_a_pr_and_a_push_run_the_fast_tier_of_what_their_base_diff_touches(self) -> None:
+        head = git(ROOT, "rev-parse", "HEAD")  # no change against itself: the fast tier's fallback, no slow test
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertEqual(root_selector.select([], "fast"), self.selection("verify", event, head))
+                self.assertEqual([], self.selection("verify-slow", event, head))
+                # a base git can't diff against: every module, and so every slow test too
+                self.assertEqual(root_selector.select(None, "fast"), self.selection("verify", event, "deadbeef" * 5))
+                self.assertEqual(root_selector.select(None, "slow"), self.selection("verify-slow", event, "deadbeef" * 5))
+
+    def test_a_nightly_and_a_manual_run_select_every_test_across_the_two_jobs(self) -> None:
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                fast, slow = self.selection("verify", event), self.selection("verify-slow", event)
+                self.assertEqual(root_selector.select(None, "fast"), fast)
+                self.assertEqual(root_selector.select(None, "slow"), slow)
+                self.assertTrue(slow)
+                self.assertFalse(set(fast) & set(slow))
+
+    def test_each_job_runs_its_selection_and_verify_slow_stops_after_an_empty_one(self) -> None:
+        jobs = self.jobs()
+        for job in ("verify", "verify-slow"):
+            steps = jobs[job]["steps"]
+            [run] = [step for step in steps if "unittest" in step.get("run", "")]
+            self.assertEqual("${{ steps.select.outputs.tests }}", run["env"]["TESTS"])
+            self.assertIn("$TESTS", run["run"])
+            self.assertLess([s.get("id") for s in steps].index("select"), steps.index(run))
+        steps = jobs["verify-slow"]["steps"]
+        after = steps[[step.get("id") for step in steps].index("select") + 1:]
+        self.assertTrue(after)
+        for step in after:
+            with self.subTest(step=step.get("name") or step.get("uses")):
+                self.assertEqual("${{ steps.select.outputs.tests != '' }}", step["if"])
+
+    def test_verify_caches_the_hook_environments_per_version_of_the_examples_hook_config(self) -> None:
+        [cache] = [step for step in self.jobs()["verify"]["steps"] if step.get("uses", "").startswith("actions/cache@")]
+        self.assertEqual("~/.cache/pre-commit", cache["with"]["path"])
+        config = "examples/agent-layer-mvp/.pre-commit-config.yaml"
+        self.assertTrue((ROOT / config).is_file())
+        self.assertIn(f"hashFiles('{config}')", cache["with"]["key"])  # a hook bump builds afresh, not over stale envs
+
+    def test_verify_is_sized_for_the_fast_tier_and_a_red_slow_tier_reports_nightly(self) -> None:
+        jobs = self.jobs()
+        self.assertLessEqual(jobs["verify"]["timeout-minutes"], 10)
+        self.assertLess(jobs["verify"]["timeout-minutes"], jobs["verify-slow"]["timeout-minutes"])
+        self.assertIn("verify-slow", jobs["nightly-red"]["needs"])
 
 
 if __name__ == "__main__":
