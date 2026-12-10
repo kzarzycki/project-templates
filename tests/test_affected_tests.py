@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 import sys
@@ -25,8 +26,9 @@ def modules_of(names: list[str]) -> list[str]:
     return sorted({".".join(name.split(".")[:2]) for name in names})
 
 
-def every_test_id() -> set[str]:
-    return {f"{module}.{cls}.{name}" for module in ALL for cls, names in at.test_names(module).items() for name in names}
+@functools.cache
+def every_test_id() -> frozenset[str]:
+    return frozenset(f"{module}.{cls}.{name}" for module in ALL for cls, names in at.test_names(module).items() for name in names)
 
 
 def expand(names: list[str]) -> set[str]:
@@ -63,6 +65,10 @@ class SelectTests(unittest.TestCase):
             for imported in re.findall(r"^from (tests\.test_\w+) import", source, re.MULTILINE):
                 with self.subTest(module=module, imports=imported):
                     self.assertIn(module, at.importers(imported))
+
+    def test_a_workflow_other_than_ci_runs_the_tests_that_read_workflows(self):
+        self.assertEqual(modules([".github/workflows/promote.yml"]),
+                         ["tests.test_promote", "tests.test_version_contract", "tests.test_workflow_policy"])
 
     def test_wide_paths_run_every_module(self):
         for path in (".github/workflows/ci.yml", "tests/conftest.py", "tests/fixtures/engineering/x", "scripts/affected_tests.py",
@@ -184,6 +190,15 @@ class SlowMarkTests(unittest.TestCase):
             with self.subTest(module=module):
                 found = {f"{module}.{cls}.{name}" for cls, names in at.test_names(module).items() for name in names}
                 self.assertEqual(set(ids(loader.loadTestsFromName(module))), found)
+
+    def test_test_names_lists_a_test_method_a_class_inherits_from_another_in_its_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tests").mkdir()
+            (Path(tmp) / "tests/test_probe.py").write_text(
+                "import unittest\n\n\nclass Base(unittest.TestCase):\n    def test_a(self):\n        pass\n\n\n"
+                "class Child(Base):\n    def test_b(self):\n        pass\n\n\nclass Helper:\n    def test_c(self):\n        pass\n")
+            with mock.patch.object(at, "ROOT", Path(tmp)):
+                self.assertEqual({"Base": ["test_a"], "Child": ["test_a", "test_b"]}, at.test_names.__wrapped__("tests.test_probe"))
 
     def test_every_slow_mark_names_a_test_and_cites_a_slow_timing(self):
         tests = every_test_id()

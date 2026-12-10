@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import re
 import subprocess
 import sys
@@ -181,8 +182,9 @@ def critical_paths() -> tuple[str, ...]:
     return CRITICAL + tuple(sorted(set(re.findall(r"src_path \}\}/([\w./-]+)", text)) - set(CRITICAL)))
 
 
-def importers(module: str) -> set[str]:
-    """The modules that import `module`, directly or through another importer: a helper's change reaches them."""
+@functools.cache
+def _imported_by() -> dict[str, set[str]]:
+    """Each tests.<name> module another test module imports, and the modules importing it."""
     imports: dict[str, set[str]] = {}
     for name in all_modules():
         for node in ast.walk(ast.parse(_source(name).read_text())):
@@ -192,6 +194,12 @@ def importers(module: str) -> set[str]:
                 for alias in node.names:
                     if alias.name.startswith("tests."):
                         imports.setdefault(alias.name, set()).add(name)
+    return imports
+
+
+def importers(module: str) -> set[str]:
+    """The modules that import `module`, directly or through another importer: a helper's change reaches them."""
+    imports = _imported_by()
     found: set[str] = set()
     todo = [module]
     while todo:
@@ -214,6 +222,7 @@ def covering(path: str, critical: tuple[str, ...]) -> tuple[set[str], bool]:
     return set(all_modules()), False
 
 
+@functools.cache
 def test_names(module: str) -> dict[str, list[str]]:
     """The module's test classes and their test methods, read from its source, as unittest's loader finds them."""
     classes = {node.name: node for node in ast.parse(_source(module).read_text()).body if isinstance(node, ast.ClassDef)}
