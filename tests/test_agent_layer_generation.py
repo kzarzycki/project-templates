@@ -433,7 +433,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
             "github:microsoft/apm@0.33.0",
             "python3 -m unittest",
             "python3 scripts/affected_tests.py",
-            "python3 -m unittest $MODULES",
+            "python3 -m unittest --durations 0 $TESTS",
             "working-directory: examples/agent-layer-mvp",
             "mise run agent-sync -- --frozen",
             "mise run test",

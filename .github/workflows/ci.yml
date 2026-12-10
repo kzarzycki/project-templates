@@ -18,10 +18,12 @@ concurrency:
 permissions: {}
 
 jobs:
+  # The root tests run in two tiers (scripts/affected_tests.py): this job the fast one, verify-slow the tests SLOW marks.
   verify:
     runs-on: ubuntu-latest
-    # ~2x the slowest recent successful run (8.6 min), rounded up: a hung job stops here, not at GitHub's 6 hours.
-    timeout-minutes: 18
+    # This job with the fast tier of every module took 3.7 to 5.8 min (one-type PRs 3.1 to 4.0, run 48573866690):
+    # ~1.7x the slowest, rounded up. A hung job stops here, not at GitHub's 6 hours.
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -35,9 +37,15 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           install: false
+      # The pre-commit hook environments: the example's `mise install` builds its hooks (gitleaks' Go build alone took
+      # 46 s), which the slow tier's hook tests used to warm before it ran.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('examples/agent-layer-mvp/.pre-commit-config.yaml') }}
       - name: Install root test tools
         run: uv tool install copier==9.17.0 && uv tool install pre-commit==4.6.0
-      - name: Select the root tests this change touches
+      - name: Select the fast root tests this change touches
         id: select
         env:
           EVENT: ${{ github.event_name }}
@@ -45,21 +53,22 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           # A PR diffs against its base, a push to main against the previous tip.
-          # A nightly or manual run has no base, so the selector picks every module.
+          # A nightly or manual run has no base, so the selector picks every test.
           base=""
           [ "$EVENT" = pull_request ] && base="$PR_BASE"
           [ "$EVENT" = push ] && base="$PUSH_BEFORE"
-          modules=$(python3 scripts/affected_tests.py "$base" | tr '\n' ' ')
-          echo "modules=$modules" >> "$GITHUB_OUTPUT"
-          echo "Running: $modules"
-      - name: Run root unittest suite
+          tests=$(python3 scripts/affected_tests.py --tier fast "$base" | paste -sd ' ' -)
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "Running: $tests"
+      - name: Run the fast root tests
         env:
-          MODULES: ${{ steps.select.outputs.modules }}
-        # MODULES is the selector's own output, a list of tests.<name> words
+          TESTS: ${{ steps.select.outputs.tests }}
+        # TESTS is the selector's own output, a list of tests.<module>[.<class>[.<test>]] words. --durations prints each
+        # test's time, which is what the selector's SLOW marks cite.
         run: >-
           mise exec github:microsoft/apm@0.33.0 --
           uv run --with PyYAML==6.0.3 --
-          python3 -m unittest $MODULES
+          python3 -m unittest --durations 0 $TESTS
       - name: Check the root workflows against ghalint's policies
         run: mise exec aqua:suzuki-shunsuke/ghalint@1.6.0 -- ghalint run
       - name: Install example tools
@@ -74,6 +83,56 @@ jobs:
       - name: Lint example
         working-directory: examples/agent-layer-mvp
         run: mise run lint
+
+  verify-slow:
+    # The slow tier: every slow test on a nightly or manual run; on a PR or a push to main only the slow tests a critical
+    # path (copier.yml, post-generation, the pack pin, a migration script) selects, else it stops after the selection.
+    runs-on: ubuntu-latest
+    # ~2x this job with the whole slow tier (14.5 min, manual run 48574804467), rounded up.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the slow root tests this change runs
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          # A PR diffs against its base, a push to main against the previous tip.
+          # A nightly or manual run has no base, so the selector picks every test.
+          base=""
+          [ "$EVENT" = pull_request ] && base="$PR_BASE"
+          [ "$EVENT" = push ] && base="$PUSH_BEFORE"
+          tests=$(python3 scripts/affected_tests.py --tier slow "$base" | paste -sd ' ' -)
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "Running: $tests"
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        if: ${{ steps.select.outputs.tests != '' }}
+        with:
+          version: "0.11.29"
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        if: ${{ steps.select.outputs.tests != '' }}
+        with:
+          install: false
+      - name: Install root test tools
+        if: ${{ steps.select.outputs.tests != '' }}
+        run: uv tool install copier==9.17.0 && uv tool install pre-commit==4.6.0
+      - name: Run the slow root tests
+        if: ${{ steps.select.outputs.tests != '' }}
+        env:
+          TESTS: ${{ steps.select.outputs.tests }}
+        # TESTS is the selector's own output, a list of tests.<module>[.<class>[.<test>]] words. --durations prints each
+        # test's time, which is what the selector's SLOW marks cite.
+        run: >-
+          mise exec github:microsoft/apm@0.33.0 --
+          uv run --with PyYAML==6.0.3 --
+          python3 -m unittest --durations 0 $TESTS
 
   generate:
     # apple/xcode's check:all runs its gate script (swift test), which needs Xcode: macOS.
@@ -183,7 +242,7 @@ jobs:
 
   nightly-red:
     # A scheduled or manual run that fails opens one nightly-red issue, or comments on the open one.
-    needs: [verify, generate]
+    needs: [verify, verify-slow, generate]
     if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     # A few API calls; no recent run to measure, since it runs only after a red scheduled run.
