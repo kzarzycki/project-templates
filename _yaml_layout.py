@@ -713,6 +713,8 @@ def convert_with(root: Path, given: dict[str, Any], old_files: list[Path], last:
         mine = read(OLD_SETUP) or ""
         base = read(last / OLD_SETUP) if last else None
         if base is None or mine != base:
+            if held(NEW_SETUP, "templates/_base/_claude_cloud_setup.sh"):
+                raise Stop(f"{NEW_SETUP} and {OLD_SETUP} both hold the project's own edits: merge them into {NEW_SETUP}, delete {OLD_SETUP}, then update")
             setup = merged_setup(mine, base, new.render("templates/_base/_claude_cloud_setup.sh") or "")
     # every check passed: write
     for path, text in writes.items():

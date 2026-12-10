@@ -389,6 +389,9 @@ class YamlLayoutMigrationTest(unittest.TestCase):
             ("docs/coding-standards.md", "# Coding standards\n\n- Times are UTC.\n",
              "docs/coding-standards.md and docs/agents/coding-standards.md both hold"),
             (".agents/loop.md", "# Loop facts\n\n## Owner\n\n@someone-else\n", ".agents/loop.md and docs/agents's prose both hold"),
+            # the project's own new setup script beside its edited old one (the fixture edits .claude/'s)
+            (".agents/scripts/cloud-setup.sh", "#!/bin/bash\n# the project's own\n",
+             ".agents/scripts/cloud-setup.sh and .claude/claude-cloud-setup.sh both hold"),
         ):
             with self.subTest(destination):
                 project = self.project(STABLE)
