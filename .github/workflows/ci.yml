@@ -59,7 +59,7 @@ jobs:
         run: >-
           mise exec github:microsoft/apm@0.33.0 --
           uv run --with PyYAML==6.0.3 --
-          python3 -m unittest $MODULES
+          python3 -m unittest --durations 0 $MODULES
       - name: Check the root workflows against ghalint's policies
         run: mise exec aqua:suzuki-shunsuke/ghalint@1.6.0 -- ghalint run
       - name: Install example tools
