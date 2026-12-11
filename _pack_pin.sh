@@ -98,7 +98,7 @@ case "$mode" in
     # apm.lock.yaml's entries as `<repo_url>/<virtual_path><TAB><resolved_ref>` lines, read from its plain YAML lines as
     # lint:pack-lock reads them.
     locks=""
-    rm -f apm.yml.new
+    rm -f apm.yml.new 2>/dev/null || true
     [ ! -f apm.lock.yaml ] || locks=$(awk '
       function flush() { if (url != "" && resolved != "") print url (path == "" ? "" : "/" path) "\t" resolved; url = path = resolved = "" }
       /^- / { flush(); entry = 1; $0 = "  " substr($0, 3) }
