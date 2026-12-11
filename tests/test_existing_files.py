@@ -3,6 +3,7 @@ merge file keeps the repo's lines and takes the template's change."""
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path, PurePosixPath
 
@@ -78,8 +79,11 @@ class ExistingFilesTest(unittest.TestCase):
                 self.assertEqual(expected, skips(pattern, name))
 
     def test_every_skip_if_exists_path_the_template_renders_is_a_seed_row(self) -> None:
-        # ponytail: conditional patterns ({% if %}) are left out; a seed behind one needs its row added by hand
-        patterns = [p for p in yaml.safe_load((ROOT / "copier.yml").read_text())["_skip_if_exists"] if "{%" not in p]
+        # ponytail: conditional patterns ({% if %}) are left out; a seed behind one needs its row added by hand. The
+        # loop's seeds are patterns while the loop is on (#265), as it is in this render.
+        loop_on = re.compile(r"\{% if loop %\}(.*)\{% endif %\}")
+        patterns = [loop_on.sub(r"\1", p) for p in yaml.safe_load((ROOT / "copier.yml").read_text())["_skip_if_exists"]]
+        patterns = [p for p in patterns if "{%" not in p]
         self.assertTrue(patterns)
         project = scratch() / "repo"
         project.mkdir()
