@@ -625,5 +625,15 @@ class CiCallerTest(unittest.TestCase):
         self.assertNotIn("outside mise", caller(project))
 
 
+class CompiledInstructionsTest(unittest.TestCase):
+    def test_an_update_keeps_the_instructions_a_compiled_project_committed(self) -> None:
+        # agent_layer_mode=compiled is gone (#182), and no template renders .apm/instructions now, so copier deletes the
+        # file v0.3.1 rendered there; the after-merge migration puts HEAD's copy back (#265, which folded _apm_keep.sh in).
+        project = CiCallerTest.v031_updated()
+        name = ".apm/instructions/project.instructions.md"
+        self.assertEqual(head(project, name), (project / name).read_bytes())
+        self.assertFalse(any((ROOT / "templates").rglob(".apm")))
+
+
 if __name__ == "__main__":
     unittest.main()

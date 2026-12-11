@@ -2038,27 +2038,30 @@ class AgentLayerGenerationTest(unittest.TestCase):
         # #265 (kzarzycki/flowbench#199): copier update runs post-gen in the folder where it renders the new template,
         # which is no git repository. With include_example=false there is no src, so a first commit there ran a failing
         # lint:ruff into the update's output. A pre-commit that would make that commit fail, an offline uv, and a gh
-        # with stdin a terminal, where the GitHub prompt would wait on an answer nobody sees.
+        # that logs its calls, with stdin a terminal holding a "y": the GitHub prompt must not take it.
         project = render("software/python", include_example=False)
         before = {path.relative_to(project) for path in project.rglob("*")}
         fake = Path(tempfile.mkdtemp(prefix="scratch-render-bin-"))
         atexit.register(shutil.rmtree, fake, True)
         for tool in ("mise", "pre-commit", "gh"):
-            (fake / tool).write_text("#!/bin/sh\necho \"$0 $*\" >&2\nexit 1\n")
+            (fake / tool).write_text("#!/bin/sh\necho \"$0 $*\" >> \"$CALLS\"\nexit 1\n")
             (fake / tool).chmod(0o755)
-        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "UV_OFFLINE": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+        calls = fake / "calls.log"
+        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "UV_OFFLINE": "1", "CALLS": str(calls), "GIT_CONFIG_GLOBAL": os.devnull,
                "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@t"}
         self.assertNotEqual(0, subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=project,
                                               capture_output=True).returncode)
         terminal, user = os.openpty()
-        os.close(terminal)  # nobody answers: a prompt's read fails, and post-gen with it
+        os.write(terminal, b"y\n")
         try:
             result = subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "software/python", "", "update", "main"],
                                     cwd=project, env=env, capture_output=True, text=True, stdin=user, timeout=300)
         finally:
             os.close(user)
+            os.close(terminal)
         self.assertEqual((0, "", ""), (result.returncode, result.stdout, result.stderr))
+        self.assertNotIn(f"{fake}/gh", calls.read_text() if calls.exists() else "")  # no prompt, so no repo created
         self.assertFalse((project / ".git").exists())
         added = {path.relative_to(project) for path in project.rglob("*")} - before
         self.assertEqual(set(), {path for path in added if path.parts[0] not in (".venv", "uv.lock")})  # the dependency install's
