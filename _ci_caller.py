@@ -106,6 +106,8 @@ def jobs(lines: list[str]) -> dict[str, list[str]]:
         if not line.strip():
             continue
         depth = len(line) - len(line.lstrip())
+        if depth == 0:
+            break  # the next top-level key (env:, permissions:, ...): no job's
         indent = depth if indent is None else indent
         key = re.fullmatch(r"""\s*["']?([\w.-]+)["']?\s*:.*""", line)
         if depth == indent and key:

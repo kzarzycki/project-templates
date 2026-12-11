@@ -624,6 +624,16 @@ class CiCallerTest(unittest.TestCase):
         ci.write_text(ci.read_text().replace("  # The merge checks are the mise task group check:*", "  # Our merge checks", 1))
         self.assertIn("replace its jobs plan, part, lint and check", caller(old))
 
+    def test_a_top_level_key_after_the_jobs_is_no_job(self) -> None:
+        # a block after jobs: names no job, even with a key at the jobs' indent that is an old job's name
+        project = scratch() / "project"
+        shutil.copytree(self.v031_updated(), project, symlinks=True)
+        ci = project / ".github/workflows/ci.yml"
+        ci.write_text(ci.read_text() + "env:\n  lint: strict\n  CMD: pipx run pre-commit run --all-files\n")
+        note = caller(project)
+        self.assertIn("add the job `loop` from the template's templates/_base/_ci_loop_job.yml beside its own jobs", note)
+        self.assertIn("ci.yml's job build runs pre-commit outside mise", note)  # build alone: no `jobs build, lint`
+
     def test_a_job_running_pre_commit_outside_mise_is_named_in_the_note(self) -> None:
         # kzarzycki/agent-browser-plugin-1password#39: `build` runs `pipx run pre-commit run --all-files`
         project = scratch() / "project"
