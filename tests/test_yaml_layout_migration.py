@@ -17,6 +17,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from tests.test_agent_layer_generation import (
     MISE,
     ROOT,
@@ -666,6 +668,34 @@ risk:
         dropped = "# G\n\n## Policy\n\n```yaml\nloop:\n  cap: 4\n  ci: false  # no CI on this repo\n```\n"
         text = self.layout.gatekeeper_text(self.layout.Converted(dropped, None, None, []), None, seed)
         self.assertIn("# Comments from the old policy block on keys the pack dropped, kept as written:\n# loop.ci: no CI on this repo\n", text)
+
+    def test_a_hash_inside_a_block_scalar_or_a_quoted_string_is_no_comment(self) -> None:
+        # a shell comment inside `command: |` is the command's text, never a comment moved onto the next key
+        block = """loop:
+  gate_steps:
+    - name: ui
+      command: |
+        # build first
+        mise run build
+
+        # then the UI check, after a blank line still the command's
+        mise run check:ui
+      paths:
+        - src/**
+"""
+        self.assertEqual([], self.layout.comments_of(block))
+        gatekeeper = f"# G\n\n## Policy\n\n```yaml\n{block}```\n"
+        text = self.layout.gatekeeper_text(self.layout.Converted(gatekeeper, None, None, []), None, "checks:\n  gate: x\n")
+        self.assertEqual("# build first\nmise run build\n\n# then the UI check, after a blank line still the command's\nmise run check:ui\n", yaml.safe_load(text)["checks"]["steps"][0]["command"])
+        self.assertNotRegex(text, r"(?m)^\s*# build first\n\s*paths:")
+        # a `#` inside a quoted string with an escaped quote is the string's, and the comment after it is found whole
+        for line, code, comment in (
+            ('gate: "echo \\" # x"  # the real one', 'gate: "echo \\" # x"', "# the real one"),
+            ("gate: 'it''s # x'  # the real one", "gate: 'it''s # x'", "# the real one"),
+            ("gate: 'it''s # x'", "gate: 'it''s # x'", None),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual((code, comment), self.layout.split_comment(line))
 
     def test_the_closing_note_is_a_whole_sentence(self) -> None:
         project = self.scratch()

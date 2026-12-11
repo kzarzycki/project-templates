@@ -211,15 +211,23 @@ BLOCK_SCALAR = re.compile(r"[|>][-+0-9]*$")
 
 
 def split_comment(line: str) -> tuple[str, str | None]:
-    """A YAML line's code and its comment (`#` at the start or after a blank, outside quotes), else None."""
+    """A YAML line's code and its comment (`#` at the start or after a blank, outside quotes), else None. A quoted
+    string holds its escaped quotes: `\\"` in double quotes, `''` in single ones."""
     quote = None
-    for index, char in enumerate(line):
-        if quote:
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote == '"' and char == "\\":
+            index += 1  # the escaped character
+        elif quote == "'" and char == "'" and line[index + 1 : index + 2] == "'":
+            index += 1  # '' is one quote
+        elif quote:
             quote = None if char == quote else quote
         elif char in "\"'" and (index == 0 or line[index - 1] in " \t-:[{,"):
             quote = char
         elif char == "#" and (index == 0 or line[index - 1] in " \t"):
             return line[:index].rstrip(), line[index:].rstrip()
+        index += 1
     return line.rstrip(), None
 
 
@@ -233,21 +241,27 @@ def scalar(text: str) -> Any:
 def line_paths(text: str) -> list[Key | None]:
     """Each line's path in a block-style YAML text: a key line's keys, a list item's; None for a blank line, a comment
     and a line inside a value."""
+    return [path for path, _ in walk(text)]
+
+
+def walk(text: str) -> list[tuple[Key | None, bool]]:
+    """Each line's path (line_paths), and whether the line is a block scalar's text (after a key ending in `|` or `>`,
+    each line more indented than that key, blank lines included), where a `#` starts no comment."""
     # each open node: its column, its segment, whether it is a list item, and how many items it holds
     stack: list[list[Any]] = []
     root = [-1, None, False, 0]
-    out: list[Key | None] = []
+    out: list[tuple[Key | None, bool]] = []
     inside: int | None = None  # the column of a key whose block scalar the next deeper lines are
     for line in text.split("\n"):
-        code = split_comment(line)[0]
-        if not code.strip():
-            out.append(None)
-            continue
-        column = len(code) - len(code.lstrip(" "))
-        if inside is not None and column > inside:
-            out.append(None)
+        if inside is not None and (not line.strip() or len(line) - len(line.lstrip(" ")) > inside):
+            out.append((None, True))
             continue
         inside = None
+        code = split_comment(line)[0]
+        if not code.strip():
+            out.append((None, False))
+            continue
+        column = len(code) - len(code.lstrip(" "))
         rest, path = code.strip(), None
         while rest:
             if rest == "-" or rest.startswith("- "):
@@ -273,7 +287,7 @@ def line_paths(text: str) -> list[Key | None]:
                 if BLOCK_SCALAR.match(rest[key.end() :].strip()):
                     inside = column
             break
-        out.append(path)
+        out.append((path, False))
     return out
 
 
@@ -282,7 +296,9 @@ def comments_of(text: str) -> list[tuple[Key | None, bool, str]]:
     line; None after the last), whether it is inline, and its text."""
     found: list[tuple[Key | None, bool, str]] = []
     waiting: list[str] = []
-    for line, path in zip(text.split("\n"), line_paths(text)):
+    for line, (path, scalar_text) in zip(text.split("\n"), walk(text)):
+        if scalar_text:
+            continue
         code, comment = split_comment(line)
         if not code.strip():
             if comment:
@@ -330,7 +346,7 @@ def placed(text: str, comments: list[tuple[Key | None, Key | None, bool, str]]) 
     above: dict[int, list[str]] = {}
     ends: dict[int, str] = {}
     left: list[tuple[Key | None, str]] = []
-    held = {split_comment(line)[1] for line in lines} - {None}
+    held = {split_comment(line)[1] for line, (_, scalar_text) in zip(lines, walk(text)) if not scalar_text} - {None}
     for old, new, inline, comment in comments:
         if comment in held:
             continue
