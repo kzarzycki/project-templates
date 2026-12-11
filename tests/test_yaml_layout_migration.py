@@ -756,6 +756,9 @@ risk:
             # a vendored skill and the project's own file that names nothing old: neither is listed
             ".agents/skills/engineering-loop/SKILL.md": "Read `docs/agents/loop.md`.\n",
             "docs/notes.md": "Nothing old here.\n",
+            # the conversion's own notes of where a value came from are not listed
+            ".agents/loop.yml": "# Converted from docs/agents/loop.md (#252):\nplacement: CI\n",
+            ".gatekeeper.yml": "# docs/agents/loop.md had `Gate: full`: uncomment to narrow the gate again\n#  affected: x\n",
             ".agents/loop.md": (
                 "# Loop facts\n\nThe seed's preamble.\n\n## Owner\n\n@homelab-owner\n\n## Approvals\n\n"
                 "Specs are approved by `delegate: all`. Each gate runs the `Affected tests:` command, and `Gate: full`\n"

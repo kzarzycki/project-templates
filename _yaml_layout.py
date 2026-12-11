@@ -1032,6 +1032,10 @@ DROPPED = re.compile(
 )
 
 
+# the comment lines the conversion itself writes, which name an old file to say where a value came from
+OWN_MARKS = re.compile(r"(?m)^# (?:Converted from docs/agents/.*\(#252\)|docs/agents/loop\.md had `Gate: full`).*$")
+
+
 def stale(carried: list[str]) -> list[str]:
     """Each project file that still names an old path (the old files themselves and vendored skills left out), and
     each carried section of .agents/loop.md that names a dropped key or an old setting line, with what it names."""
@@ -1047,7 +1051,7 @@ def stale(carried: list[str]) -> list[str]:
             text = path.read_text() if path.is_file() else ""
         except (UnicodeDecodeError, OSError):
             continue
-        names = list(dict.fromkeys(OLD_PATHS.findall(text)))
+        names = list(dict.fromkeys(OLD_PATHS.findall(OWN_MARKS.sub("", text))))
         if names:
             found.append(f"{path}: {', '.join(names)}")
     for heading, body in sections(read(LOOP_NEW) or ""):
