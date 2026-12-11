@@ -81,9 +81,12 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 # A change here breaks every adopter's next copier update, so it selects every module and runs their slow tests on the
-# PR too: the questions, post-generation, its helpers, the pack pin (_pack_pin.sh, and the apm.yml line it pins), and
-# each script copier.yml runs as a migration or task (read from copier.yml, so a new migration is critical at once).
-CRITICAL = ("copier.yml", "_post_gen.sh", "_ci_caller.py", "_pack_pin.sh", "templates/_base/_apm_yml.part")
+# PR too: the questions, post-generation, its helpers, the pack pin (_pack_pin.sh, and the apm.yml line it pins), the
+# CI jobs partial (_ci_caller.py moves an old project's ci.yml only when its jobs match what the partial renders, so an
+# edit there can strand every old project, as #272 did: #276), and each script copier.yml runs as a migration or task
+# (read from copier.yml, so a new migration is critical at once).
+CRITICAL = ("copier.yml", "_post_gen.sh", "_ci_caller.py", "templates/_base/_ci_jobs.yml.jinja", "_pack_pin.sh",
+            "templates/_base/_apm_yml.part")
 
 # A test is slow at SLOW_AT seconds or more of its own time; a class or module whose tests are all slow is marked as one,
 # with their sum. A mark names a module, a class or a test. The seconds are GitHub's ubuntu-latest, the whole suite in
