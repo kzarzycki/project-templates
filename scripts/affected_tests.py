@@ -81,9 +81,12 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 # A change here breaks every adopter's next copier update, so it selects every module and runs their slow tests on the
-# PR too: the questions, post-generation, its helpers, the pack pin (_pack_pin.sh, and the apm.yml line it pins), and
-# each script copier.yml runs as a migration or task (read from copier.yml, so a new migration is critical at once).
-CRITICAL = ("copier.yml", "_post_gen.sh", "_ci_caller.py", "_pack_pin.sh", "templates/_base/_apm_yml.part")
+# PR too: the questions, post-generation, its helpers, the pack pin (_pack_pin.sh, and the apm.yml line it pins), the
+# CI jobs partial (_ci_caller.py moves an old project's ci.yml only when its jobs match what the partial renders, so an
+# edit there can strand every old project, as #272 did: #276), and each script copier.yml runs as a migration or task
+# (read from copier.yml, so a new migration is critical at once).
+CRITICAL = ("copier.yml", "_post_gen.sh", "_ci_caller.py", "templates/_base/_ci_jobs.yml.jinja", "_pack_pin.sh",
+            "templates/_base/_apm_yml.part")
 
 # A test is slow at SLOW_AT seconds or more of its own time; a class or module whose tests are all slow is marked as one,
 # with their sum. A mark names a module, a class or a test. The seconds are GitHub's ubuntu-latest, the whole suite in
@@ -176,6 +179,7 @@ SLOW: dict[str, float] = {
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_old_file_and_its_destination_both_holding_the_projects_content_stop_the_update": 11.0,
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_dev_release_converts_every_setting_and_keeps_the_prose": 7.9,
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_stable_release_converts_every_setting_and_keeps_the_prose": 7.2,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_raises_a_range_pin_and_its_sibling_packs_to_the_floor": 3.0,
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_updated_project_fails_a_required_check_until_it_re_vendors": 3.7,
     # #266's copier-update tests, measured in a cloud session with --durations 0 (not yet on GitHub: a nightly re-measures)
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_the_issue_forms_list_the_converted_components": 11.9,

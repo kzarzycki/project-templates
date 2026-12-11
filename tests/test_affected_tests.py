@@ -166,6 +166,17 @@ class TierTests(unittest.TestCase):
                 self.assertEqual(ALL, at.select([path]))
                 self.assertEqual(at.select(None, "fast"), at.select([path], "fast"))
 
+    def test_a_change_to_the_ci_jobs_partial_runs_the_ci_caller_slow_tests(self):
+        # _ci_caller.py compares an old project's ci.yml with what the partial renders, so an edit there can strand every
+        # old project's update (#276), and the PR runs the move's slow tests.
+        del at.SLOW["tests.test_seeds"]
+        at.SLOW["tests.test_seeds.CiCallerTest"] = 10.2  # the mark as SLOW has it
+        partial = ["templates/_base/_ci_jobs.yml.jinja"]
+        ci_caller = expand(["tests.test_seeds.CiCallerTest"])
+        self.assertTrue(ci_caller)
+        self.assertLessEqual(ci_caller, expand(at.select(partial, "slow")))
+        self.assertLessEqual(ci_caller, expand(at.select(partial)))
+
     def test_every_script_copier_runs_is_critical(self):
         copier = (at.ROOT / "copier.yml").read_text()
         scripts = set(re.findall(r"src_path \}\}/([\w./-]+)", copier))

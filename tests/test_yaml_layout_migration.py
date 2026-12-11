@@ -524,6 +524,51 @@ class YamlLayoutMigrationTest(unittest.TestCase):
         read, _ = policy_read(project)
         self.assertEqual([".github/**", ".gatekeeper.yml"], read["settings"]["risk"]["paths"])
 
+    def test_an_update_raises_a_range_pin_and_its_sibling_packs_to_the_floor(self) -> None:
+        # kzarzycki/blueprints#7 (a range pin locked below the floor) and kzarzycki/homelab#441 (a sibling pack left
+        # behind, which apm refuses beside the raised engineering pin), through the migration copier.yml runs.
+        project = self.project(STABLE)
+        replace(
+            project / "apm.yml",
+            f"    - git: kzarzycki/agent-skills/engineering\n      ref: {OLD_PIN}\n",
+            "    - git: kzarzycki/agent-skills/engineering\n      ref: ^0.7.0\n"
+            "    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.1.30-next\n",
+        )
+        (project / "apm.lock.yaml").write_text(
+            "lockfile_version: '4'\ndependencies:\n"
+            + "".join(f"- repo_url: kzarzycki/agent-skills\n  name: {package}\n  resolved_ref: {ref}\n"
+                      f"  virtual_path: {package}\n  deployed_files: []\n"
+                      for package, ref in (("engineering", "engineering-v0.7.0"), ("gatekeeper", "gatekeeper-v0.1.30-next")))
+        )
+        commit_project(project, "a range pin and a sibling pack")
+
+        updated = self.update(project)
+
+        output = updated.stdout + updated.stderr
+        self.assertEqual(0, updated.returncode, output)
+        manifest = (project / "apm.yml").read_text()
+        self.assertIn(f"    - git: kzarzycki/agent-skills/engineering\n      ref: {FLOOR}\n", manifest)
+        self.assertIn("    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.37.45-dev\n", manifest)
+        self.assertNotIn("^0.7.0", manifest)
+        self.assertIn(f"kzarzycki/agent-skills/engineering pin ^0.7.0 (apm.lock.yaml: engineering-v0.7.0) is below {FLOOR}",
+                      output)
+        self.assertIn("kzarzycki/agent-skills/gatekeeper pin gatekeeper-v0.1.30-next is below", output)
+        self.assertIn("raised to gatekeeper-v0.37.45-dev", output)
+
+        commit_project(project, "update")
+        env = isolated_agent_env(project)
+        lint = run_mise_task(project, env, "lint:pack-lock")
+        self.assertEqual(1, lint.returncode, lint.stdout + lint.stderr)
+        self.assertIn(f"apm.yml pins kzarzycki/agent-skills/engineering {FLOOR} (apm.lock.yaml: engineering-v0.7.0)", lint.stderr)
+        self.assertIn("apm.yml pins kzarzycki/agent-skills/gatekeeper gatekeeper-v0.37.45-dev "
+                      "(apm.lock.yaml: gatekeeper-v0.1.30-next)", lint.stderr)
+        # re-vendored, the lock holds both pins and it passes
+        lock = project / "apm.lock.yaml"
+        lock.write_text(lock.read_text().replace("engineering-v0.7.0", FLOOR)
+                        .replace("gatekeeper-v0.1.30-next", "gatekeeper-v0.37.45-dev"))
+        passed = run_mise_task(project, env, "lint:pack-lock")
+        self.assertEqual(0, passed.returncode, passed.stdout + passed.stderr)
+
     def test_the_migration_is_temporary_and_names_its_removal(self) -> None:
         script = (ROOT / "_yaml_layout.py").read_text()
         self.assertRegex(script, r"ponytail:[^\n]*(\n[^\n]*)?https://github.com/kzarzycki/project-templates/issues/253")

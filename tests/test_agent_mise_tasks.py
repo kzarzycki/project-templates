@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_agent_layer_generation import ROOT, pinned_pack, render
+from tests.test_agent_layer_generation import ROOT, pin_pack, pinned_pack, render
 from tests.test_loop_switch import GIT, IGNORE, commit, copier, publish, scratch
 from tests.test_seeds import caller
 
@@ -150,6 +150,87 @@ class AgentMiseTasksTest(unittest.TestCase):
             cwd=self.project,
             check=True,
         )
+
+    def test_pack_lock_accepts_a_range_pin_its_locked_release_satisfies(self) -> None:
+        # kzarzycki/flowbench#199: apm resolves a range, so a lock at a release inside it is the pinned pack.
+        manifest = self.project / "apm.yml"
+        refless = manifest.read_text()
+        for ref, locked, passes in (
+            ("^0.5.0", "engineering-v0.5.0", True),
+            ("~0.5.0", "engineering-v0.5.3", True),
+            ("^0.5.0", "engineering-v0.5.4-dev", True),  # the -dev suffix is ignored
+            ("^0.5.0", "engineering-v0.6.0", False),  # a caret keeps the leftmost non-zero part
+            ("^0.5.0", "engineering-v0.4.9", False),
+            ("~0.5.2", "engineering-v0.5.1", False),
+            ("^1.2.0", "engineering-v1.9.0", True),
+            ("^1.2.0", "engineering-v2.0.0", False),
+            ("^0.5.0", "gatekeeper-v0.5.0", False),  # a release of another package
+            ("engineering-v0.5.1", "engineering-v0.5.1", True),  # an exact pin is compared as it was
+            ("engineering-v0.5.0", "engineering-v0.5.1", False),
+        ):
+            with self.subTest(ref=ref, locked=locked):
+                manifest.write_text(refless)
+                pin_pack(self.project, ref)
+                (self.project / "apm.lock.yaml").write_text(
+                    "lockfile_version: '4'\ndependencies:\n- repo_url: kzarzycki/agent-skills\n  name: engineering\n"
+                    f"  resolved_ref: {locked}\n  virtual_path: engineering\n  deployed_files: []\n"
+                )
+                result = self.run_task("lint:pack-lock")
+                self.assertEqual(0 if passes else 1, result.returncode, result.stdout + result.stderr)
+                if not passes:
+                    self.assertIn(f"lint:pack-lock: apm.yml pins kzarzycki/agent-skills/engineering {ref} "
+                                  f"(apm.lock.yaml: {locked})", result.stderr)
+                    self.assertIn("run mise run agent:sync and commit its output", result.stderr)
+
+    def pack_lock(self, ref: str, locked: str) -> subprocess.CompletedProcess[str]:
+        """lint:pack-lock on the engineering pin `ref:` (as written) against a lock at `locked`."""
+        manifest = self.project / "apm.yml"
+        line = "    - kzarzycki/agent-skills/engineering\n"
+        manifest.write_text(manifest.read_text().replace(line, f"    - git: kzarzycki/agent-skills/engineering\n      ref: {ref}\n"))
+        (self.project / "apm.lock.yaml").write_text(
+            "lockfile_version: '4'\ndependencies:\n- repo_url: kzarzycki/agent-skills\n  name: engineering\n"
+            f"  resolved_ref: {locked}\n  virtual_path: engineering\n  deployed_files: []\n"
+        )
+        return self.run_task("lint:pack-lock")
+
+    def test_pack_lock_fails_a_tilde_range_below_its_locked_minor_release(self) -> None:
+        # npm's tilde keeps the minor: ~0.5.0 allows 0.5.x, never 0.6.0
+        result = self.pack_lock("~0.5.0", "engineering-v0.6.0")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("lint:pack-lock: apm.yml pins kzarzycki/agent-skills/engineering ~0.5.0 (apm.lock.yaml: engineering-v0.6.0)",
+                      result.stderr)
+
+    def test_pack_lock_reads_a_quoted_range_pin_as_the_floor_does(self) -> None:
+        # YAML's quotes are no part of the ref: `ref: '^0.5.0'` is the range ^0.5.0
+        for ref in ("'^0.5.0'", '"^0.5.0"'):
+            with self.subTest(ref=ref):
+                manifest = self.project / "apm.yml"
+                text = manifest.read_text()
+                result = self.pack_lock(ref, "engineering-v0.5.0")
+                manifest.write_text(text)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_pack_lock_checks_a_pin_whose_lines_carry_an_inline_comment(self) -> None:
+        # A YAML comment after the source or the ref is no part of either, as the floor reads them: the pin is checked.
+        manifest = self.project / "apm.yml"
+        text = manifest.read_text()
+        line = "    - kzarzycki/agent-skills/engineering\n"
+        commented = ("    - git: kzarzycki/agent-skills/engineering  # the main pack\n"
+                     "      ref: engineering-v0.5.0  # pinned by hand\n")
+        for locked, exit_code in (("engineering-v0.6.0", 1), ("engineering-v0.5.0", 0)):
+            with self.subTest(locked=locked):
+                manifest.write_text(text.replace(line, commented))
+                (self.project / "apm.lock.yaml").write_text(
+                    "lockfile_version: '4'\ndependencies:\n- repo_url: kzarzycki/agent-skills\n  name: engineering\n"
+                    f"  resolved_ref: {locked}\n  virtual_path: engineering\n  deployed_files: []\n"
+                )
+                result = self.run_task("lint:pack-lock")
+                self.assertEqual(exit_code, result.returncode, result.stdout + result.stderr)
+                if exit_code:
+                    self.assertIn("lint:pack-lock: apm.yml pins kzarzycki/agent-skills/engineering engineering-v0.5.0 "
+                                  "(apm.lock.yaml: engineering-v0.6.0)", result.stderr)
+                else:
+                    self.assertIn("apm.lock.yaml holds every pin (1)", result.stdout)
 
     def test_sync_default_converges_and_validates(self) -> None:
         result = self.run_task("agent-sync")  # the old name runs as an alias
