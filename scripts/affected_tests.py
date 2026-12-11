@@ -176,6 +176,7 @@ SLOW: dict[str, float] = {
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_old_file_and_its_destination_both_holding_the_projects_content_stop_the_update": 11.0,
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_dev_release_converts_every_setting_and_keeps_the_prose": 7.9,
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_stable_release_converts_every_setting_and_keeps_the_prose": 7.2,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_raises_a_range_pin_and_its_sibling_packs_to_the_floor": 3.0,
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_updated_project_fails_a_required_check_until_it_re_vendors": 3.7,
 }
 
