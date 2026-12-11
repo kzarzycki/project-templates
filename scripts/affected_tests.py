@@ -164,8 +164,7 @@ SLOW: dict[str, float] = {
     "tests.test_seeds.AdrSeedTest.test_adopting_into_a_repo_with_its_own_adrs_leaves_the_folder_as_it_was": 4.3,
     "tests.test_seeds.AdrSeedTest.test_an_update_does_not_add_the_seed_to_an_adopted_repo": 5.2,
     "tests.test_seeds.CiCallerTest": 10.2,
-    "tests.test_seeds.CompiledInstructionsTest": 3.8,  # #265's tests: this VM's times, not ubuntu-latest's
-    "tests.test_seeds.MiseMergeTest": 14.1,
+    "tests.test_seeds.MiseMergeTest": 14.1,  # #265's tests: this VM's times, not ubuntu-latest's
     "tests.test_seeds.PrTemplateSeedTest": 62.0,
     "tests.test_seeds.StarterSeedTest": 20.7,
     "tests.test_workflow_policy.WorkflowPolicyTest.test_ghalint_passes_on_a_generated_project_of_every_template": 12.6,
