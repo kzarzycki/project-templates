@@ -3,6 +3,7 @@ update; every other file merges; the side files a seed includes (ruff's base, th
 
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -378,6 +379,20 @@ class CiCallerTest(unittest.TestCase):
         before = (project / ".github/workflows/ci.yml").read_text()
         self.assertIn("are not the template's", caller(project))
         self.assertEqual(before, (project / ".github/workflows/ci.yml").read_text())
+
+    def test_only_a_grant_of_exactly_contents_read_is_left_out_of_the_comparison(self) -> None:
+        spec = importlib.util.spec_from_file_location("_ci_caller", ROOT / "_ci_caller.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        job = ["  lint:", "    runs-on: ubuntu-latest"]
+        self.assertEqual(job, module.code(["  lint:", "    permissions:", "      contents: read # why", "    runs-on: ubuntu-latest"]))
+        self.assertEqual(job, module.code(["  lint:", "    runs-on: ubuntu-latest", "    permissions:", "      contents: read"]))
+        for grant in (["      contents: write"], ["      actions: read"], ["      contents: read", "      actions: read"]):
+            with self.subTest(grant=grant):
+                lines = ["  lint:", "    permissions:", *grant, "    runs-on: ubuntu-latest"]
+                self.assertEqual(lines, module.code(lines))
+        flat = ["  lint:", "    permissions:", "    contents: read", "    runs-on: ubuntu-latest"]  # not a grant under it
+        self.assertEqual(flat, module.code(flat))
 
     def test_a_lint_job_with_a_wider_grant_is_left_as_it_is(self) -> None:
         # Only a grant of exactly `contents: read` counts as the template's (#276): a wider one is the repo's, and the
