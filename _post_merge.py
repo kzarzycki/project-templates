@@ -54,13 +54,9 @@ def seed_matcher(root: Path):
     import yaml
 
     config = yaml.safe_load((root / "copier.yml").read_text())
-    context = {key: value["default"] for key, value in config.items()
-               if not key.startswith("_") and isinstance(value, dict) and isinstance(value.get("default"), str)
-               and "{" not in value["default"]}
-    context.update(answers())
-    env = jinja2.sandbox.SandboxedEnvironment()
-    patterns = [env.from_string(pattern).render(context) for pattern in config.get("_skip_if_exists", [])]
-    kind = "gitignore" if int(pathspec.__version__.split(".")[0]) >= 1 else "gitwildmatch"
+    env, given = jinja2.sandbox.SandboxedEnvironment(), answers()  # a pattern names only questions the project answered
+    patterns = [env.from_string(pattern).render(given) for pattern in config.get("_skip_if_exists", [])]
+    kind = "gitignore" if int(pathspec.__version__.split(".")[0]) >= 1 else "gitwildmatch"  # copier's own choice
     return pathspec.PathSpec.from_lines(kind, patterns).match_file
 
 

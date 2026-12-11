@@ -127,9 +127,7 @@ fi
 #    exists (an adoption, or any update) keeps its hooks as they are: pre-commit would
 #    move each one to .legacy and chain it, and this task runs with its output hidden.
 #    `mise run setup:dev` installs them when the owner chooses.
-if [ "$scratch_render" = true ]; then
-  :
-elif [ "$fresh_repo" != true ]; then
+if [ "$fresh_repo" != true ]; then
   log "hooks not installed: run mise run setup:dev"
 elif with_tools pre-commit --version >/dev/null 2>&1; then
   with_tools pre-commit install -f --allow-missing-config --install-hooks >/dev/null 2>&1 && log "pre-commit installed" || true

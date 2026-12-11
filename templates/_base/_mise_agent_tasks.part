@@ -266,11 +266,9 @@ def drifted():
 
 # The paths git ignores: none outside a work tree, and never a tracked one.
 def ignored(paths):
-    if not paths:
-        return set()
     found = subprocess.run(["git", "check-ignore", "-z", "--stdin"], input="".join(f"{path}\\0" for path in paths).encode(),
                            capture_output=True)
-    return set(found.stdout.decode().split("\\0")) - {""} if found.returncode == 0 else set()
+    return set(found.stdout.decode().split("\\0")) - {""}
 
 
 # The skill root a dropped file may be removed from: one the lock deploys skill directories into
