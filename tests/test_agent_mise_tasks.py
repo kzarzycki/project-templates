@@ -182,6 +182,34 @@ class AgentMiseTasksTest(unittest.TestCase):
                                   f"(apm.lock.yaml: {locked})", result.stderr)
                     self.assertIn("run mise run agent:sync and commit its output", result.stderr)
 
+    def pack_lock(self, ref: str, locked: str) -> subprocess.CompletedProcess[str]:
+        """lint:pack-lock on the engineering pin `ref:` (as written) against a lock at `locked`."""
+        manifest = self.project / "apm.yml"
+        line = "    - kzarzycki/agent-skills/engineering\n"
+        manifest.write_text(manifest.read_text().replace(line, f"    - git: kzarzycki/agent-skills/engineering\n      ref: {ref}\n"))
+        (self.project / "apm.lock.yaml").write_text(
+            "lockfile_version: '4'\ndependencies:\n- repo_url: kzarzycki/agent-skills\n  name: engineering\n"
+            f"  resolved_ref: {locked}\n  virtual_path: engineering\n  deployed_files: []\n"
+        )
+        return self.run_task("lint:pack-lock")
+
+    def test_pack_lock_fails_a_tilde_range_below_its_locked_minor_release(self) -> None:
+        # npm's tilde keeps the minor: ~0.5.0 allows 0.5.x, never 0.6.0
+        result = self.pack_lock("~0.5.0", "engineering-v0.6.0")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("lint:pack-lock: apm.yml pins kzarzycki/agent-skills/engineering ~0.5.0 (apm.lock.yaml: engineering-v0.6.0)",
+                      result.stderr)
+
+    def test_pack_lock_reads_a_quoted_range_pin_as_the_floor_does(self) -> None:
+        # YAML's quotes are no part of the ref: `ref: '^0.5.0'` is the range ^0.5.0
+        for ref in ("'^0.5.0'", '"^0.5.0"'):
+            with self.subTest(ref=ref):
+                manifest = self.project / "apm.yml"
+                text = manifest.read_text()
+                result = self.pack_lock(ref, "engineering-v0.5.0")
+                manifest.write_text(text)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     def test_sync_default_converges_and_validates(self) -> None:
         result = self.run_task("agent-sync")  # the old name runs as an alias
 

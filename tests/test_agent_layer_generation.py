@@ -2752,6 +2752,50 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertEqual(pinned, manifest.read_text())
         self.assertEqual("", result.stdout)
 
+    def test_the_floor_raises_a_tilde_range_whose_locked_release_is_below_it(self) -> None:
+        # npm's `~X.Y.Z`, the other range form the spec names, is judged like a caret: by the locked release.
+        project = render(include_mise=True, include_agent_layer=True)
+        pin_pack(project, "~0.5.0")
+        self.lock(project, "engineering-v0.5.2")
+        result = self.run_floor(project)
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}], self.pins(project))
+        self.assertEqual([f"  → apm.yml's kzarzycki/agent-skills/engineering pin ~0.5.0 (apm.lock.yaml: engineering-v0.5.2) is "
+                          f"below {PACK_REF}, the oldest release that reads this template's files: raised to {PACK_REF}; run "
+                          "mise run agent:sync and commit its output"], result.stdout.splitlines())
+
+    def test_the_floor_leaves_apm_yml_alone_beside_a_stale_apm_yml_new(self) -> None:
+        # a run that stopped between writing apm.yml.new and moving it left the file behind; the next floor, with no pin
+        # to change, must not move that stale file over apm.yml
+        project = render(include_mise=True, include_agent_layer=True)
+        pin_pack(project, PACK_REF)
+        manifest = project / "apm.yml"
+        pinned = manifest.read_bytes()
+        (project / "apm.yml.new").write_text("stale: an older apm.yml\n")
+        result = self.run_floor(project)
+        self.assertEqual("", result.stdout)
+        self.assertEqual(pinned, manifest.read_bytes())
+
+    def test_the_floor_reads_a_source_line_with_an_inline_comment(self) -> None:
+        # a `# comment` after the source is YAML's, not part of it: the pin is judged, and the comment stays
+        project = render(include_mise=True, include_agent_layer=True)
+        manifest = project / "apm.yml"
+        refless = manifest.read_text()
+        line = "    - kzarzycki/agent-skills/engineering\n"
+        self.lock(project, "engineering-v0.5.0")
+        for form, before, after in (
+            ("git", "    - git: kzarzycki/agent-skills/engineering  # the main pack\n      ref: ^0.5.0\n",
+             f"    - git: kzarzycki/agent-skills/engineering  # the main pack\n      ref: {PACK_REF}\n"),
+            ("short", "    - kzarzycki/agent-skills/engineering  # the main pack\n",
+             f"    - git: kzarzycki/agent-skills/engineering  # the main pack\n      ref: {PACK_REF}\n"),
+        ):
+            with self.subTest(form=form):
+                manifest.write_text(refless.replace(line, before))
+                result = self.run_floor(project)
+                self.assertEqual(refless.replace(line, after), manifest.read_text())
+                self.assertIn(f"apm.yml's kzarzycki/agent-skills/engineering pin", result.stdout)
+                self.assertIn(f"raised to {PACK_REF}", result.stdout)
+                self.assertNotIn("#<ref> form", result.stdout)
+
     def test_the_floor_raises_every_agent_skills_pin_to_the_engineering_release(self) -> None:
         # kzarzycki/homelab#441: apm refuses engineering at the floor beside gatekeeper-v0.1.30-next. agent-skills tags
         # every package at each release, so `<package>-v<the engineering version>` exists.
