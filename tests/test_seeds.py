@@ -350,6 +350,7 @@ class MiseMergeTest(unittest.TestCase):
         result = update_to_this_tree(project)
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("_post_merge.py: mise.toml is not valid TOML: Invalid value (at line ", result.stderr)
+        self.assertNotIn("set these twice", result.stderr)
         self.assertIn("run = echo ours\n", (project / "mise.toml").read_text())
 
 
