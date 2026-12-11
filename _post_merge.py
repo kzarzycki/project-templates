@@ -7,9 +7,11 @@ update, and every difference from it is the update's. This does two jobs with th
 - **Keep the seeds.** Copier deletes each file the old render had and the new one lacks, by name, without checking
   `_skip_if_exists`: answering `include_example=false` deletes the committed starter code, `include_ci=false` a
   committed ci.yml. Each file HEAD tracks, that is now missing, and that a `_skip_if_exists` pattern of copier.yml
-  covers (rendered with the project's answers and matched as copier matches them) goes back to HEAD's copy. So does
-  .apm/instructions (#182), which no template renders any more: a compiled project's own instructions.
-- **Check the merged TOML.** Each TOML file the update changed must parse. A key set twice in one table, or a table
+  covers (rendered with the project's answers and matched as copier matches them) goes back to HEAD's copy. The loop's
+  seeds are patterns only while the loop is on, so turning it off still removes them. HEAD's .apm/instructions goes
+  back too (#182): no template renders it any more, so what is there is a compiled project's own instructions.
+- **Check the merged TOML.** Each TOML file the merge modified must parse (a file the update adds is the template's
+  render). A key set twice in one table, or a table
   declared twice, stops the update even where the two lines are the same, naming the file, the table and each key: the
   merge keeps the project's line beside the template's without a conflict marker, and only the owner knows which pin
   is meant. Nothing is dropped; a file with copier's conflict markers is left to the owner, who resolves it anyway.
