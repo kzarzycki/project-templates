@@ -979,8 +979,15 @@ The template states one version of the engineering pack, its floor: `engineering
   above the floor under it once, at generation, found with `git ls-remote --tags` on the pack's repo (a `-dev`
   or `-next` tag never counts), else the floor itself, offline too. From then on the ref is the project's
   line in `apm.yml`; Renovate moves it, and so can you. `copier update` raises a release pin below the floor to it
-  (`_pack_pin.sh floor`), in one line, and leaves a newer pin, a branch or a commit alone; `lint:pack-lock` then
-  fails until `mise run agent:sync` has re-vendored the pack.
+  (`_pack_pin.sh floor`), in one line, and leaves a newer pin alone. A pin with no `ref:`, or a `^X.Y.Z`/`~X.Y.Z`
+  range, is judged by the release `apm.lock.yaml` resolved it to (with no lock entry, a range by its own version, and
+  a ref-less line stays: apm installs the default branch); below the floor, it gets an exact pin at the floor. The
+  sibling packs (`gatekeeper`, `loop`, `engineering-hooks`, any `kzarzycki/agent-skills/*` line) move to the
+  engineering pin's release under their own name (`gatekeeper-vX.Y.Z`), or to the floor's when that pin is not an
+  exact release; a sibling pinned newer stays. Pins inside merge conflict markers are raised on each side and the
+  markers kept, for you to resolve. A branch or a commit stays, with a line naming it. Each raise prints one line, and
+  `lint:pack-lock` then fails until `mise run agent:sync` has re-vendored the pack. The lint accepts a range pin
+  whose locked release satisfies it, as npm reads `^` and `~`.
 - **The release line.** `renovate.json` extends the pack's preset,
   `github>kzarzycki/agent-skills//renovate/stable`, which holds the manager that finds the pin and
   follows stable tags only. To follow the `-dev` tags too, change that one line to

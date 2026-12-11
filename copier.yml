@@ -249,9 +249,10 @@ _migrations:
   # merge has just rendered.
   - "'{{ _copier_python }}' '{{ _copier_conf.src_path }}/_yaml_layout.py' finish '{{ _copier_conf.src_path }}'"
 
-  # Every update, after the merge: a pack pin below the floor the rendered files need is raised to it (#252), before the
-  # preset below reads it. The project re-vendors with mise run agent:sync; lint:pack-lock fails until it does.
-  - "bash '{{ _copier_conf.src_path }}/_pack_pin.sh' floor kzarzycki/agent-skills/engineering"
+  # Every update, after the merge: every agent-skills pin below the floor the rendered files need is raised to it, and the
+  # sibling packs to the engineering pin's release (#252, #264), before the preset below reads it. The project re-vendors
+  # with mise run agent:sync; lint:pack-lock fails until it does.
+  - "bash '{{ _copier_conf.src_path }}/_pack_pin.sh' floor kzarzycki/agent-skills"
 
   # Every update, after the merge: renovate.json's pack preset follows the pins' release line. A migration and not a
   # task, since copier runs tasks on the fresh render before it puts the project's own apm.yml back.
