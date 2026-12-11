@@ -335,6 +335,7 @@ class MiseMergeTest(unittest.TestCase):
             text = mise.read_text().replace('fnox = "1.30.0"\n', 'fnox = "1.30.0"\n# our pins: """ see below\n"node" = "22"\n', 1)
             script = "[tasks.'lint:pack-lock']\nrun = '''\npython3 - <<'EOF'\n\"\"\"Our check.\nx = 1\nx = 2\n\"\"\"\nEOF\n'''\n\n"
             script += '[tasks.ours]\nrun = """\necho one\n"""\nrun = """\necho two\n"""\n\n'  # a multi-line value set twice
+            script += '[[ours]]\nname = "a"\nname = "b"\n\n'  # in an entry of an array of tables
             mise.write_text(text.replace("\n# Launcher tasks", f"\n{script}# Launcher tasks", 1))
 
         project = v031_project("authoring/content", write_differently)
@@ -343,7 +344,7 @@ class MiseMergeTest(unittest.TestCase):
         message = [line for line in result.stderr.splitlines() if line.startswith("_post_merge.py: mise.toml")]
         self.assertEqual(1, len(message), result.stderr)
         named = message[0].split("; the merge set these twice: ")[1].split(". Keep one of each")[0].split("; ")
-        self.assertEqual(['[tasks.ours] sets run twice', '[tools] sets node twice',
+        self.assertEqual(['[ours] sets name twice', '[tasks.ours] sets run twice', '[tools] sets node twice',
                           'table [tasks."lint:pack-lock"] is declared twice'], sorted(named))
 
     def test_a_file_with_conflict_markers_is_left_to_the_owner(self) -> None:
