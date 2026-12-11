@@ -444,6 +444,47 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertIn("mise run agent:intake", result.stderr)
                 self.assertEqual([], self.commands())
 
+    def test_sync_deploys_a_missing_file_git_ignores_and_refuses_one_it_tracks(self) -> None:
+        # #265 (kzarzycki/homelab#441): a project that gitignores .claude/ has none of its deployed files after a clone,
+        # and no commit can carry their deletion, so they are no edit. A missing file git doesn't ignore still is one.
+        self.use_project_without_fnox()
+        path = ".claude/skills/wayfinder/SKILL.md"
+        self.drift(path)
+        with (self.project / ".gitignore").open("a") as gitignore:
+            gitignore.write(".claude/\n")
+        self.initialize_git()
+        self.assertFalse((self.project / path).exists())
+
+        cloned = self.run_task("agent:sync")
+
+        self.assertEqual(0, cloned.returncode, cloned.stderr)
+        self.assertIn(f"{self.bin}/apm install --target claude,codex,antigravity", self.commands())
+
+        def git(*args: str) -> None:
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args], cwd=self.project,
+                           check=True, capture_output=True)
+
+        skill, gitignore = self.project / path, self.project / ".gitignore"
+        for case in ("tracked though .gitignore lists it", "no ignore rule"):
+            with self.subTest(case=case):
+                if case == "no ignore rule":
+                    git("rm", "-q", "--cached", path)
+                    gitignore.write_text(gitignore.read_text().replace(".claude/\n", ""))
+                    git("commit", "--no-verify", "-qam", "untrack it, ignore nothing")
+                else:
+                    skill.parent.mkdir(parents=True, exist_ok=True)
+                    skill.write_text("pristine\n")
+                    git("add", "-f", path)
+                    git("commit", "--no-verify", "-qm", "track it")
+                    skill.unlink()  # a deletion a commit can carry
+                self.log.unlink(missing_ok=True)
+
+                refused = self.run_task("agent:sync")
+
+                self.assertEqual(1, refused.returncode, refused.stderr)
+                self.assertIn(f"{path} differs from the pack's copy", refused.stderr)
+                self.assertEqual([], self.commands())
+
     def test_sync_refuses_while_a_patch_is_unresolved(self) -> None:
         self.use_project_without_fnox()
         path = ".claude/skills/wayfinder/SKILL.md"

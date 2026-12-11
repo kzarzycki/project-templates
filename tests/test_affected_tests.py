@@ -160,7 +160,7 @@ class TierTests(unittest.TestCase):
 
     def test_a_critical_path_runs_the_slow_tests_it_selects(self):
         for path in ("copier.yml", "_post_gen.sh", "_ci_caller.py", "_pack_pin.sh", "templates/_base/_apm_yml.part",
-                     "_ruleset_keep.sh", "_loop_docs.py", "_apm_keep.sh"):
+                     "_ruleset_keep.sh", "_loop_docs.py", "_post_merge.py"):
             with self.subTest(path=path):
                 self.assertEqual(sorted(self.SLOW), sorted(at.select(["docs/x.md", path], "slow")))
                 self.assertEqual(ALL, at.select([path]))

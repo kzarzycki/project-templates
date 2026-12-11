@@ -167,7 +167,7 @@ _exclude:
   - "_post_gen.sh"
   - "_pack_pin.sh"
   - "_ruleset_keep.sh"
-  - "_apm_keep.sh"
+  - "_post_merge.py"
   - "_ci_caller.py"
   - "_loop_docs.py"
   - "_yaml_layout.py"
@@ -263,10 +263,13 @@ _migrations:
   # each only where the file holds the template's own text. A migration, since it must see the project's files.
   - "python3 '{{ _copier_conf.src_path }}/_loop_docs.py' '{{ _copier_conf.src_path }}' '{{ loop | default(false) }}'"
 
-  # agent_layer_mode=compiled is gone (#182): a compiled project's .apm/instructions survive the update.
-  # No version, so it runs after every update's merge: a project on a -dev tag (vX.Y.0-dev.N sorts below every
-  # version a migration could name in between) still gets it. The script does nothing without the folder in HEAD.
-  - "bash '{{ _copier_conf.src_path }}/_apm_keep.sh'"
+  # Every update, after the merge (#265): each seed the project committed and the merge deleted goes back to HEAD's copy,
+  # whatever the answers (copier deletes a file the new render lacks without checking _skip_if_exists), and so does a
+  # compiled project's .apm/instructions (#182). Then each TOML file the merge changed must parse with no key or table
+  # set twice, or the update stops naming them: the merge keeps the project's pin beside the template's with no
+  # conflict marker. No version, so a project on a -dev tag gets it too. Copier's own Python, for PyYAML, Jinja2 and
+  # pathspec.
+  - "'{{ _copier_python }}' '{{ _copier_conf.src_path }}/_post_merge.py' '{{ _copier_conf.src_path }}'"
 
 _tasks:
   - "bash '{{ _copier_conf.src_path }}/_post_gen.sh' '{{ project_type }}' '{{ language | default('', true) }}' '{{ _copier_operation }}' '{{ default_branch }}'"
