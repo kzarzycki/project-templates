@@ -2664,6 +2664,8 @@ class PackVersionOwnershipTest(unittest.TestCase):
             ("engineering-v0.37.45", "engineering-v0.37.45"),  # the stable release of the floor's version is newer
             ("engineering-v0.38.0-next", "engineering-v0.38.0-next"),
             ("main", "main"),  # a branch or a commit is the project's choice
+            ("'^0.5.0'", PACK_REF),  # with no lock entry, a range is judged by its own version
+            ("~0.38.0", "~0.38.0"),
         ):
             with self.subTest(ref=ref):
                 manifest.write_text(refless)
@@ -2677,6 +2679,19 @@ class PackVersionOwnershipTest(unittest.TestCase):
         result = self.run_floor(project)
         self.assertEqual(refless, manifest.read_text())  # a ref-less line with no lock entry installs the default branch
         self.assertIn("kzarzycki/agent-skills/engineering has no ref and apm.lock.yaml no entry for it", result.stdout)
+        manifest.write_text(refless.replace("    - kzarzycki/agent-skills/engineering\n", "    - kzarzycki/agent-skills/engineering#main\n"))
+        result = self.run_floor(project)
+        self.assertIn("kzarzycki/agent-skills/engineering#main is pinned in the <source>#<ref> form", result.stdout)
+        # a range locked at no release (a commit) can't be judged: named, left as it is
+        manifest.write_text(refless)
+        pin_pack(project, "^0.5.0")
+        self.lock(project, "engineering-v0.5.0")
+        lock = project / "apm.lock.yaml"
+        lock.write_text(lock.read_text().replace("resolved_ref: engineering-v0.5.0", "resolved_ref: 0123abc"))
+        pinned = manifest.read_text()
+        result = self.run_floor(project)
+        self.assertEqual(pinned, manifest.read_text())
+        self.assertIn("pin ^0.5.0 (apm.lock.yaml: 0123abc) is locked at no release", result.stdout)
 
     def test_the_floor_pins_a_ref_less_line_whose_locked_release_is_below_it(self) -> None:
         # kzarzycki/blueprints#7: apm installs the locked release for a ref-less line, so the lock is what is judged.
@@ -2694,15 +2709,23 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertRegex(result.stdout, r"kzarzycki/agent-skills/engineering .*engineering-v0\.7\.0.* is below "
                                         r"engineering-v0\.37\.45-dev.*raised to engineering-v0\.37\.45-dev; run mise run agent:sync")
 
+        # the `- git:` form with no ref gains one under it, its other keys kept
+        manifest.write_text(before.replace("    - kzarzycki/agent-skills/engineering\n",
+                                           "    - git: kzarzycki/agent-skills/engineering\n      alias: eng\n"))
+        self.run_floor(project)
+        self.assertEqual(before.replace("    - kzarzycki/agent-skills/engineering\n", pinned + "      alias: eng\n"),
+                         manifest.read_text())
+
     def test_the_floor_raises_a_range_pin_whose_locked_release_is_below_it(self) -> None:
         # kzarzycki/flowbench#199: apm resolves `^0.5.0` to the 0.5 line, below the floor.
         project = render(include_mise=True, include_agent_layer=True)
         manifest = project / "apm.yml"
         refless = manifest.read_text()
-        pin_pack(project, "^0.5.0")
+        pin_pack(project, "^0.5.0  # the 0.5 line")
         self.lock(project, "engineering-v0.5.0")
         result = self.run_floor(project)
         self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}], self.pins(project))
+        self.assertIn(f"      ref: {PACK_REF}  # the 0.5 line\n", manifest.read_text())  # only the ref changes
         self.assertIn(f"pin ^0.5.0 (apm.lock.yaml: engineering-v0.5.0) is below {PACK_REF}", result.stdout)
         self.assertIn("run mise run agent:sync", result.stdout)
 
@@ -2764,7 +2787,8 @@ class PackVersionOwnershipTest(unittest.TestCase):
         manifest = project / "apm.yml"
         line = "    - kzarzycki/agent-skills/engineering\n"
         markers = ("<<<<<<< before updating\n", "||||||| last update\n", "=======\n", ">>>>>>> after updating\n")
-        conflicted = manifest.read_text().replace(line, (
+        rendered = manifest.read_text()
+        conflicted = rendered.replace(line, (
             f"{markers[0]}    - git: kzarzycki/agent-skills/engineering\n      ref: ^0.5.0\n{markers[1]}{line}"
             f"{markers[2]}{line}{markers[3]}"))
         manifest.write_text(conflicted)
@@ -2783,6 +2807,18 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertIn("pin <no ref> (apm.lock.yaml: engineering-v0.5.0) is below", result.stdout)
         self.assertIn("apm.yml has merge conflict markers", result.stdout)
         self.assertIn("resolve the conflict", result.stdout)
+
+        # markers between the `- git:` line and its ref: each side's ref is still that pack's
+        source = "    - git: kzarzycki/agent-skills/engineering\n"
+        manifest.write_text(rendered.replace(line, (
+            f"{source}{markers[0]}      ref: ^0.5.0\n{markers[2]}      ref: engineering-v0.36.0\n{markers[3]}"
+            "    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.1.30-next\n")))
+        result = self.run_floor(project)
+        self.assertIn(f"{source}{markers[0]}      ref: {PACK_REF}\n{markers[2]}      ref: {PACK_REF}\n{markers[3]}"
+                      "    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.37.45-dev\n",
+                      manifest.read_text())
+        self.assertIn("pin engineering-v0.36.0 is below", result.stdout)
+        self.assertIn("apm.yml has merge conflict markers", result.stdout)
 
     def test_setup_offline_pins_the_floor_and_says_so(self) -> None:
         scratch = self.scratch()
