@@ -601,6 +601,11 @@ class CiCallerTest(unittest.TestCase):
         self.assertIn("add the job `loop` from the template's templates/_base/_ci_loop_job.yml beside its own jobs", note)
         self.assertIn("rerun mise run setup:github", note)
         self.assertEqual(before, (project / ".github/workflows/ci.yml").read_bytes())  # a seed: only the note changes
+        # a ci.yml with the old jobs, whose opening comment the repo rewrote, still gets the old advice
+        old = self.updated()
+        ci = old / ".github/workflows/ci.yml"
+        ci.write_text(ci.read_text().replace("  # The merge checks are the mise task group check:*", "  # Our merge checks", 1))
+        self.assertIn("replace its jobs plan, part, lint and check", caller(old))
 
     def test_a_job_running_pre_commit_outside_mise_is_named_in_the_note(self) -> None:
         # kzarzycki/agent-browser-plugin-1password#39: `build` runs `pipx run pre-commit run --all-files`
