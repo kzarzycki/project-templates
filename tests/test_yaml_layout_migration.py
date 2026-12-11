@@ -739,6 +739,32 @@ body:
         self.assertIn("loop:\n  # x\n  cap: 4\n", text)
         self.assertEqual({"checks": {"gate": "# x\nmise run check\n"}, "loop": {"cap": 4}}, yaml.safe_load(text))
 
+    def test_a_body_item_without_an_id_keeps_its_own_options(self) -> None:
+        project = self.scratch()
+        forms = project / ".github/ISSUE_TEMPLATE"
+        forms.mkdir(parents=True)
+        (forms / "bug.yml").write_text("""name: Bug report
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - area:docs
+  - type: dropdown
+    attributes:
+      label: Severity
+      options:
+        - low
+        - high
+""")
+        done = self.finish(project, {"policy": False, "converted": [], "carried": [],
+                                     "tracker": {"components": ["api"], "categories": []}})
+        self.assertEqual(0, done.returncode, done.stderr)
+        form = yaml.safe_load((forms / "bug.yml").read_text())
+        self.assertEqual(["area:api"], form["body"][0]["attributes"]["options"])
+        self.assertEqual(["low", "high"], form["body"][1]["attributes"]["options"])
+
     def test_the_closing_note_is_a_whole_sentence(self) -> None:
         project = self.scratch()
         done = self.finish(project, {"policy": True, "converted": [], "carried": [], "tracker": None})
