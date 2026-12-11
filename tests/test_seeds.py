@@ -3,18 +3,20 @@ update; every other file merges; the side files a seed includes (ruff's base, th
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import shutil
 import subprocess
 import sys
 import tomllib
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
 
 from tests.test_adopt_merge import TASKS_ENV
-from tests.test_agent_layer_generation import ROOT, render, retag_template, template_repo
+from tests.test_agent_layer_generation import ROOT, render, retag_template, template_from_tag, template_repo
 from tests.test_loop_switch import GIT, IGNORE, files, publish, scratch
 
 OWN = b"our own pull request template\n"
@@ -188,6 +190,133 @@ class StarterSeedTest(unittest.TestCase):
                     if step == "update":
                         run_copier(project, "update", "--defaults", "--trust", "--skip-tasks", "--vcs-ref", "v1.0.1")
                     self.assertEqual(own, {name: (project / name).read_text() for name in own}, step)
+
+    @staticmethod
+    @functools.cache
+    def committed_starter_project() -> Path:
+        """A software/python project copied with the starter code on and committed, then one starter file edited and
+        committed (#265: kzarzycki/flowbench#199). The update re-renders the same tag with other answers."""
+        template = template_repo(scratch(), "template", "v1.0.0")
+        project = repo({})
+        run_copier(project, "copy", "--defaults", "--trust", "--skip-tasks", "--vcs-ref", "v1.0.0", "--data", "project_name=own",
+                   "--data", "project_type=software/python", "--data", "loop=false", str(template), ".")
+        with (project / STARTER_EDITED).open("a") as file:
+            file.write("OURS = 1\n")
+        commit(project, "our edit of the starter code")
+        return project
+
+    def updated_with(self, *answers: str) -> tuple[Path, str]:
+        """A copy of the committed starter project, updated with its tasks and `answers` (`key=value`); its output."""
+        project = scratch() / "project"
+        shutil.copytree(self.committed_starter_project(), project, symlinks=True)
+        data = [argument for answer in answers for argument in ("--data", answer)]
+        return project, copier_with_tasks(project, *update_args("v1.0.0"), *data)
+
+    def test_answering_no_example_on_update_keeps_the_committed_starter_code(self) -> None:
+        project, output = self.updated_with("include_example=false")
+        for name in (STARTER_EDITED, "tests/test_smoke.py"):  # one edited, one as the template wrote it
+            with self.subTest(name=name):
+                self.assertEqual(head(project, name), (project / name).read_bytes())
+        self.assertIs(False, yaml.safe_load((project / ".copier-answers.yml").read_text())["include_example"])
+        # copier's scratch render of the new template has no src: post-gen there makes no repo and no commit, so the
+        # update's output has no first commit's lint run in it
+        self.assertNotIn("git initialised (branch", output)
+        self.assertNotIn("initial commit created", output)
+        self.assertEqual(1, output.count("✓ Project ready."), output)  # the project's own run only
+
+    def test_an_update_never_deletes_a_seed_the_project_committed(self) -> None:
+        # the question's help: "the repo's own workflows stay as they are"
+        project, _ = self.updated_with("include_ci=false")
+        for name in (".github/workflows/ci.yml", ".github/check-paths.yml"):
+            with self.subTest(name=name):
+                self.assertEqual(head(project, name), (project / name).read_bytes())
+        self.assertEqual("", subprocess.run(["git", "status", "--porcelain", "--", ".github/workflows/ci.yml", "src", "tests"],
+                                            cwd=project, check=True, capture_output=True, text=True).stdout)
+
+
+STARTER_EDITED = "src/own/__init__.py"
+
+
+def head(project: Path, name: str) -> bytes:
+    return subprocess.run(["git", "show", f"HEAD:{name}"], cwd=project, check=True, capture_output=True).stdout
+
+
+# The template's v0.3.1 tag, which kzarzycki/blueprints#7, kzarzycki/flowbench#199 and kzarzycki/agent-browser-plugin-1password#39
+# updated from (#265): its python ci.yml has one job, `build`, running `pipx run pre-commit run --all-files`.
+V031 = "v0.3.1"
+
+
+@functools.cache
+def v031_template() -> Path:
+    """A template repo whose v0.3.1 tag is that release and whose v0.21.0 tag is this tree."""
+    try:
+        return template_from_tag(scratch() / "template", V031, "v0.21.0")
+    except subprocess.CalledProcessError:
+        raise unittest.SkipTest(f"{V031} is not in this clone's history (a shallow checkout)") from None
+
+
+def v031_project(project_type: str, edit: Callable[[Path], None] | None = None) -> Path:
+    """A project rendered at v0.3.1, `edit`ed and committed: a git repository copier update can take to this tree."""
+    project = scratch() / "project"
+    subprocess.run(["copier", "copy", "--trust", "--defaults", "--skip-tasks", "--vcs-ref", V031, "-d", "project_name=old",
+                    "-d", f"project_type={project_type}", str(v031_template()), str(project)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    if edit:
+        edit(project)
+    commit(project, f"generated from {V031}")
+    return project
+
+
+def update_to_this_tree(project: Path) -> subprocess.CompletedProcess[str]:
+    """copier update to this tree with its tasks, as a project runs it."""
+    return subprocess.run(["copier", "update", "--trust", "--defaults", "--vcs-ref", "v0.21.0"], cwd=project, env=TASKS_ENV,
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+
+class MiseMergeTest(unittest.TestCase):
+    """#265: the update's merge can set a mise.toml key or table twice with no conflict marker (kzarzycki/blueprints#7):
+    the update stops, naming each, and leaves both lines for the owner to choose from."""
+
+    def test_a_tool_pinned_twice_by_the_merge_stops_the_update_naming_the_keys(self) -> None:
+        # The project's own pins after the last line of [tools]; the template pins both now (authoring/content's node
+        # runs markdownlint), at other lines. gitleaks' two lines are the same: it stops all the same.
+        own = 'node = "22"\ngitleaks = "8.30.1"\n'
+
+        def pin(project: Path) -> None:
+            mise = project / "mise.toml"
+            self.assertIn('fnox = "1.30.0"\n\n', mise.read_text())
+            mise.write_text(mise.read_text().replace('fnox = "1.30.0"\n', f'fnox = "1.30.0"\n{own}', 1))
+
+        project = v031_project("authoring/content", pin)
+        result = update_to_this_tree(project)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        message = [line for line in result.stderr.splitlines() if line.startswith("_post_merge.py: mise.toml")]
+        self.assertEqual(1, len(message), result.stderr)
+        for named in ("[tools] sets node twice", "[tools] sets gitleaks twice"):
+            self.assertIn(named, message[0])
+        lines = (project / "mise.toml").read_text().splitlines()
+        self.assertIn('node = "22"', lines)  # the project's
+        self.assertEqual(1, sum(line.startswith('node = "24"') for line in lines))  # the template's
+        self.assertEqual(2, lines.count('gitleaks = "8.30.1"'))
+
+    def test_a_table_declared_twice_by_the_merge_stops_the_update_naming_it(self) -> None:
+        # Between v0.3.1's own tasks, where the merge leaves no conflict marker (at the end of the file it would: a file
+        # with markers is the owner's to resolve, and mise fails on it loudly).
+        def declare(project: Path) -> None:
+            mise = project / "mise.toml"
+            self.assertIn("\n# Launcher tasks", mise.read_text())
+            mise.write_text(mise.read_text().replace("\n# Launcher tasks", '\n[tasks."lint:pack-lock"]\nrun = "echo our own check"\n\n'
+                                                     "# Launcher tasks", 1))
+
+        project = v031_project("authoring/content", declare)
+        result = update_to_this_tree(project)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn('_post_merge.py: mise.toml: ', result.stderr)
+        self.assertIn('table [tasks."lint:pack-lock"] is declared twice', result.stderr)
+        text = (project / "mise.toml").read_text()
+        self.assertNotIn("<<<<<<<", text)
+        self.assertEqual(2, text.count('[tasks."lint:pack-lock"]\n'))
+        self.assertIn('run = "echo our own check"', text)
 
 
 class RuffSideFileTest(unittest.TestCase):
@@ -418,6 +547,45 @@ class CiCallerTest(unittest.TestCase):
                 ci.write_text(before)
                 self.assertIn("another job needs", caller(project))
                 self.assertEqual(before, ci.read_text())
+
+    @staticmethod
+    @functools.cache
+    def v031_updated() -> Path:
+        """A python project rendered at v0.3.1 (one job, `build`), updated to this tree with --skip-tasks: ci.yml as it was."""
+        project = v031_project("software/python")
+        subprocess.run(["copier", "update", "--trust", "--defaults", "--skip-tasks", "--vcs-ref", "v0.21.0"], cwd=project,
+                       check=True, capture_output=True)
+        return project
+
+    def test_a_ci_yml_without_the_old_jobs_is_told_to_add_the_job_loop(self) -> None:
+        project = self.v031_updated()
+        self.assertEqual(["build"], list(yaml.safe_load((project / ".github/workflows/ci.yml").read_text())["jobs"]))
+        before = (project / ".github/workflows/ci.yml").read_bytes()
+        note = caller(project)
+        self.assertNotIn("replace its jobs plan, part, lint and check", note)
+        self.assertIn("add the job `loop` from the template's templates/_base/_ci_loop_job.yml beside its own jobs", note)
+        self.assertIn("rerun mise run setup:github", note)
+        self.assertEqual(before, (project / ".github/workflows/ci.yml").read_bytes())  # a seed: only the note changes
+
+    def test_a_job_running_pre_commit_outside_mise_is_named_in_the_note(self) -> None:
+        # kzarzycki/agent-browser-plugin-1password#39: `build` runs `pipx run pre-commit run --all-files`
+        project = scratch() / "project"
+        shutil.copytree(self.v031_updated(), project, symlinks=True)
+        ci = project / ".github/workflows/ci.yml"
+        self.assertIn("run: pipx run pre-commit run --all-files", ci.read_text())
+        note = caller(project)
+        self.assertIn("ci.yml's job build runs pre-commit outside mise: the hooks now run mise tasks", note)
+        self.assertIn("installs mise (jdx/mise-action)", note)
+        # a job that runs pre-commit through mise is not named: with `mise exec`, or after jdx/mise-action
+        through = ("\n  hooks:\n    runs-on: ubuntu-latest\n    steps:\n      - run: mise exec -- pre-commit run --all-files\n"
+                   "  installed:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: jdx/mise-action@v4\n"
+                   "      - run: pre-commit run --all-files\n")
+        ci.write_text(ci.read_text() + through)
+        note = caller(project)
+        self.assertIn("ci.yml's job build runs pre-commit outside mise", note)  # "jobs build, hooks run" if it named more
+        self.assertNotIn("installed", note)
+        ci.write_text(ci.read_text().replace("pipx run pre-commit run", "mise exec -- pre-commit run"))
+        self.assertNotIn("outside mise", caller(project))
 
 
 if __name__ == "__main__":

@@ -1225,7 +1225,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertIn("AGENTS.local.md", (bare / ".gitignore").read_text().splitlines())
 
     def test_no_template_helper_lands_in_a_render(self) -> None:
-        # The template's own files start with one underscore: copier's scripts at the root (_apm_keep.sh, _post_gen.sh, ...)
+        # The template's own files start with one underscore: copier's scripts at the root (_post_merge.py, _post_gen.sh, ...)
         # and the partials under templates/_*. A project gets none of them; a dunder like __init__.py is project code.
         for project_type, answers in LEAVES:
             with self.subTest(project_type=project_type, **answers):
@@ -2032,6 +2032,29 @@ class AgentLayerGenerationTest(unittest.TestCase):
         fresh = render("authoring/content", include_mise=False)
         self.post_gen(fresh, "copy")
         self.assertIn("pre-commit", (fresh / ".git/hooks/pre-commit").read_text())
+
+    def test_post_gen_in_copiers_scratch_render_prints_nothing_and_makes_no_repo(self) -> None:
+        # #265 (kzarzycki/flowbench#199): copier update runs post-gen in the folder where it renders the new template,
+        # which is no git repository. With include_example=false there is no src, so a first commit there ran a failing
+        # lint:ruff into the update's output. A pre-commit that would make that commit fail, and an offline uv.
+        project = render("software/python", include_example=False)
+        before = {path.relative_to(project) for path in project.rglob("*")}
+        fake = Path(tempfile.mkdtemp(prefix="scratch-render-bin-"))
+        atexit.register(shutil.rmtree, fake, True)
+        for tool in ("mise", "pre-commit"):
+            (fake / tool).write_text("#!/bin/sh\necho \"$0 $*\" >&2\nexit 1\n")
+            (fake / tool).chmod(0o755)
+        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "UV_OFFLINE": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        self.assertNotEqual(0, subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=project,
+                                              capture_output=True).returncode)
+        result = subprocess.run(["bash", str(ROOT / "_post_gen.sh"), "software/python", "", "update", "main"], cwd=project,
+                                env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual((0, "", ""), (result.returncode, result.stdout, result.stderr))
+        self.assertFalse((project / ".git").exists())
+        added = {path.relative_to(project) for path in project.rglob("*")} - before
+        self.assertEqual(set(), {path for path in added if path.parts[0] not in (".venv", "uv.lock")})  # the dependency install's
 
     def test_setup_dev_hooks_skip_a_worktree_without_the_config(self) -> None:
         # .git/hooks is shared by every worktree; a branch without .pre-commit-config.yaml must still commit (#14)
