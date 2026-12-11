@@ -9,8 +9,8 @@ runs the jobs plan, part, lint and check itself, so their checks are the bare `c
 ci.yml's jobs become the job `loop` (templates/_base/_ci_loop_job.yml), and its other lines stay, only when
 nothing of the repo's would be lost or broken:
 - the block from the jobs' opening comment to `run: mise run ci:check` is what the template writes, the
-  same lines as the jobs of the freshly rendered loop-checks.yml, with comments, blank lines and action
-  versions (which Renovate moves) left out; and
+  same lines as the jobs of the freshly rendered loop-checks.yml, with comments, blank lines, action
+  versions (which Renovate moves) and a grant of only `contents: read` (#276) left out; and
 - no other job's `needs:` may name one of those jobs, since it would need a job that no longer exists.
 Otherwise ci.yml stays as it is, and the note says what to change by hand.
 
@@ -37,14 +37,26 @@ NOTE = ("ci.yml does not call loop-checks.yml and was left as it is{why}: replac
 
 
 def code(lines: list[str]) -> list[str]:
-    """The lines without comments, blank lines and the version of each action (`uses: a/b@<sha>` is `uses: a/b`)."""
+    """The lines without comments, blank lines, the version of each action (`uses: a/b@<sha>` is `uses: a/b`) and a
+    `permissions:` block that grants only `contents: read` (#276): the template's jobs gained that grant (#272), and a
+    job that has it would get it from the template anyway. A block with any other grant still counts line by line."""
     found = []
     for line in lines:
         line = re.sub(r"(^|\s+)#( .*)?$", "", line.rstrip("\n"))
         line = re.sub(r"(uses: [^@\s]+)@\S+", r"\1", line)
         if line.strip():
             found.append(line)
-    return found
+    indent = lambda line: len(line) - len(line.lstrip())
+    kept, i = [], 0
+    while i < len(found):
+        line, grant, after = (found[i : i + 3] + ["", ""])[:3]
+        if (line.strip() == "permissions:" and grant.strip() == "contents: read" and indent(grant) > indent(line)
+                and indent(after) <= indent(line)):
+            i += 2
+            continue
+        kept.append(line)
+        i += 1
+    return kept
 
 
 def needs(lines: list[str]) -> set[str]:
