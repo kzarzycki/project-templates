@@ -135,6 +135,44 @@ class WorkflowPolicyTest(unittest.TestCase):
                         continue
                     self.assertIsInstance(job.get("timeout-minutes"), int)
 
+    def test_every_job_names_its_own_permissions(self) -> None:
+        # Every workflow sets `permissions: {}` at the top, so a job without its own grant gets a token with no access.
+        for label, path in self.every_workflow():
+            for name, job in load(path)["jobs"].items():
+                with self.subTest(workflow=label, job=name):
+                    self.assertIsInstance(job.get("permissions"), dict)
+                    if path.name == "approvals_relay.yml":  # it runs the PR's copy of the file, so it holds no token
+                        self.assertEqual({}, job["permissions"])
+
+    def test_every_job_that_checks_out_grants_contents(self) -> None:
+        # An empty grant still breaks actions/checkout on a private repo.
+        for label, path in self.every_workflow():
+            for name, job in load(path)["jobs"].items():
+                if not any(str(step.get("uses", "")).startswith("actions/checkout@") for step in job.get("steps", [])):
+                    continue
+                with self.subTest(workflow=label, job=name):
+                    self.assertIn((job.get("permissions") or {}).get("contents"), ("read", "write"))
+
+    def test_called_jobs_stay_within_the_caller_grant(self) -> None:
+        # GitHub refuses a called workflow whose job asks for more than its caller job grants.
+        level = {"none": 0, "read": 1, "write": 2}
+        projects: dict[str, dict[str, Path]] = {}
+        for label, path in self.generated:
+            projects.setdefault(label, {})[path.name] = path
+        checked = 0
+        for label, files in projects.items():
+            for caller_name, caller in load(files["ci.yml"])["jobs"].items() if "ci.yml" in files else ():
+                called = Path(str(caller.get("uses", ""))).name
+                if called not in files:
+                    continue
+                granted = caller.get("permissions") or {}
+                for name, job in load(files[called])["jobs"].items():
+                    with self.subTest(project=label, caller=caller_name, job=name):
+                        for scope, access in (job.get("permissions") or {}).items():
+                            self.assertLessEqual(level[access], level[granted.get(scope, "none")], scope)
+                        checked += 1
+        self.assertGreater(checked, 0, "no ci.yml job calls a generated workflow")
+
     def test_every_workflow_cancels_superseded_runs_except_release_and_deploy(self) -> None:
         for label, path in self.every_workflow():
             data = load(path)

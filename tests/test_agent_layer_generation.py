@@ -2109,7 +2109,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     if pr_copy:
                         self.assertEqual({}, workflow["permissions"], path.name)
                         for job in workflow["jobs"].values():
-                            self.assertNotIn("permissions", job)
+                            self.assertEqual({}, job["permissions"], path.name)  # named, and empty (#234)
                         for word in ("secrets.", "vars.", "github.token", "GH_TOKEN", "permissions: write"):
                             self.assertNotIn(word, text, path.name)
                     else:
