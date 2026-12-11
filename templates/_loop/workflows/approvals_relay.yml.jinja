@@ -24,5 +24,6 @@ jobs:
     if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% if merge_queue %}({% endif %}{% raw %}github.event.pull_request.base.ref == '{% endraw %}{{ default_branch }}'{% if merge_queue %}{% raw %} || github.event.merge_group.base_ref == 'refs/heads/{% endraw %}{{ default_branch }}'){% endif %}{% raw %} }}{% endraw %}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions: {} # no token: it runs no checkout and only signals approvals.yml
     steps:
       - run: echo "relayed to the Approvals workflow"
