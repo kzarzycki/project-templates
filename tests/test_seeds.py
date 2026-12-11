@@ -330,15 +330,15 @@ class MiseMergeTest(unittest.TestCase):
     def test_a_key_or_table_set_twice_is_named_however_toml_writes_it(self) -> None:
         # The project's pin quoted, an inline table, after a comment holding a triple quote; its table in single quotes,
         # with a script whose docstring holds lines that read like keys; a multi-line value set twice; a table header
-        # naming a key its table set; and keys set twice in an array entry and in tables declared twice. TOML reads the
-        # file, so the names are TOML's.
+        # naming a key its table set; a quoted key holding `=`; and keys set twice in an array entry and in tables declared
+        # twice. TOML reads the file, so the names are TOML's.
         def write_differently(project: Path) -> None:
             mise = project / "mise.toml"
             pin = '# our pins: """ see below\n"node" = { version = "22" }\n'
             text = mise.read_text().replace('fnox = "1.30.0"\n', f'fnox = "1.30.0"\n{pin}', 1)
             script = "[tasks.'lint:pack-lock']\nrun = '''\npython3 - <<'EOF'\n\"\"\"Our check.\nx = 1\nx = 2\n\"\"\"\nEOF\n'''\n"
             script += 'description = "ours"\ndescription = "still ours"\n\n'
-            script += '[tasks.ours]\nrun = """\necho one\n"""\nrun = """\necho two\n"""\n\n'
+            script += '[tasks.ours]\nrun = """\necho one\n"""\nrun = """\necho two\n"""\n"a=b" = 1\n"a=b" = 2\n\n'
             script += '[tasks.mine]\nrun = "echo mine"\n\n[tasks.mine.run]\nwait = 1\nwait = 2\n\n'
             script += '[[ours]]\nname = "a"\nname = "b"\n\n'
             mise.write_text(text.replace("\n# Launcher tasks", f"\n{script}# Launcher tasks", 1))
@@ -350,7 +350,8 @@ class MiseMergeTest(unittest.TestCase):
         self.assertEqual(1, len(message), result.stderr)
         named = message[0].split("; the merge set these twice: ")[1].split(". Keep one of each")[0].split("; ")
         self.assertEqual(['[ours] sets name twice', '[tasks."lint:pack-lock"] sets description twice',
-                          '[tasks.mine.run] sets wait twice', '[tasks.mine] sets run twice', '[tasks.ours] sets run twice',
+                          '[tasks.mine.run] sets wait twice', '[tasks.mine] sets run twice', '[tasks.ours] sets "a=b" twice',
+                          '[tasks.ours] sets run twice',
                           '[tools] sets node twice', 'table [tasks."lint:pack-lock"] is declared twice'], sorted(named))
 
     def test_a_file_with_conflict_markers_is_left_to_the_owner(self) -> None:
