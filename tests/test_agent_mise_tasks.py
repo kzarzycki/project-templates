@@ -465,14 +465,16 @@ class AgentMiseTasksTest(unittest.TestCase):
                            check=True, capture_output=True)
 
         skill, gitignore = self.project / path, self.project / ".gitignore"
-        for case in ("tracked though .gitignore lists it", "no ignore rule"):
+        for case in ("changed though .gitignore lists it", "tracked though .gitignore lists it", "no ignore rule"):
             with self.subTest(case=case):
-                if case == "no ignore rule":
+                if case == "changed though .gitignore lists it":  # an edit, whatever git ignores
+                    skill.parent.mkdir(parents=True, exist_ok=True)
+                    skill.write_text("edited\n")
+                elif case == "no ignore rule":
                     git("rm", "-q", "--cached", path)
                     gitignore.write_text(gitignore.read_text().replace(".claude/\n", ""))
                     git("commit", "--no-verify", "-qam", "untrack it, ignore nothing")
                 else:
-                    skill.parent.mkdir(parents=True, exist_ok=True)
                     skill.write_text("pristine\n")
                     git("add", "-f", path)
                     git("commit", "--no-verify", "-qm", "track it")

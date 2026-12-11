@@ -193,36 +193,38 @@ class StarterSeedTest(unittest.TestCase):
 
     @staticmethod
     @functools.cache
-    def committed_starter_project() -> Path:
-        """A software/python project copied with the starter code on and committed, then one starter file edited and
-        committed (#265: kzarzycki/flowbench#199). The update re-renders the same tag with other answers."""
+    def committed_starter_project(project_type: str = "software/python") -> Path:
+        """A project copied with the starter code on and committed, then one starter file edited and committed (#265:
+        kzarzycki/flowbench#199). The update re-renders the same tag with other answers."""
         template = template_repo(scratch(), "template", "v1.0.0")
         project = repo({})
         run_copier(project, "copy", "--defaults", "--trust", "--skip-tasks", "--vcs-ref", "v1.0.0", "--data", "project_name=own",
-                   "--data", "project_type=software/python", "--data", "loop=false", str(template), ".")
-        with (project / STARTER_EDITED).open("a") as file:
-            file.write("OURS = 1\n")
+                   "--data", f"project_type={project_type}", "--data", "loop=false", "--data", "gate_script=tools/gate.sh",
+                   str(template), ".")
+        with (project / STARTER[project_type][0]).open("a") as file:
+            file.write("// ours\n")
         commit(project, "our edit of the starter code")
         return project
 
-    def updated_with(self, *answers: str) -> tuple[Path, str]:
+    def updated_with(self, *answers: str, project_type: str = "software/python") -> tuple[Path, str]:
         """A copy of the committed starter project, updated with its tasks and `answers` (`key=value`); its output."""
         project = scratch() / "project"
-        shutil.copytree(self.committed_starter_project(), project, symlinks=True)
+        shutil.copytree(self.committed_starter_project(project_type), project, symlinks=True)
         data = [argument for answer in answers for argument in ("--data", answer)]
         return project, copier_with_tasks(project, *update_args("v1.0.0"), *data)
 
     def test_answering_no_example_on_update_keeps_the_committed_starter_code(self) -> None:
-        project, output = self.updated_with("include_example=false")
-        for name in (STARTER_EDITED, "tests/test_smoke.py"):  # one edited, one as the template wrote it
-            with self.subTest(name=name):
-                self.assertEqual(head(project, name), (project / name).read_bytes())
-        self.assertIs(False, yaml.safe_load((project / ".copier-answers.yml").read_text())["include_example"])
-        # copier's scratch render of the new template has no src: post-gen there makes no repo and no commit, so the
-        # update's output has no first commit's lint run in it
-        self.assertNotIn("git initialised (branch", output)
-        self.assertNotIn("initial commit created", output)
-        self.assertEqual(1, output.count("✓ Project ready."), output)  # the project's own run only
+        for project_type, starter in STARTER.items():
+            project, output = self.updated_with("include_example=false", project_type=project_type)
+            self.assertIs(False, yaml.safe_load((project / ".copier-answers.yml").read_text())["include_example"])
+            for name in starter:  # the first edited, the others as the template wrote them
+                with self.subTest(project_type=project_type, name=name):
+                    self.assertEqual(head(project, name), (project / name).read_bytes())
+            # copier's scratch render of the new template has no starter code: post-gen there makes no repo and no
+            # commit, so the update's output has no first commit's lint run in it
+            self.assertNotIn("git initialised (branch", output)
+            self.assertNotIn("initial commit created", output)
+            self.assertEqual(1, output.count("✓ Project ready."), output)  # the project's own run only
 
     def test_an_update_never_deletes_a_seed_the_project_committed(self) -> None:
         # the question's help: "the repo's own workflows stay as they are"
@@ -234,7 +236,10 @@ class StarterSeedTest(unittest.TestCase):
                                             cwd=project, check=True, capture_output=True, text=True).stdout)
 
 
-STARTER_EDITED = "src/own/__init__.py"
+# The starter files include_example writes, the first one edited by the project. The apple leaf's gate script sits at
+# the path the project answered, which the seed pattern fills in from the answers.
+STARTER = {"software/python": ("src/own/__init__.py", "tests/test_smoke.py"),
+           "apple/xcode": ("Package.swift", "Sources/own/Greeting.swift", "tools/gate.sh")}
 
 
 def head(project: Path, name: str) -> bytes:
@@ -317,6 +322,31 @@ class MiseMergeTest(unittest.TestCase):
         self.assertNotIn("<<<<<<<", text)
         self.assertEqual(2, text.count('[tasks."lint:pack-lock"]\n'))
         self.assertIn('run = "echo our own check"', text)
+
+    def test_a_file_with_conflict_markers_is_left_to_the_owner(self) -> None:
+        # The same table at the end of the file, where the template adds its own last tasks: the merge marks a conflict,
+        # which the owner resolves (mise fails on the markers loudly), so the update goes on and leaves the file as it is.
+        def declare(project: Path) -> None:
+            with (project / "mise.toml").open("a") as mise:
+                mise.write('\n[tasks."lint:pack-lock"]\nrun = "echo our own check"\n')
+
+        project = v031_project("authoring/content", declare)
+        result = update_to_this_tree(project)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn("_post_merge.py: ", result.stderr)
+        self.assertIn("<<<<<<< before updating\n", (project / "mise.toml").read_text())
+
+    def test_a_toml_file_the_merge_leaves_unparsable_stops_the_update_with_the_parsers_message(self) -> None:
+        # No key set twice: a value of the project's that TOML can't read, in the file the update changes.
+        def break_it(project: Path) -> None:
+            mise = project / "mise.toml"
+            mise.write_text(mise.read_text().replace("\n# Launcher tasks", '\n[tasks.ours]\nrun = echo ours\n\n# Launcher tasks', 1))
+
+        project = v031_project("authoring/content", break_it)
+        result = update_to_this_tree(project)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("_post_merge.py: mise.toml is not valid TOML: Invalid value (at line ", result.stderr)
+        self.assertIn("run = echo ours\n", (project / "mise.toml").read_text())
 
 
 class RuffSideFileTest(unittest.TestCase):
@@ -577,14 +607,16 @@ class CiCallerTest(unittest.TestCase):
         self.assertIn("ci.yml's job build runs pre-commit outside mise: the hooks now run mise tasks", note)
         self.assertIn("installs mise (jdx/mise-action)", note)
         # a job that runs pre-commit through mise is not named: with `mise exec`, or after jdx/mise-action
+        # pre-commit's own action runs it outside mise too
         through = ("\n  hooks:\n    runs-on: ubuntu-latest\n    steps:\n      - run: mise exec -- pre-commit run --all-files\n"
                    "  installed:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: jdx/mise-action@v4\n"
-                   "      - run: pre-commit run --all-files\n")
+                   "      - run: pre-commit run --all-files\n"
+                   "  action:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: pre-commit/action@v3.0.1\n")
         ci.write_text(ci.read_text() + through)
-        note = caller(project)
-        self.assertIn("ci.yml's job build runs pre-commit outside mise", note)  # "jobs build, hooks run" if it named more
-        self.assertNotIn("installed", note)
-        ci.write_text(ci.read_text().replace("pipx run pre-commit run", "mise exec -- pre-commit run"))
+        self.assertIn("ci.yml's jobs build, action run pre-commit outside mise: the hooks now run mise tasks, so each fails",
+                      caller(project))
+        ci.write_text(ci.read_text().replace("pipx run pre-commit run", "mise exec -- pre-commit run")
+                      .replace("      - uses: pre-commit/action@v3.0.1\n", "      - run: mise run lint\n"))
         self.assertNotIn("outside mise", caller(project))
 
 
