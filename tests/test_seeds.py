@@ -379,6 +379,17 @@ class CiCallerTest(unittest.TestCase):
         self.assertIn("are not the template's", caller(project))
         self.assertEqual(before, (project / ".github/workflows/ci.yml").read_text())
 
+    def test_a_lint_job_with_a_wider_grant_is_left_as_it_is(self) -> None:
+        # Only a grant of exactly `contents: read` counts as the template's (#276): a wider one is the repo's, and the
+        # move would drop it without a word.
+        project = self.updated(('    timeout-minutes: 15\n    env:\n      UV_LOCKED: "1"\n      LINT_BASE:',
+                                '    timeout-minutes: 15\n    permissions:\n      contents: write\n    env:\n'
+                                '      UV_LOCKED: "1"\n      LINT_BASE:'))
+        before = (project / ".github/workflows/ci.yml").read_text()
+        self.assertEqual({"contents": "write"}, yaml.safe_load(before)["jobs"]["lint"]["permissions"])
+        self.assertIn("are not the template's", caller(project))
+        self.assertEqual(before, (project / ".github/workflows/ci.yml").read_text())
+
     def test_a_job_that_needs_the_old_jobs_keeps_ci_yml_as_it_is(self) -> None:
         # After the move, `needs: check` names a job that no longer exists, and GitHub runs nothing of ci.yml. The update
         # left ci.yml as it was, so each case edits the one updated copy.
