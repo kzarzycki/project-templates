@@ -48,7 +48,7 @@ BY_TYPE = {
     "software/node": _tests("agent_mise_tasks", "seeds"),
     "software/java": (),
     "data/dbt": _tests("seeds"),
-    "authoring/content": (),
+    "authoring/content": _tests("seeds"),
     "ai/skills": (),
     "ai/mcp": _tests("seeds"),
     "infra/terraform": _tests("agent_mise_tasks", "seeds"),
@@ -133,6 +133,7 @@ SLOW: dict[str, float] = {
     "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_ci_parts_selects_parts_by_the_files_changed_since_the_merge_base": 2.4,
     "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_setup_github_requires_loop_check_and_loop_lint_for_a_fresh_and_a_pristine_updated_project": 4.6,
     "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_setup_github_requires_the_bare_checks_of_a_ci_yml_the_update_could_not_move": 5.4,
+    "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_sync_deploys_a_missing_file_git_ignores_and_refuses_one_it_tracks": 2.4,
     "tests.test_compiled_update": 17.0,
     "tests.test_copier_update_workflow.CopierUpdateWorkflowTest.test_every_leaf_renders_valid_copier_update_workflow": 7.0,
     "tests.test_copier_update_workflow.CopierUpdateWorkflowTest.test_workflow_does_not_clobber_human_resolution_on_rolling_branch": 3.2,
@@ -163,8 +164,9 @@ SLOW: dict[str, float] = {
     "tests.test_seeds.AdrSeedTest.test_adopting_into_a_repo_with_its_own_adrs_leaves_the_folder_as_it_was": 4.3,
     "tests.test_seeds.AdrSeedTest.test_an_update_does_not_add_the_seed_to_an_adopted_repo": 5.2,
     "tests.test_seeds.CiCallerTest": 10.2,
+    "tests.test_seeds.MiseMergeTest": 14.1,  # #265's tests: this VM's times, not ubuntu-latest's
     "tests.test_seeds.PrTemplateSeedTest": 62.0,
-    "tests.test_seeds.StarterSeedTest.test_each_leafs_starter_code_the_repo_has_is_byte_identical_after_copy_and_after_update": 9.8,
+    "tests.test_seeds.StarterSeedTest": 20.7,
     "tests.test_workflow_policy.WorkflowPolicyTest.test_ghalint_passes_on_a_generated_project_of_every_template": 12.6,
     "tests.test_workflow_policy.WorkflowPolicyTest.test_the_generated_check_fails_on_a_job_without_timeout_minutes": 3.3,
     # #252's modules, measured on GitHub as the rest: verify-slow of PR #256's CI run 48599456932 (2026-12-10), which ran

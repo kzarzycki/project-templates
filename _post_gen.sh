@@ -10,6 +10,17 @@ operation="${3:-copy}"
 default_branch="${4:-main}"
 log() { printf '  → %s\n' "$1"; }
 
+# copier update runs this three times: in the project, and in the two scratch folders where it renders the old and the
+# new template to diff them (#265). Neither is a git repository when this runs, so on update a folder outside any git
+# work tree is a scratch render. There the steps that touch git or ask a question (git init, the hooks, the first
+# commit, the GitHub prompt) are skipped and nothing is printed: the update's output is about the project. The steps
+# that write files still run, since copier deletes from the project each file the old render has and the new one lacks.
+scratch_render=false
+if [ "$operation" = update ] && ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  scratch_render=true
+  exec >/dev/null 2>&1
+fi
+
 # Resolve the toolchain: fixed-language leaves imply it; ai/mcp carries $language.
 case "$project_type" in
   software/python) language=python ;;
@@ -25,7 +36,9 @@ esac
 #    directory, not via parent traversal: when the project is generated inside an
 #    existing worktree (e.g. CI into _out/), git would otherwise resolve the parent
 #    repo and wrongly treat a brand-new project as an adoption.
-if [ ! -e .git ]; then
+if [ "$scratch_render" = true ]; then
+  fresh_repo=false
+elif [ ! -e .git ]; then
   git init -q
   git branch -m "$default_branch" 2>/dev/null || true
   fresh_repo=true
@@ -146,7 +159,7 @@ fi
 
 # 6. optional GitHub remote — only on an interactive TTY, only if no remote yet,
 #    and only after explicit confirmation. Non-interactive runs skip silently.
-if [ -t 0 ] && command -v gh >/dev/null 2>&1 && ! git remote get-url origin >/dev/null 2>&1; then
+if [ "$scratch_render" != true ] && [ -t 0 ] && command -v gh >/dev/null 2>&1 && ! git remote get-url origin >/dev/null 2>&1; then
   printf '\nCreate a GitHub repo and push? [y/N] '
   read -r reply
   case "$reply" in

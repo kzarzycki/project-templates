@@ -12,7 +12,13 @@ nothing of the repo's would be lost or broken:
   same lines as the jobs of the freshly rendered loop-checks.yml, with comments, blank lines, action
   versions (which Renovate moves) and a grant of only `contents: read` (#276) left out; and
 - no other job's `needs:` may name one of those jobs, since it would need a job that no longer exists.
-Otherwise ci.yml stays as it is, and the note says what to change by hand.
+Otherwise ci.yml stays as it is, and the note says what to change by hand. The note fits the ci.yml it reads (#265):
+- a ci.yml with none of the jobs plan, part, lint and check (a release before v0.15.0 wrote one job, `build`, or the
+  repo wrote its own) is told to add the job `loop` beside its own jobs; and
+- a job with a step that runs pre-commit outside mise (a `run:` calling `pre-commit run` with no `mise exec` in front,
+  or the pre-commit/action action) and no jdx/mise-action step is named, whatever else the note says: the hooks are
+  mise tasks now, so it fails with "Executable `mise` not found".
+ci.yml is read as text, since this runs on the system's python3, which may lack PyYAML.
 
 ponytail: runs on every copy and update, since a migration's version cannot reach a project pinned to a
 -dev tag; delete it once no project predates loop-checks.yml. A block from before v0.15.0 differs from the
@@ -34,6 +40,15 @@ NOTE = ("ci.yml does not call loop-checks.yml and was left as it is{why}: replac
         "with the job `loop` from the template's templates/_base/_ci_loop_job.yml, move any edit of yours in them to "
         "loop-checks.yml, and change a `needs:` on them to `loop`, then rerun mise run setup:github, which requires the "
         "checks as ci.yml posts them: the bare `check` and `lint` until then, `loop / check` and `loop / lint` after")
+ADD = ("ci.yml does not call loop-checks.yml and has none of the template's old jobs plan, part, lint and check, so it "
+       "was left as it is: add the job `loop` from the template's templates/_base/_ci_loop_job.yml beside its own jobs, "
+       "then rerun mise run setup:github, which requires the checks it posts, `loop / check` and `loop / lint`")
+PRE_COMMIT = ("ci.yml's {jobs} pre-commit outside mise: the hooks now run mise tasks, so {fails} with \"Executable `mise` "
+              "not found\" until {each} installs mise (jdx/mise-action) or the job `loop`, whose lint job runs the same "
+              "hooks, replaces {them}")
+# `pre-commit run` in a step, and the same run through mise (mise exec / mise x), which installs its tools
+PRE_COMMIT_RUN = re.compile(r"(?<![\w-])pre-commit\s+run(?![\w-])")
+THROUGH_MISE = re.compile(r"(?<![\w-])mise\s+(?:exec|x)(?![\w-]).*?(?<![\w-])pre-commit\s+run(?![\w-])")
 
 
 def code(lines: list[str]) -> list[str]:
@@ -79,17 +94,68 @@ def needs(lines: list[str]) -> set[str]:
     return found
 
 
+def jobs(lines: list[str]) -> dict[str, list[str]]:
+    """Each job of the top-level `jobs:` block, by name, with its lines, comments left out."""
+    text = [re.sub(r"(^|\s)#.*$", "", line.rstrip("\n")) for line in lines]
+    start = next((i for i, line in enumerate(text) if re.fullmatch(r"jobs:\s*", line)), None)
+    found: dict[str, list[str]] = {}
+    if start is None:
+        return found
+    indent, name = None, None
+    for line in text[start + 1 :]:
+        if not line.strip():
+            continue
+        depth = len(line) - len(line.lstrip())
+        if depth == 0:
+            break  # the next top-level key (env:, permissions:, ...): no job's
+        indent = depth if indent is None else indent
+        key = re.fullmatch(r"""\s*["']?([\w.-]+)["']?\s*:.*""", line)
+        if depth == indent and key:
+            name = key.group(1)
+            found[name] = []
+        elif name is not None:
+            found[name].append(line)
+    return found
+
+
+def outside_mise(lines: list[str]) -> list[str]:
+    """The jobs with a step running pre-commit outside mise, and none installing mise."""
+    named = []
+    for name, body in jobs(lines).items():
+        uses = {re.sub(r"@\S*", "", line.split("uses:", 1)[1]).strip().strip("'\"") for line in body if "uses:" in line}
+        if "jdx/mise-action" in uses:
+            continue
+        if "pre-commit/action" in uses or any(PRE_COMMIT_RUN.search(line) and not THROUGH_MISE.search(line) for line in body):
+            named.append(name)
+    return named
+
+
+def pre_commit_note(lines: list[str]) -> str | None:
+    if not (named := outside_mise(lines)):
+        return None
+    one = len(named) == 1
+    return PRE_COMMIT.format(jobs=f"job {named[0]} runs" if one else f"jobs {', '.join(named)} run",
+                             fails="it fails" if one else "each fails", each="it" if one else "each",
+                             them="it" if one else "them")
+
+
 def move(job: str) -> str | None:
-    """What it did to ci.yml, or None when there was nothing to do."""
+    """What it did to ci.yml and what to change by hand, one line each, or None when there was nothing to do."""
     if not (CI.is_file() and CALLED.is_file()):
         return None
-    lines = CI.read_text().splitlines(keepends=True)
+    done = moved(job, CI.read_text().splitlines(keepends=True))
+    notes = [note for note in (done, pre_commit_note(CI.read_text().splitlines(keepends=True))) if note]
+    return "\n  → ".join(notes) or None
+
+
+def moved(job: str, lines: list[str]) -> str | None:
+    """What it did to ci.yml's old jobs, or the note on them; None when there was nothing to do."""
     if any(line.strip() == "uses: ./.github/workflows/loop-checks.yml" for line in lines):
         return None
     starts = [i for i, line in enumerate(lines) if line.startswith(START)]
     ends = [i for i, line in enumerate(lines) if line == END]
     if not (len(starts) == 1 and len(ends) == 1 and starts[0] < ends[0]):
-        return NOTE.format(why="")
+        return NOTE.format(why="") if set(JOBS) & set(jobs(lines)) else ADD
     block, rest = lines[starts[0] : ends[0] + 1], lines[: starts[0]] + lines[ends[0] + 1 :]
     called = CALLED.read_text().splitlines(keepends=True)
     if code(block) != code(called[called.index("jobs:\n") + 1 :]):

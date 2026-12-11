@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Copier migration (copier.yml), after every update's merge (#265). Run with copier's own Python, from the project root.
+
+Copier refuses to update a repository with any change or untracked file, so HEAD is the project as it was before the
+update, and every difference from it is the update's. This does two jobs with that:
+
+- **Keep the seeds.** Copier deletes each file the old render had and the new one lacks, by name, without checking
+  `_skip_if_exists`: answering `include_example=false` deletes the committed starter code, `include_ci=false` a
+  committed ci.yml. Each file HEAD tracks, that is now missing, and that a `_skip_if_exists` pattern of copier.yml
+  covers (rendered with the project's answers and matched as copier matches them) goes back to HEAD's copy. The loop's
+  seeds are patterns only while the loop is on, so turning it off still removes them. HEAD's .apm/instructions goes
+  back too (#182): no template renders it any more, so what is there is a compiled project's own instructions.
+- **Check the merged TOML.** Each TOML file the merge modified must parse (a file the update adds is the template's
+  render). A key set twice in one table, or a table
+  declared twice, stops the update even where the two lines are the same, naming the file, the table and each key: the
+  merge keeps the project's line beside the template's without a conflict marker, and only the owner knows which pin
+  is meant. Nothing is dropped; a file with copier's conflict markers is left to the owner, who resolves it anyway.
+
+Exits 1, with the reason on stderr, when a TOML file needs the owner. Idempotent. (Its name holds neither `before` nor
+`after`: copier 9.17 reads a migration command holding either word as its legacy form.)
+
+Usage: _post_merge.py <template root>
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+# A compiled project's instructions (#182): the template rendered them once, so copier deletes them as its own.
+KEPT = (".apm/instructions/",)
+MARKERS = ("<<<<<<< ", ">>>>>>> ")
+
+
+def git(*arguments: str) -> str:
+    return subprocess.run(["git", *arguments], capture_output=True, text=True, check=True).stdout
+
+
+def answers() -> dict[str, Any]:
+    import yaml  # copier's own Python has PyYAML and Jinja2
+
+    path = Path(".copier-answers.yml")
+    found = yaml.safe_load(path.read_text()) if path.is_file() else None
+    return found if isinstance(found, dict) else {}
+
+
+def seed_matcher(root: Path):
+    """copier.yml's `_skip_if_exists`, each pattern rendered with the answers, matched as copier matches it."""
+    import jinja2.sandbox
+    import pathspec
+    import yaml
+
+    config = yaml.safe_load((root / "copier.yml").read_text())
+    env, given = jinja2.sandbox.SandboxedEnvironment(), answers()  # a pattern names only questions the project answered
+    patterns = [env.from_string(pattern).render(given) for pattern in config.get("_skip_if_exists", [])]
+    kind = "gitignore" if int(pathspec.__version__.split(".")[0]) >= 1 else "gitwildmatch"  # copier's own choice
+    return pathspec.PathSpec.from_lines(kind, patterns).match_file
+
+
+def keep_seeds(root: Path) -> list[str]:
+    """HEAD's copy of each tracked seed the merge deleted; the paths put back."""
+    seed = seed_matcher(root)
+    gone = [path for path in git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0")
+            if path and not Path(path).exists() and not Path(path).is_symlink()
+            and (seed(path) or path.startswith(KEPT))]
+    if gone:
+        subprocess.run(["git", "checkout", "-q", "HEAD", "--", *gone], check=True)
+    return gone
+
+
+# ---- TOML -------------------------------------------------------------------------------------------------------
+
+# tomllib's errors for a key or a table set twice; each says where it stopped, at the end of the second one.
+OVERWRITE = re.compile(r"Cannot overwrite a value \(at line (\d+), column \d+\)")
+REDECLARE = re.compile(r"Cannot declare (\(.*\)) twice \(at line (\d+), column \d+\)")
+MARK = "__post_merge_duplicate_{}__"
+
+
+def toml_name(parts: tuple[str, ...]) -> str:
+    """A key path as TOML writes it: bare where it can be, quoted where it must (`tasks."lint:x"`)."""
+    return ".".join(part if re.fullmatch(r"[A-Za-z0-9_-]+", part) else json.dumps(part) for part in parts)
+
+
+def walk(data: Any) -> tuple[str, ...]:
+    """The key path of a document holding one key, down to its first value that isn't a lone table."""
+    path: list[str] = []
+    while isinstance(data, dict) and len(data) == 1:
+        key, data = next(iter(data.items()))
+        path.append(key)
+    return tuple(path)
+
+
+def key_of(line: str) -> tuple[str, ...] | None:
+    """The key a `key = value` line sets, as TOML reads it (its value may be an inline table), or None for a header."""
+    for at, char in enumerate(line):
+        if char == "=":
+            try:
+                return walk(tomllib.loads(f"{line[:at]}= 0"))
+            except tomllib.TOMLDecodeError:
+                continue  # an `=` inside a quoted key
+    return None
+
+
+def find(data: Any, key: str, path: tuple[str, ...] = ()) -> tuple[str, ...] | None:
+    """The table path holding `key`, entries of an array of tables named by the array."""
+    if isinstance(data, list):
+        return next((found for item in data if (found := find(item, key, path)) is not None), None)
+    if not isinstance(data, dict):
+        return None
+    if key in data:
+        return path
+    return next((found for name, value in data.items() if (found := find(value, key, (*path, name))) is not None), None)
+
+
+def duplicates(text: str) -> list[str]:
+    """Each key set twice in one table and each table declared twice, as tomllib reads them: its errors find each one,
+    so quoting, dotted keys, comments and multi-line strings read as TOML reads them. Each one found is set aside under
+    a key or table name of its own, and the file read again, until it parses or fails for another reason. In the order
+    tomllib meets them, which is the file's."""
+    lines, found = text.split("\n"), []
+    renamed: dict[str, tuple[str, ...]] = {}  # each table set aside, by the name it stands in for
+
+    def shown(table: tuple[str, ...] | None) -> str:
+        table = (*renamed[table[0]], *table[1:]) if table and table[0] in renamed else table
+        return f"[{toml_name(table)}]" if table else "the top level"
+
+    for _ in range(len(lines)):
+        try:
+            tomllib.loads("\n".join(lines))
+            break
+        except tomllib.TOMLDecodeError as failure:
+            message = str(failure)
+        if twice := REDECLARE.fullmatch(message):
+            row, path = int(twice.group(2)) - 1, ast.literal_eval(twice.group(1))
+            lines[row], renamed[MARK.format(row)] = f"[{MARK.format(row)}]", path
+            found.append(f"table [{toml_name(path)}] is declared twice")
+            continue
+        if not (value := OVERWRITE.fullmatch(message)):
+            break  # tomllib's message, which the caller prints, names the rest
+        end = int(value.group(1)) - 1
+        for start in range(end, -1, -1):  # the statement that ends there: the fewest lines that parse alone
+            try:
+                tomllib.loads("\n".join(lines[start : end + 1]))
+                break
+            except tomllib.TOMLDecodeError:
+                continue
+        else:
+            break
+        if (key := key_of(lines[start])) is None:  # a table header naming a key its parent table already set
+            path = walk(tomllib.loads(lines[start]))
+            lines[start], renamed[MARK.format(start)] = f"[{MARK.format(start)}]", path
+            found.append(f"{shown(path[:-1])} sets {toml_name(path[-1:])} twice")
+            continue
+        lines[start : end + 1] = [f"{MARK.format(start)} = 0"]
+        # the lines before it parsed, so they and the marker in its place tell the table it sits in
+        table = find(tomllib.loads("\n".join(lines[: start + 1])), MARK.format(start))
+        found.append(f"{shown(table)} sets {toml_name(key)} twice")
+    return found
+
+
+def check_toml() -> list[str]:
+    """What stops the update: each TOML file the merge changed that doesn't parse, with each key or table it sets twice.
+    A file the update adds is the template's own render, so only a changed one is read."""
+    problems = []
+    for name in sorted(git("diff", "--name-only", "-z", "--diff-filter=M", "HEAD").split("\0")):
+        if not name.endswith(".toml"):
+            continue
+        text = Path(name).read_text(errors="replace")
+        if any(line.startswith(MARKERS) for line in text.splitlines()):
+            continue  # copier's conflict: the owner resolves it
+        try:
+            tomllib.loads(text)
+            continue
+        except tomllib.TOMLDecodeError as failure:
+            problem = f"{name} is not valid TOML: {failure}"
+        if found := duplicates(text):
+            problem += (f"; the merge set these twice: {'; '.join(found)}. Keep one of each, the project's or the "
+                        "template's, then commit")
+        problems.append(problem)
+    return problems
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+        return 2
+    if kept := keep_seeds(Path(argv[1])):
+        print(f"  → kept {', '.join(kept)}, which the project committed: copier deletes a file the new render lacks")
+    if problems := check_toml():
+        for problem in problems:
+            print(f"_post_merge.py: {problem}", file=sys.stderr)
+        print("_post_merge.py: the update stopped here, with the merge in the working tree; nothing runs mise until "
+              "each file is fixed", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

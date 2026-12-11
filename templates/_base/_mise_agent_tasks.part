@@ -256,9 +256,19 @@ def locked():
 
 # An edit is a deployed file whose bytes no longer match the sha256 apm.lock.yaml records for it. The
 # lock alone settles it: apm audit replays the install from apm.yml, so a ref edited ahead of the lock
-# (every pack minor bump) stops its drift check, and the edits would read as none.
+# (every pack minor bump) stops its drift check, and the edits would read as none. A deployed file that is missing
+# and that git ignores is no edit (#265): no commit can carry its deletion, so it is a fresh clone of a project that
+# gitignores its deployed skills, and sync deploys it. A missing file git doesn't ignore stays an edit.
 def drifted():
-    return sorted(path for path, sha in locked()[1].items() if digest(Path(path)) != sha)
+    changed = [path for path, sha in locked()[1].items() if digest(Path(path)) != sha]
+    return sorted(set(changed) - ignored([path for path in changed if not os.path.lexists(path)]))
+
+
+# The paths git ignores: none outside a work tree, and never a tracked one.
+def ignored(paths):
+    found = subprocess.run(["git", "check-ignore", "-z", "--stdin"], input="".join(f"{path}\\0" for path in paths).encode(),
+                           capture_output=True)
+    return set(found.stdout.decode().split("\\0")) - {""}
 
 
 # The skill root a dropped file may be removed from: one the lock deploys skill directories into

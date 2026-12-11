@@ -369,7 +369,7 @@ class MigrationTest(unittest.TestCase):
         """A migration ahead of this one fails, so the update stops before the folder is put back."""
         def fail_first(template: Path) -> None:
             config = template / "copier.yml"
-            anchor = "  # agent_layer_mode=compiled is gone (#182)"
+            anchor = "  # Every update, after the merge (#265): each seed the project committed"
             self.assertIn(anchor, config.read_text())
             config.write_text(config.read_text().replace(anchor, '  - "exit 42"\n' + anchor))
 
