@@ -328,14 +328,19 @@ class MiseMergeTest(unittest.TestCase):
         self.assertIn('run = "echo our own check"', text)
 
     def test_a_key_or_table_set_twice_is_named_however_toml_writes_it(self) -> None:
-        # The project's pin quoted, after a comment holding a triple quote, and its table in single quotes with a
-        # script whose docstring holds lines that read like keys: TOML reads the file, so the scan reads it as TOML does.
+        # The project's pin quoted, an inline table, after a comment holding a triple quote; its table in single quotes,
+        # with a script whose docstring holds lines that read like keys; a multi-line value set twice; a table header
+        # naming a key its table set; and keys set twice in an array entry and in tables declared twice. TOML reads the
+        # file, so the names are TOML's.
         def write_differently(project: Path) -> None:
             mise = project / "mise.toml"
-            text = mise.read_text().replace('fnox = "1.30.0"\n', 'fnox = "1.30.0"\n# our pins: """ see below\n"node" = "22"\n', 1)
-            script = "[tasks.'lint:pack-lock']\nrun = '''\npython3 - <<'EOF'\n\"\"\"Our check.\nx = 1\nx = 2\n\"\"\"\nEOF\n'''\n\n"
-            script += '[tasks.ours]\nrun = """\necho one\n"""\nrun = """\necho two\n"""\n\n'  # a multi-line value set twice
-            script += '[[ours]]\nname = "a"\nname = "b"\n\n'  # in an entry of an array of tables
+            pin = '# our pins: """ see below\n"node" = { version = "22" }\n'
+            text = mise.read_text().replace('fnox = "1.30.0"\n', f'fnox = "1.30.0"\n{pin}', 1)
+            script = "[tasks.'lint:pack-lock']\nrun = '''\npython3 - <<'EOF'\n\"\"\"Our check.\nx = 1\nx = 2\n\"\"\"\nEOF\n'''\n"
+            script += 'description = "ours"\ndescription = "still ours"\n\n'
+            script += '[tasks.ours]\nrun = """\necho one\n"""\nrun = """\necho two\n"""\n\n'
+            script += '[tasks.mine]\nrun = "echo mine"\n\n[tasks.mine.run]\nwait = 1\nwait = 2\n\n'
+            script += '[[ours]]\nname = "a"\nname = "b"\n\n'
             mise.write_text(text.replace("\n# Launcher tasks", f"\n{script}# Launcher tasks", 1))
 
         project = v031_project("authoring/content", write_differently)
@@ -344,8 +349,9 @@ class MiseMergeTest(unittest.TestCase):
         message = [line for line in result.stderr.splitlines() if line.startswith("_post_merge.py: mise.toml")]
         self.assertEqual(1, len(message), result.stderr)
         named = message[0].split("; the merge set these twice: ")[1].split(". Keep one of each")[0].split("; ")
-        self.assertEqual(['[ours] sets name twice', '[tasks.ours] sets run twice', '[tools] sets node twice',
-                          'table [tasks."lint:pack-lock"] is declared twice'], sorted(named))
+        self.assertEqual(['[ours] sets name twice', '[tasks."lint:pack-lock"] sets description twice',
+                          '[tasks.mine.run] sets wait twice', '[tasks.mine] sets run twice', '[tasks.ours] sets run twice',
+                          '[tools] sets node twice', 'table [tasks."lint:pack-lock"] is declared twice'], sorted(named))
 
     def test_a_file_with_conflict_markers_is_left_to_the_owner(self) -> None:
         # The same table at the end of the file, where the template adds its own last tasks: the merge marks a conflict,

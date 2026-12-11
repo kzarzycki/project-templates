@@ -87,13 +87,24 @@ def toml_name(parts: tuple[str, ...]) -> str:
     return ".".join(part if re.fullmatch(r"[A-Za-z0-9_-]+", part) else json.dumps(part) for part in parts)
 
 
-def leaf(data: Any) -> tuple[str, ...] | None:
-    """The one key a document of one key/value statement sets, or None for anything else (a header, two keys)."""
+def walk(data: Any) -> tuple[str, ...]:
+    """The key path of a document holding one key, down to its first value that isn't a lone table."""
     path: list[str] = []
     while isinstance(data, dict) and len(data) == 1:
         key, data = next(iter(data.items()))
         path.append(key)
-    return tuple(path) if path and not (isinstance(data, dict) and not data) else None
+    return tuple(path)
+
+
+def key_of(line: str) -> tuple[str, ...] | None:
+    """The key a `key = value` line sets, as TOML reads it (its value may be an inline table), or None for a header."""
+    for at, char in enumerate(line):
+        if char == "=":
+            try:
+                return walk(tomllib.loads(f"{line[:at]}= 0"))
+            except tomllib.TOMLDecodeError:
+                continue  # an `=` inside a quoted key
+    return None
 
 
 def find(data: Any, key: str, path: tuple[str, ...] = ()) -> tuple[str, ...] | None:
@@ -113,6 +124,12 @@ def duplicates(text: str) -> list[str]:
     a key or table name of its own, and the file read again, until it parses or fails for another reason. In the order
     tomllib meets them, which is the file's."""
     lines, found = text.split("\n"), []
+    renamed: dict[str, tuple[str, ...]] = {}  # each table set aside, by the name it stands in for
+
+    def shown(table: tuple[str, ...] | None) -> str:
+        table = (*renamed[table[0]], *table[1:]) if table and table[0] in renamed else table
+        return f"[{toml_name(table)}]" if table else "the top level"
+
     for _ in range(len(lines)):
         try:
             tomllib.loads("\n".join(lines))
@@ -120,26 +137,30 @@ def duplicates(text: str) -> list[str]:
         except tomllib.TOMLDecodeError as failure:
             message = str(failure)
         if twice := REDECLARE.fullmatch(message):
-            row = int(twice.group(2)) - 1
-            lines[row] = f"[{MARK.format(row)}]"
-            found.append(f"table [{toml_name(ast.literal_eval(twice.group(1)))}] is declared twice")
+            row, path = int(twice.group(2)) - 1, ast.literal_eval(twice.group(1))
+            lines[row], renamed[MARK.format(row)] = f"[{MARK.format(row)}]", path
+            found.append(f"table [{toml_name(path)}] is declared twice")
             continue
         if not (value := OVERWRITE.fullmatch(message)):
             break  # tomllib's message, which the caller prints, names the rest
         end = int(value.group(1)) - 1
-        for start in range(end, -1, -1):  # the statement that ends there: the fewest lines that parse alone as one key
+        for start in range(end, -1, -1):  # the statement that ends there: the fewest lines that parse alone
             try:
-                key = leaf(tomllib.loads("\n".join(lines[start : end + 1])))
+                tomllib.loads("\n".join(lines[start : end + 1]))
+                break
             except tomllib.TOMLDecodeError:
                 continue
-            if key:
-                break
         else:
             break
+        if (key := key_of(lines[start])) is None:  # a table header naming a key its parent table already set
+            path = walk(tomllib.loads(lines[start]))
+            lines[start], renamed[MARK.format(start)] = f"[{MARK.format(start)}]", path
+            found.append(f"{shown(path[:-1])} sets {toml_name(path[-1:])} twice")
+            continue
         lines[start : end + 1] = [f"{MARK.format(start)} = 0"]
         # the lines before it parsed, so they and the marker in its place tell the table it sits in
         table = find(tomllib.loads("\n".join(lines[: start + 1])), MARK.format(start))
-        found.append(f"{f'[{toml_name(table)}]' if table else 'the top level'} sets {toml_name(key)} twice")
+        found.append(f"{shown(table)} sets {toml_name(key)} twice")
     return found
 
 
