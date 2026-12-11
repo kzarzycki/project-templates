@@ -22,7 +22,6 @@ Usage: _post_merge.py <template root>
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 import sys
@@ -73,125 +72,59 @@ def keep_seeds(root: Path) -> list[str]:
 
 # ---- TOML -------------------------------------------------------------------------------------------------------
 
-KEY = re.compile(r"""[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*'""")
-# a one-line string, blanked before the brackets of a multi-line array or inline table are counted
-STRING = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""")
-
-
-def key_path(text: str) -> tuple[str, ...] | None:
-    """A dotted key as its parts (`tasks."lint:x"` is ("tasks", "lint:x")), or None where `text` is no key."""
-    parts, rest = [], text.strip()
-    while True:
-        match = KEY.match(rest)
-        if match is None:
-            return None
-        part = match.group(0)
-        parts.append(json.loads(part) if part[0] == '"' else part.strip("'"))
-        rest = rest[match.end():].lstrip()
-        if not rest:
-            return tuple(parts)
-        if rest[0] != ".":
-            return None
-        rest = rest[1:].lstrip()
-
-
-def code(line: str, quote: str | None) -> tuple[str, str | None]:
-    """The line with its comment cut and each multi-line string's text blanked, and the multi-line string still open
-    at its end."""
-    out, i = [], 0
-    while i < len(line):
-        if quote:
-            end = line.find(quote, i)
-            if end < 0:
-                return "".join(out), quote
-            i, quote = end + 3, None
-            out.append('""')
-            continue
-        char = line[i]
-        if char == "#":
-            break
-        if line.startswith(('"""', "'''"), i):
-            quote, i = line[i:i + 3], i + 3
-            continue
-        if char in "\"'":
-            end, j = None, i + 1
-            while j < len(line):
-                if char == '"' and line[j] == "\\":
-                    j += 2
-                    continue
-                if line[j] == char:
-                    end = j
-                    break
-                j += 1
-            out.append(line[i:(end if end is not None else len(line)) + 1])
-            i = (end if end is not None else len(line)) + 1
-            continue
-        out.append(char)
-        i += 1
-    return "".join(out), quote
+# A key as TOML writes it (bare, "basic" or 'literal'), and a dotted one: `tasks."lint:x"`.
+KEY = r"""(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')"""
+DOTTED = rf"{KEY}(?:\s*\.\s*{KEY})*"
+HEADER = re.compile(rf"\s*(\[\[?)\s*({DOTTED})\s*\]\]?\s*(?:#.*)?")
+ASSIGNMENT = re.compile(rf"\s*({DOTTED})\s*=")
 
 
 def duplicates(text: str) -> list[str]:
-    """Each table declared twice and each key set twice in one table, in the order the file has them."""
-    tables: set[tuple[str, ...]] = set()
-    keys: dict[tuple[str, ...], set[tuple[str, ...]]] = {(): set()}
+    """Each table declared twice and each key set twice in one table, as the file writes them, in its order. A line
+    inside a multi-line string is text, not a key."""
     found: list[str] = []
-    table: tuple[str, ...] = ()
-    shown = "the top level"  # the table as the file names it
-    quote, depth = None, 0
+    tables: set[str] = set()
+    table, keys = "the top level", set()
+    in_string = False
     for line in text.splitlines():
-        stripped, quote_after = code(line, quote)
-        if quote is None and depth == 0:
-            stripped = stripped.strip()
-            header = re.fullmatch(r"(\[\[?)(.*?)(\]\]?)", stripped)
-            if header:
-                path = key_path(header.group(2))
-                if path is not None:
-                    table, shown = path, f"[{header.group(2).strip()}]"
-                    if header.group(1) == "[[":
-                        keys[table] = set()  # each array entry is a table of its own
-                    elif table in tables:
-                        found.append(f"table {shown} is declared twice")
-                    else:
-                        tables.add(table)
-                        keys.setdefault(table, set())
-                depth = 0
-                quote = quote_after
-                continue
-            if "=" in stripped:
-                path = key_path(stripped.split("=", 1)[0])
-                if path is not None:
-                    if path in keys.setdefault(table, set()):
-                        found.append(f"{shown} sets {stripped.split('=', 1)[0].strip()} twice")
-                    keys[table].add(path)
-                    stripped = stripped.split("=", 1)[1]
-        bare = STRING.sub('""', stripped)
-        depth += sum(bare.count(c) for c in "[{") - sum(bare.count(c) for c in "]}")
-        depth = max(depth, 0)
-        quote = quote_after
+        delimiters = line.count('"""') + line.count("'''")
+        if in_string:
+            in_string = delimiters % 2 == 0
+            continue
+        if header := HEADER.fullmatch(line):
+            table, keys = f"[{header.group(2)}]", set()
+            if header.group(1) == "[":  # each [[entry]] of an array is a table of its own
+                if table in tables:
+                    found.append(f"table {table} is declared twice")
+                tables.add(table)
+        elif assignment := ASSIGNMENT.match(line):
+            key = re.sub(r"\s*\.\s*", ".", assignment.group(1))
+            if key in keys:
+                found.append(f"{table} sets {key} twice")
+            keys.add(key)
+        in_string = delimiters % 2 == 1
     return found
 
 
 def check_toml() -> list[str]:
-    """What stops the update: each changed TOML file that doesn't parse, or sets a key or a table twice."""
-    changed = set(git("diff", "--name-only", "-z", "--diff-filter=d", "HEAD").split("\0"))
-    changed |= set(git("ls-files", "-z", "--others", "--exclude-standard").split("\0"))
+    """What stops the update: each TOML file the merge changed that doesn't parse, with each key or table it sets twice.
+    A file the update adds is the template's own render, so only a changed one is read."""
     problems = []
-    for name in sorted(path for path in changed if path.endswith(".toml") and Path(path).is_file()):
+    for name in sorted(git("diff", "--name-only", "-z", "--diff-filter=M", "HEAD").split("\0")):
+        if not name.endswith(".toml"):
+            continue
         text = Path(name).read_text(errors="replace")
         if any(line.startswith(MARKERS) for line in text.splitlines()):
             continue  # copier's conflict: the owner resolves it
-        found = duplicates(text)
         try:
             tomllib.loads(text)
-            error = None
+            continue
         except tomllib.TOMLDecodeError as failure:
-            error = str(failure)
-        if found:
-            problems.append(f"{name}: the merge set these twice: {'; '.join(found)}. Keep one of each, the project's or "
-                            "the template's, then commit")
-        elif error:
-            problems.append(f"{name} is not valid TOML: {error}")
+            problem = f"{name} is not valid TOML: {failure}"
+        if found := duplicates(text):
+            problem += (f"; the merge set these twice: {'; '.join(found)}. Keep one of each, the project's or the "
+                        "template's, then commit")
+        problems.append(problem)
     return problems
 
 

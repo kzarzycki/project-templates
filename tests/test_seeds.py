@@ -284,21 +284,25 @@ class MiseMergeTest(unittest.TestCase):
 
     def test_a_tool_pinned_twice_by_the_merge_stops_the_update_naming_the_keys(self) -> None:
         # The project's own pins after the last line of [tools]; the template pins both now (authoring/content's node
-        # runs markdownlint), at other lines. gitleaks' two lines are the same: it stops all the same.
+        # runs markdownlint), at other lines. gitleaks' two lines are the same: it stops all the same. Each [[entry]] of
+        # an array of tables, and a line inside a task's run string, sets nothing twice.
         own = 'node = "22"\ngitleaks = "8.30.1"\n'
+        entries = '[[ours]]\nname = "a"\n\n[[ours]]\nname = "b"\n\n'
 
         def pin(project: Path) -> None:
             mise = project / "mise.toml"
             self.assertIn('fnox = "1.30.0"\n\n', mise.read_text())
-            mise.write_text(mise.read_text().replace('fnox = "1.30.0"\n', f'fnox = "1.30.0"\n{own}', 1))
+            mise.write_text(mise.read_text().replace('fnox = "1.30.0"\n', f'fnox = "1.30.0"\n{own}', 1)
+                            .replace("\n# Launcher tasks", f"\n{entries}# Launcher tasks", 1))
 
         project = v031_project("authoring/content", pin)
         result = update_to_this_tree(project)
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         message = [line for line in result.stderr.splitlines() if line.startswith("_post_merge.py: mise.toml")]
         self.assertEqual(1, len(message), result.stderr)
-        for named in ("[tools] sets node twice", "[tools] sets gitleaks twice"):
-            self.assertIn(named, message[0])
+        self.assertTrue(message[0].startswith("_post_merge.py: mise.toml is not valid TOML: Cannot overwrite a value"), message)
+        self.assertIn("; the merge set these twice: [tools] sets node twice; [tools] sets gitleaks twice. Keep one of each",
+                      message[0])
         lines = (project / "mise.toml").read_text().splitlines()
         self.assertIn('node = "22"', lines)  # the project's
         self.assertEqual(1, sum(line.startswith('node = "24"') for line in lines))  # the template's
@@ -316,8 +320,8 @@ class MiseMergeTest(unittest.TestCase):
         project = v031_project("authoring/content", declare)
         result = update_to_this_tree(project)
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn('_post_merge.py: mise.toml: ', result.stderr)
-        self.assertIn('table [tasks."lint:pack-lock"] is declared twice', result.stderr)
+        self.assertIn('_post_merge.py: mise.toml is not valid TOML: ', result.stderr)
+        self.assertIn('; the merge set these twice: table [tasks."lint:pack-lock"] is declared twice. Keep', result.stderr)
         text = (project / "mise.toml").read_text()
         self.assertNotIn("<<<<<<<", text)
         self.assertEqual(2, text.count('[tasks."lint:pack-lock"]\n'))
