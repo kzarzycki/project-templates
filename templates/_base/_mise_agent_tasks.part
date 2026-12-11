@@ -129,11 +129,11 @@ if not Path("apm.lock.yaml").is_file():
 pins, source = {}, None
 for line in Path("apm.yml").read_text().splitlines():
     found = re.fullmatch(r"\s*- git:\s*(\S+)\s*", line)
-    held = re.fullmatch(r"\s*ref:\s*(\S+)\s*", line)
+    held = re.fullmatch(r"\s*ref:\s*([\"']?)(\S+?)\1\s*", line)  # YAML's quotes, as the floor strips them
     if found:
         source = found[1]
     elif held and source:
-        pins[source], source = held[1], None
+        pins[source], source = held[2], None
     else:
         source = None
 # apm.lock.yaml's top-level dependencies: the repo_url, virtual_path and resolved_ref of each `- repo_url:` entry.

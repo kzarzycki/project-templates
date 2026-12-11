@@ -160,6 +160,8 @@ case "$mode" in
         if ($0 !~ /^ *- /) next
         source = $0; sub(/^ *- /, "", source); form = "short"
         if (source ~ /^git:[ \t]/) { form = "git"; sub(/^git:[ \t]+/, "", source) }
+        # a YAML comment after the source is kept on write, never read as part of it
+        comment = ""; if (match(source, /[ \t]+#.*$/)) { comment = substr(source, RSTART); source = substr(source, 1, RSTART - 1) }
         sub(/[ \t]+$/, "", source); gsub(/^["'\'']|["'\'']$/, "", source)
         if (index(source, repo "/") != 1) next
         rest = substr(source, length(repo) + 2)
@@ -168,7 +170,7 @@ case "$mode" in
           next
         }
         if (rest !~ /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/) next
-        items++; item_line[items] = FNR; item_form[items] = form; item_src[items] = source
+        items++; item_line[items] = FNR; item_form[items] = form; item_src[items] = source; item_comment[items] = comment
         item_pkg[items] = rest; sub(/\/.*/, "", item_pkg[items]); item_indent[items] = indent($0)
         if (form == "git") { held = items; held_indent = indent($0) }
         next
@@ -203,7 +205,7 @@ case "$mode" in
         p = at[FNR]; pad = sprintf("%" item_indent[pin_item[p]] "s", "")
         if (!bare[p]) { comment = ""; if (match($0, /[ \t]+#.*$/)) comment = substr($0, RSTART); match($0, /^ */); print substr($0, 1, RLENGTH) "ref: " new_ref[p] comment > (FILENAME ".new") }
         else if (item_form[pin_item[p]] == "git") { print > (FILENAME ".new"); print pad "  ref: " new_ref[p] > (FILENAME ".new") }
-        else { print pad "- git: " pin_src[p] > (FILENAME ".new"); print pad "  ref: " new_ref[p] > (FILENAME ".new") }
+        else { print pad "- git: " pin_src[p] item_comment[pin_item[p]] > (FILENAME ".new"); print pad "  ref: " new_ref[p] > (FILENAME ".new") }
       }
       END { if (changed) close(FILENAME ".new") }
     ' apm.yml apm.yml || true
