@@ -218,10 +218,10 @@ _skip_if_exists:
   # The loop's seeds (#252): its policy, operational config, prose and domain facts are the project's own. Seeds only
   # while the loop is on: turning it off removes them, as the files the loop switch renders (#227), and _post_merge.py,
   # which puts back the seeds an update deletes, reads these patterns rendered with the answers (#265).
-  - "{% if loop | default(false) %}/.gatekeeper.yml{% endif %}"
-  - "{% if loop | default(false) %}/.agents/loop.yml{% endif %}"
-  - "{% if loop | default(false) %}/.agents/loop.md{% endif %}"
-  - "{% if loop | default(false) %}/docs/coding-standards.md{% endif %}"
+  - "{% if loop %}/.gatekeeper.yml{% endif %}"
+  - "{% if loop %}/.agents/loop.yml{% endif %}"
+  - "{% if loop %}/.agents/loop.md{% endif %}"
+  - "{% if loop %}/docs/coding-standards.md{% endif %}"
   - ".github/PULL_REQUEST_TEMPLATE.md"  # a repo's own template wins, on copy and update (#176, #184)
 
 # Projects generated before the template stopped setting the pack's version keep their ref across the
