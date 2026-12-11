@@ -165,7 +165,8 @@ class AgentMiseTasksTest(unittest.TestCase):
             ("^1.2.0", "engineering-v1.9.0", True),
             ("^1.2.0", "engineering-v2.0.0", False),
             ("^0.5.0", "gatekeeper-v0.5.0", False),  # a release of another package
-            ("engineering-v0.5.0", "engineering-v0.5.1", False),  # an exact pin is compared as it was
+            ("engineering-v0.5.1", "engineering-v0.5.1", True),  # an exact pin is compared as it was
+            ("engineering-v0.5.0", "engineering-v0.5.1", False),
         ):
             with self.subTest(ref=ref, locked=locked):
                 manifest.write_text(refless)

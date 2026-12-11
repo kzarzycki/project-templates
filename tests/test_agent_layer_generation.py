@@ -2692,6 +2692,13 @@ class PackVersionOwnershipTest(unittest.TestCase):
         result = self.run_floor(project)
         self.assertEqual(pinned, manifest.read_text())
         self.assertIn("pin ^0.5.0 (apm.lock.yaml: 0123abc) is locked at no release", result.stdout)
+        # a floor that can't write apm.yml still exits 0: the migrations after it have to run
+        manifest.write_text(refless)
+        pin_pack(project, "engineering-v0.36.0")
+        (project / "apm.yml.new").mkdir()
+        result = self.run_floor(project)
+        self.assertIn("pin engineering-v0.36.0 is below", result.stdout)
+        (project / "apm.yml.new").rmdir()
 
     def test_the_floor_pins_a_ref_less_line_whose_locked_release_is_below_it(self) -> None:
         # kzarzycki/blueprints#7: apm installs the locked release for a ref-less line, so the lock is what is judged.
@@ -2715,6 +2722,13 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.run_floor(project)
         self.assertEqual(before.replace("    - kzarzycki/agent-skills/engineering\n", pinned + "      alias: eng\n"),
                          manifest.read_text())
+        # a ref under another key of the same entry is still its ref
+        manifest.write_text(before.replace("    - kzarzycki/agent-skills/engineering\n",
+                                           "    - git: kzarzycki/agent-skills/engineering\n      alias: eng\n      ref: ^0.5.0\n"))
+        self.run_floor(project)
+        self.assertEqual(before.replace("    - kzarzycki/agent-skills/engineering\n",
+                                        "    - git: kzarzycki/agent-skills/engineering\n      alias: eng\n"
+                                        "      ref: engineering-v0.37.45-dev\n"), manifest.read_text())
 
     def test_the_floor_raises_a_range_pin_whose_locked_release_is_below_it(self) -> None:
         # kzarzycki/flowbench#199: apm resolves `^0.5.0` to the 0.5 line, below the floor.
