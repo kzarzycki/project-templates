@@ -141,6 +141,8 @@ class WorkflowPolicyTest(unittest.TestCase):
             for name, job in load(path)["jobs"].items():
                 with self.subTest(workflow=label, job=name):
                     self.assertIsInstance(job.get("permissions"), dict)
+                    if path.name == "approvals_relay.yml":  # it runs the PR's copy of the file, so it holds no token
+                        self.assertEqual({}, job["permissions"])
 
     def test_every_job_that_checks_out_grants_contents(self) -> None:
         # An empty grant still breaks actions/checkout on a private repo.
