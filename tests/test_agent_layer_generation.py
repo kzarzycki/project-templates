@@ -2636,6 +2636,22 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}],
                          yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"])
 
+    def run_floor(self, project: Path) -> subprocess.CompletedProcess:
+        """The floor as copier.yml's migration runs it, on the pack's repo."""
+        result = subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "floor", "kzarzycki/agent-skills"],
+                                cwd=project, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)  # the floor reports by message, never by status
+        return result
+
+    def lock(self, project: Path, *refs: str) -> None:
+        """An apm.lock.yaml as agent:sync writes it, one entry per `<package>-v...` release (deployed files left out)."""
+        entries = "".join(f"- repo_url: kzarzycki/agent-skills\n  name: {ref.split('-v')[0]}\n  resolved_ref: {ref}\n"
+                          f"  virtual_path: {ref.split('-v')[0]}\n  deployed_files: []\n" for ref in refs)
+        (project / "apm.lock.yaml").write_text(f"lockfile_version: '4'\ndependencies:\n{entries}")
+
+    def pins(self, project: Path) -> list:
+        return yaml.safe_load((project / "apm.yml").read_text())["dependencies"]["apm"]
+
     def test_an_update_raises_a_release_pin_below_the_floor_and_leaves_any_other_ref(self) -> None:
         project = render(include_mise=True, include_agent_layer=True)
         manifest = project / "apm.yml"
@@ -2652,16 +2668,121 @@ class PackVersionOwnershipTest(unittest.TestCase):
             with self.subTest(ref=ref):
                 manifest.write_text(refless)
                 pin_pack(project, ref)
-                result = subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "floor", "kzarzycki/agent-skills/engineering"],
-                                        cwd=project, capture_output=True, text=True)
-                self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": expected}],
-                                 yaml.safe_load(manifest.read_text())["dependencies"]["apm"])
-                self.assertEqual(ref != expected, "raised to it" in result.stdout, result.stdout)
+                result = self.run_floor(project)
+                self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": expected}], self.pins(project))
+                self.assertEqual(ref != expected, f"raised to {PACK_REF}" in result.stdout, result.stdout)
+                # nothing is skipped silently: a ref the floor can't judge is named, a release it keeps is not
+                self.assertEqual(ref == "main", "pin main is no release" in result.stdout, result.stdout)
         manifest.write_text(refless)
-        self.assertEqual(0, subprocess.run(["bash", str(ROOT / "_pack_pin.sh"), "floor", "kzarzycki/agent-skills/engineering"],
-                                           cwd=project, capture_output=True).returncode)
-        self.assertEqual(refless, manifest.read_text())  # a ref-less line installs the default branch: left alone
+        result = self.run_floor(project)
+        self.assertEqual(refless, manifest.read_text())  # a ref-less line with no lock entry installs the default branch
+        self.assertIn("kzarzycki/agent-skills/engineering has no ref and apm.lock.yaml no entry for it", result.stdout)
+
+    def test_the_floor_pins_a_ref_less_line_whose_locked_release_is_below_it(self) -> None:
+        # kzarzycki/blueprints#7: apm installs the locked release for a ref-less line, so the lock is what is judged.
+        project = render(include_mise=True, include_agent_layer=True)
+        manifest = project / "apm.yml"
+        before = manifest.read_text()
+        self.assertIn("    - kzarzycki/agent-skills/engineering\n", before)
+        self.lock(project, "engineering-v0.7.0")
+
+        result = self.run_floor(project)
+
+        pinned = "    - git: kzarzycki/agent-skills/engineering\n      ref: engineering-v0.37.45-dev\n"
+        self.assertEqual(before.replace("    - kzarzycki/agent-skills/engineering\n", pinned), manifest.read_text())
+        self.assertEqual(1, len(result.stdout.splitlines()), result.stdout)
+        self.assertRegex(result.stdout, r"kzarzycki/agent-skills/engineering .*engineering-v0\.7\.0.* is below "
+                                        r"engineering-v0\.37\.45-dev.*raised to engineering-v0\.37\.45-dev; run mise run agent:sync")
+
+    def test_the_floor_raises_a_range_pin_whose_locked_release_is_below_it(self) -> None:
+        # kzarzycki/flowbench#199: apm resolves `^0.5.0` to the 0.5 line, below the floor.
+        project = render(include_mise=True, include_agent_layer=True)
+        manifest = project / "apm.yml"
+        refless = manifest.read_text()
+        pin_pack(project, "^0.5.0")
+        self.lock(project, "engineering-v0.5.0")
+        result = self.run_floor(project)
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}], self.pins(project))
+        self.assertIn(f"pin ^0.5.0 (apm.lock.yaml: engineering-v0.5.0) is below {PACK_REF}", result.stdout)
+        self.assertIn("run mise run agent:sync", result.stdout)
+
+        # a range whose locked release is at or above the floor is the project's choice: no edit, no line
+        manifest.write_text(refless)
+        pin_pack(project, "^0.38.0")
+        self.lock(project, "engineering-v0.38.2")
+        pinned = manifest.read_text()
+        result = self.run_floor(project)
+        self.assertEqual(pinned, manifest.read_text())
+        self.assertEqual("", result.stdout)
+
+    def test_the_floor_raises_every_agent_skills_pin_to_the_engineering_release(self) -> None:
+        # kzarzycki/homelab#441: apm refuses engineering at the floor beside gatekeeper-v0.1.30-next. agent-skills tags
+        # every package at each release, so `<package>-v<the engineering version>` exists.
+        project = render(include_mise=True, include_agent_layer=True)
+        manifest = project / "apm.yml"
+        refless = manifest.read_text()
+
+        def siblings(engineering: str, **refs: str) -> None:
+            manifest.write_text(refless)
+            pin_pack(project, engineering)
+            text = manifest.read_text()
+            lines = "".join(f"    - git: kzarzycki/agent-skills/{package}\n      ref: {ref}\n" for package, ref in refs.items())
+            manifest.write_text(text.replace(f"      ref: {engineering}\n", f"      ref: {engineering}\n{lines}"))
+
+        siblings("engineering-v0.37.19-dev", gatekeeper="gatekeeper-v0.1.30-next", loop="loop-v0.37.19-dev")
+        text = manifest.read_text()
+        manifest.write_text(text.replace("  mcp:", "    - kzarzycki/agent-skills/engineering-hooks\n  mcp:", 1))
+        self.lock(project, "engineering-v0.37.19-dev", "gatekeeper-v0.1.30-next", "loop-v0.37.19-dev",
+                  "engineering-hooks-v0.37.19-dev")
+        result = self.run_floor(project)
+        self.assertEqual([{"git": f"kzarzycki/agent-skills/{package}", "ref": f"{package}-v0.37.45-dev"}
+                          for package in ("engineering", "gatekeeper", "loop", "engineering-hooks")], self.pins(project))
+        self.assertEqual(4, len(result.stdout.splitlines()), result.stdout)
+        for package, old in (("engineering", "engineering-v0.37.19-dev"), ("gatekeeper", "gatekeeper-v0.1.30-next"),
+                             ("loop", "loop-v0.37.19-dev"), ("engineering-hooks", "<no ref>")):
+            self.assertIn(f"kzarzycki/agent-skills/{package} pin {old}", result.stdout)
+            self.assertIn(f"raised to {package}-v0.37.45-dev; run mise run agent:sync", result.stdout)
+
+        # above the floor, the engineering release is the target; a sibling pinned newer is the project's choice
+        siblings("engineering-v0.38.0", gatekeeper="gatekeeper-v0.1.30-next", loop="loop-v0.39.0")
+        (project / "apm.lock.yaml").unlink()
+        result = self.run_floor(project)
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.38.0"},
+                          {"git": "kzarzycki/agent-skills/gatekeeper", "ref": "gatekeeper-v0.38.0"},
+                          {"git": "kzarzycki/agent-skills/loop", "ref": "loop-v0.39.0"}], self.pins(project))
+        self.assertEqual(["  → apm.yml's kzarzycki/agent-skills/gatekeeper pin gatekeeper-v0.1.30-next is below "
+                          "engineering-v0.38.0, the engineering pack's release: raised to gatekeeper-v0.38.0; run mise run "
+                          "agent:sync and commit its output"], result.stdout.splitlines())
+        siblings("engineering-v0.38.0", gatekeeper="gatekeeper-v0.39.0")
+        pinned = manifest.read_text()
+        self.assertEqual("", self.run_floor(project).stdout)
+        self.assertEqual(pinned, manifest.read_text())
+
+    def test_the_floor_raises_pins_inside_conflict_markers_and_says_so(self) -> None:
+        # kzarzycki/flowbench#199: the update's three-way merge left markers around the pin, and the floor said nothing.
+        project = render(include_mise=True, include_agent_layer=True)
+        manifest = project / "apm.yml"
+        line = "    - kzarzycki/agent-skills/engineering\n"
+        markers = ("<<<<<<< before updating\n", "||||||| last update\n", "=======\n", ">>>>>>> after updating\n")
+        conflicted = manifest.read_text().replace(line, (
+            f"{markers[0]}    - git: kzarzycki/agent-skills/engineering\n      ref: ^0.5.0\n{markers[1]}{line}"
+            f"{markers[2]}{line}{markers[3]}"))
+        manifest.write_text(conflicted)
+        self.lock(project, "engineering-v0.5.0")
+
+        result = self.run_floor(project)
+
+        pinned = f"    - git: kzarzycki/agent-skills/engineering\n      ref: {PACK_REF}\n"
+        self.assertEqual(manifest.read_text(), conflicted.replace("      ref: ^0.5.0\n", f"      ref: {PACK_REF}\n")
+                         .replace(line, pinned))
+        text = manifest.read_text()
+        for marker in markers:  # byte for byte, once each, in their places
+            self.assertEqual(1, text.count(marker), text)
+        self.assertEqual(3, text.count(pinned), text)  # each side, and the base
+        self.assertIn("pin ^0.5.0 (apm.lock.yaml: engineering-v0.5.0) is below", result.stdout)
+        self.assertIn("pin <no ref> (apm.lock.yaml: engineering-v0.5.0) is below", result.stdout)
+        self.assertIn("apm.yml has merge conflict markers", result.stdout)
+        self.assertIn("resolve the conflict", result.stdout)
 
     def test_setup_offline_pins_the_floor_and_says_so(self) -> None:
         scratch = self.scratch()

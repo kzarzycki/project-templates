@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_agent_layer_generation import ROOT, pinned_pack, render
+from tests.test_agent_layer_generation import ROOT, pin_pack, pinned_pack, render
 from tests.test_loop_switch import GIT, IGNORE, commit, copier, publish, scratch
 from tests.test_seeds import caller
 
@@ -150,6 +150,36 @@ class AgentMiseTasksTest(unittest.TestCase):
             cwd=self.project,
             check=True,
         )
+
+    def test_pack_lock_accepts_a_range_pin_its_locked_release_satisfies(self) -> None:
+        # kzarzycki/flowbench#199: apm resolves a range, so a lock at a release inside it is the pinned pack.
+        manifest = self.project / "apm.yml"
+        refless = manifest.read_text()
+        for ref, locked, passes in (
+            ("^0.5.0", "engineering-v0.5.0", True),
+            ("~0.5.0", "engineering-v0.5.3", True),
+            ("^0.5.0", "engineering-v0.5.4-dev", True),  # the -dev suffix is ignored
+            ("^0.5.0", "engineering-v0.6.0", False),  # a caret keeps the leftmost non-zero part
+            ("^0.5.0", "engineering-v0.4.9", False),
+            ("~0.5.2", "engineering-v0.5.1", False),
+            ("^1.2.0", "engineering-v1.9.0", True),
+            ("^1.2.0", "engineering-v2.0.0", False),
+            ("^0.5.0", "gatekeeper-v0.5.0", False),  # a release of another package
+            ("engineering-v0.5.0", "engineering-v0.5.1", False),  # an exact pin is compared as it was
+        ):
+            with self.subTest(ref=ref, locked=locked):
+                manifest.write_text(refless)
+                pin_pack(self.project, ref)
+                (self.project / "apm.lock.yaml").write_text(
+                    "lockfile_version: '4'\ndependencies:\n- repo_url: kzarzycki/agent-skills\n  name: engineering\n"
+                    f"  resolved_ref: {locked}\n  virtual_path: engineering\n  deployed_files: []\n"
+                )
+                result = self.run_task("lint:pack-lock")
+                self.assertEqual(0 if passes else 1, result.returncode, result.stdout + result.stderr)
+                if not passes:
+                    self.assertIn(f"lint:pack-lock: apm.yml pins kzarzycki/agent-skills/engineering {ref} "
+                                  f"(apm.lock.yaml: {locked})", result.stderr)
+                    self.assertIn("run mise run agent:sync and commit its output", result.stderr)
 
     def test_sync_default_converges_and_validates(self) -> None:
         result = self.run_task("agent-sync")  # the old name runs as an alias
