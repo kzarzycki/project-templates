@@ -17,6 +17,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from tests.test_agent_layer_generation import (
     MISE,
     ROOT,
@@ -27,8 +29,9 @@ from tests.test_agent_layer_generation import (
     template_from_tag,
 )
 
-# The latest stable release and the latest dev release of this template, both still in the old layout.
-STABLE, DEV = "v0.20.0", "v0.20.0-dev.2"
+# The latest stable release and the latest dev release of this template, both still in the old layout, and the last
+# release before docs/agents/gatekeeper.md, whose policy was loop.md's `## Settings`.
+STABLE, DEV, OLDEST = "v0.20.0", "v0.20.0-dev.2", "v0.14.2"
 # The tag the tree under test is given: above both, so copier runs its migrations.
 NEW = "v0.21.0"
 FLOOR = "engineering-v0.37.45-dev"
@@ -158,6 +161,45 @@ board:
   Done: Done
 """
 SETUP_EDIT = "# the project's own setup step\nmise run setup:db\n"
+# homelab's own setup script at the pack's older name, which the template never rendered (kzarzycki/homelab#441)
+HOMELAB_SETUP = (
+    "#!/bin/bash\n# Cloud session setup: the tools every service's mise.toml names.\nset -euo pipefail\n"
+    "mise trust --all\nmise install\nfor dir in services/*/; do (cd \"$dir\" && mise install); done\n"
+)
+# homelab's docs/agents/loop.md `## Settings`, prose only once the policy moved to gatekeeper.md
+HOMELAB_SETTINGS = "## Settings\n\nThe loop's settings are in `docs/agents/gatekeeper.md` § Policy.\n"
+# homelab's own preamble line in loop.md, and its own line in gatekeeper.md's preamble
+HOMELAB_LOOP_LINE = "Each service under `services/` has its own `mise.toml`; the root one runs them all."
+HOMELAB_POLICY_LINE = "Policy changes go through a PR the owner merges by hand."
+# omnigent-live's docs/agents/loop.md `## Ledger` (kzarzycki/omnigent-live#89)
+OMNIGENT_LEDGER = "## Ledger\n\nKnown limitations go in `docs/agents/ledger.md`, one line each, newest first.\n"
+# omnigent-live's hand-added docs/agents/gatekeeper.md: the old template never rendered it
+OMNIGENT_GATEKEEPER = """# Gatekeeper policy
+
+The gatekeeper reads this file's `## Policy` block; loop.md keeps the prose.
+
+## Policy
+
+```yaml
+spec:
+  auto:
+    - bug
+loop:
+  ci: false
+  owner: omnigent-owner
+  delegate: all
+risk:
+  verifier: true
+  paths:
+    - .github/**
+    - docs/agents/gatekeeper.md
+```
+"""
+# trinity's `sync` step (kzarzycki/trinity#1300): `.agents/**` already covers the moved setup script
+TRINITY_SYNC = {
+    "name": "sync", "command": "mise run agent:sync -- --frozen",
+    "paths": [".claude/**", ".agents/**", "apm.yml", "apm.lock.yaml"],
+}
 
 
 def status(project: Path) -> str:
@@ -422,6 +464,66 @@ class YamlLayoutMigrationTest(unittest.TestCase):
         passed = run_mise_task(project, env, "lint:pack-lock")
         self.assertEqual(0, passed.returncode, passed.stdout + passed.stderr)
 
+    def test_the_older_cloud_setup_name_moves_and_is_deleted(self) -> None:
+        # homelab's layout: its own script at .claude/cloud-setup.sh, none at the newer name
+        project = self.project(STABLE)
+        (project / ".claude/claude-cloud-setup.sh").unlink()
+        (project / ".claude/cloud-setup.sh").write_text(HOMELAB_SETUP)
+        commit_project(project, "the project's setup script at the older name")
+        updated = self.update(project)
+        output = updated.stdout + updated.stderr
+        self.assertEqual(0, updated.returncode, output)
+        self.assertEqual(HOMELAB_SETUP.encode(), (project / ".agents/scripts/cloud-setup.sh").read_bytes())
+        self.assertFalse((project / ".claude/cloud-setup.sh").exists())
+        self.assertFalse((project / ".claude/claude-cloud-setup.sh").exists())
+        self.assertIn("the project's edits to .claude/cloud-setup.sh → .agents/scripts/cloud-setup.sh", output)
+        self.assertIn(".claude/cloud-setup.sh: converted, so deleted", output)
+
+    def test_both_cloud_setup_names_with_the_projects_edits_stop_the_update(self) -> None:
+        project = self.project(STABLE)  # its .claude/claude-cloud-setup.sh holds SETUP_EDIT
+        (project / ".claude/cloud-setup.sh").write_text(HOMELAB_SETUP)
+        commit_project(project, "a setup script at both old names")
+        self.assert_stopped(project, ".claude/claude-cloud-setup.sh and .claude/cloud-setup.sh both hold the project's own edits")
+
+    def test_the_issue_forms_list_the_converted_components(self) -> None:
+        project = self.project(STABLE)  # its issue-tracker.md lists area:api, area:tooling and the category kind:ops
+        updated = self.update(project)
+        self.assertEqual(0, updated.returncode, updated.stdout + updated.stderr)
+        script = pinned_pack() / "github/skills/github-tracker/scripts/issue_forms.py"
+        checked = subprocess.run(
+            ["uv", "run", "-q", "--script", str(script), "--check", "--root", str(project)], capture_output=True, text=True
+        )
+        self.assertEqual(0, checked.returncode, checked.stdout + checked.stderr)
+        bug = (project / ".github/ISSUE_TEMPLATE/bug.yml").read_text()
+        self.assertIn("      options:\n        - area:api\n        - area:tooling\n    validations:", bug)
+        spec = (project / ".github/ISSUE_TEMPLATE/spec.yml").read_text()
+        self.assertIn("        - kind:documentation\n        - kind:ops\n", spec)
+        self.assertIn("# The `component` dropdown lists .gatekeeper.yml's `tracker.components`", bug)  # the rest stays
+
+    def test_a_converted_file_the_old_template_never_rendered_is_deleted(self) -> None:
+        # omnigent-live's layout: a release before gatekeeper.md, loop.md's policy moved to a hand-added gatekeeper.md,
+        # and its own ledger under docs/agents/
+        scratch = self.scratch()
+        template = template_from_tag(scratch / "template", OLDEST, NEW)
+        project = scratch / "project"
+        self.generate(template, OLDEST, project)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        agents = project / "docs/agents"
+        loop = agents / "loop.md"
+        loop.write_text(re.sub(r"## Settings\n.*?(?=## Owner\n)", "", loop.read_text(), count=1, flags=re.DOTALL))
+        (agents / "gatekeeper.md").write_text(OMNIGENT_GATEKEEPER)
+        (agents / "ledger.md").write_text("# Known limitations\n\n- The replay skips sessions older than a day.\n")
+        commit_project(project, "the project's own gatekeeper.md")
+        updated = self.update(project)
+        output = updated.stdout + updated.stderr
+        self.assertEqual(0, updated.returncode, output)
+        self.assertFalse((agents / "gatekeeper.md").exists())
+        self.assertIn("docs/agents/gatekeeper.md: converted, so deleted", output)
+        self.assertEqual("# Known limitations\n\n- The replay skips sessions older than a day.\n", (agents / "ledger.md").read_text())
+        self.assertIn("`loop.delegate` is gone from the pack", output)
+        read, _ = policy_read(project)
+        self.assertEqual([".github/**", ".gatekeeper.yml"], read["settings"]["risk"]["paths"])
+
     def test_an_update_raises_a_range_pin_and_its_sibling_packs_to_the_floor(self) -> None:
         # kzarzycki/blueprints#7 (a range pin locked below the floor) and kzarzycki/homelab#441 (a sibling pack left
         # behind, which apm refuses beside the raised engineering pin), through the migration copier.yml runs.
@@ -510,6 +612,320 @@ class YamlLayoutConvertersTest(unittest.TestCase):
         values, _ = self.layout.loop_lines("Cloud worker: claude-cloud, env e, gate g\n", Path("loop.md"))
         self.assertEqual({"agent": "claude-cloud", "gate": "g", "env": "e"}, values["cloud_worker"])
         self.assertEqual("none", self.layout.loop_lines("Cloud worker: none (host workers)\n", Path("loop.md"))[0]["cloud_worker"])
+
+    def scratch(self) -> Path:
+        path = Path(tempfile.mkdtemp(prefix="yaml-layout-converters-"))
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
+
+    def finish(self, project: Path, handoff: dict) -> subprocess.CompletedProcess[str]:
+        """_yaml_layout.py finish in `project`, as copier runs it after the merge, with what convert handed it."""
+        (project / ".copier-yaml-layout").mkdir()
+        (project / ".copier-yaml-layout/converted.json").write_text(json.dumps(handoff))
+        return subprocess.run(
+            ["python3", str(ROOT / "_yaml_layout.py"), "finish", str(ROOT)], cwd=project, capture_output=True, text=True
+        )
+
+    def test_a_settings_heading_with_only_prose_converts_as_no_settings_with_a_note(self) -> None:
+        loop = f"# Loop facts\n\n{HOMELAB_SETTINGS}\n## Owner\n\n@homelab-owner\n"
+        notes: list[str] = []
+        project = self.layout.Converted(None, loop, None, notes)
+        self.assertEqual({}, project.policy)
+        self.assertEqual(
+            ["docs/agents/loop.md's ## Settings holds prose and no ```yaml block: no settings from it, its prose moves to .agents/loop.md"],
+            notes,
+        )
+        prose, _ = self.layout.loop_md_text(project, None, "# Loop facts\n\nThe seed's preamble.\n\n## Owner\n\nWho owns it.\n")
+        self.assertIn("The loop's settings are in `docs/agents/gatekeeper.md` § Policy.", prose)
+        # beside gatekeeper.md's ## Policy it is no second policy block
+        gatekeeper = "# Gatekeeper policy\n\n## Policy\n\n```yaml\nloop:\n  cap: 4\n```\n"
+        self.assertEqual({"loop": {"cap": 4}}, self.layout.Converted(gatekeeper, loop, None, []).policy)
+        # a yaml block that doesn't parse still stops
+        with self.assertRaisesRegex(self.layout.Stop, "docs/agents/loop.md's policy block is not YAML"):
+            self.layout.Converted(None, "## Settings\n\n```yaml\nloop: [cap\n```\n", None, [])
+
+    def test_a_cloud_setup_script_line_sets_cloud_setup_script(self) -> None:
+        for line, expected in (
+            ("Cloud setup script: .claude/cloud-setup.sh", ".agents/scripts/cloud-setup.sh"),
+            ("Cloud setup script: `.claude/claude-cloud-setup.sh`", ".agents/scripts/cloud-setup.sh"),
+            ("Cloud setup script: scripts/cloud-setup.sh", "scripts/cloud-setup.sh"),
+        ):
+            with self.subTest(line=line):
+                project = self.layout.Converted(None, f"# Loop facts\n\n{line}\n\n## Owner\n\n@owner\n", None, [])
+                self.assertEqual({"cloud": {"setup_script": expected}}, project.ops)
+                self.assertNotIn("Cloud setup script:", project.prose[0][1])
+                repo = self.scratch()
+                (repo / ".agents").mkdir()
+                (repo / ".agents/loop.yml").write_text(self.layout.dump(project.ops))
+                shown = loop_config(repo, "show")
+                self.assertEqual(0, shown.returncode, shown.stdout + shown.stderr)
+                self.assertRegex(shown.stdout, rf"(?m)^cloud\.setup_script: {re.escape(expected)}(  #|$)")
+
+    def test_a_moved_path_a_glob_already_covers_is_not_added(self) -> None:
+        policy = {"loop": {"gate_steps": [TRINITY_SYNC]}}
+        converted = self.layout.with_moves(self.layout.policy(policy, Path("gatekeeper.md"), []))
+        self.assertEqual([TRINITY_SYNC], converted["checks"]["steps"])
+        alone = {**TRINITY_SYNC, "paths": [".claude/**", "apm.yml"]}
+        converted = self.layout.with_moves(self.layout.policy({"loop": {"gate_steps": [alone]}}, Path("gatekeeper.md"), []))
+        self.assertEqual([".claude/**", ".agents/scripts/cloud-setup.sh", "apm.yml"], converted["checks"]["steps"][0]["paths"])
+        # the exact old path is still replaced
+        self.assertEqual([".gatekeeper.yml", ".agents/**"], self.layout.moved(["docs/agents/gatekeeper.md", ".agents/**"]))
+
+    def test_policy_comments_stay_beside_their_keys(self) -> None:
+        commented = """spec:
+  # bugs and follow-ups need no owner record
+  auto:
+    - bug
+    - follow-up  # the loop's own follow-ups
+loop:
+  # the UI check runs as its own step on the gate host
+  gate: mise run check:all  # check:ta-ui, ta-ui
+  cap: 4
+risk:
+  verifier: true
+  paths:
+    # whatever decides the gate
+    - .github/**  # workflows and rulesets
+    - docs/agents/gatekeeper.md
+"""
+        seed = "# The seed's header.\n\nspec:\n  auto:\n    - bug\n\nchecks:\n  gate: mise run check\n"
+        texts = {}
+        for name, block in (("commented", commented), ("bare", re.sub(r"(?m)^\s*#.*\n|\s+#.*$", "", commented))):
+            gatekeeper = f"# Gatekeeper policy\n\n## Policy\n\n```yaml\n{block}```\n"
+            texts[name] = self.layout.gatekeeper_text(self.layout.Converted(gatekeeper, None, None, []), None, seed)
+        text = texts["commented"]
+        self.assertIn("spec:\n  # bugs and follow-ups need no owner record\n  auto:\n", text)
+        self.assertIn("    - follow-up  # the loop's own follow-ups\n", text)
+        self.assertIn(
+            "checks:\n  # the UI check runs as its own step on the gate host\n  gate: mise run check:all  # check:ta-ui, ta-ui\n", text
+        )
+        self.assertIn("  paths:\n    # whatever decides the gate\n    - .github/**  # workflows and rulesets\n", text)
+        self.assertNotIn("Comments from the old policy block", text)
+        # the floor pack's loader reads the same settings as from the file with no comments
+        read = {}
+        for name, body in texts.items():
+            repo = self.scratch()
+            (repo / ".gatekeeper.yml").write_text(body)
+            read[name] = policy_read(repo)[0]
+        self.assertEqual(read["bare"], read["commented"])
+        self.assertEqual("mise run check:all", read["commented"]["settings"]["gate"])
+        # a dropped key's comment goes to the trailing block, naming its key
+        dropped = "# G\n\n## Policy\n\n```yaml\nloop:\n  cap: 4\n  ci: false  # no CI on this repo\n```\n"
+        text = self.layout.gatekeeper_text(self.layout.Converted(dropped, None, None, []), None, seed)
+        self.assertIn("# Comments from the old policy block on keys the pack dropped, kept as written:\n# loop.ci: no CI on this repo\n", text)
+
+    def test_a_hash_inside_a_block_scalar_or_a_quoted_string_is_no_comment(self) -> None:
+        # a shell comment inside `command: |` is the command's text, never a comment moved onto the next key
+        block = """loop:
+  gate_steps:
+    - name: ui
+      command: |
+        # build first
+        mise run build
+
+        # then the UI check, after a blank line still the command's
+        mise run check:ui
+      paths:
+        - src/**
+"""
+        self.assertEqual([], self.layout.comments_of(block))
+        gatekeeper = f"# G\n\n## Policy\n\n```yaml\n{block}```\n"
+        text = self.layout.gatekeeper_text(self.layout.Converted(gatekeeper, None, None, []), None, "checks:\n  gate: x\n")
+        self.assertEqual("# build first\nmise run build\n\n# then the UI check, after a blank line still the command's\nmise run check:ui\n", yaml.safe_load(text)["checks"]["steps"][0]["command"])
+        self.assertNotRegex(text, r"(?m)^\s*# build first\n\s*paths:")
+        # a `#` inside a quoted string with an escaped quote is the string's, and the comment after it is found whole
+        for line, code, comment in (
+            ('gate: "echo \\" # x"  # the real one', 'gate: "echo \\" # x"', "# the real one"),
+            ("gate: 'it''s # x'  # the real one", "gate: 'it''s # x'", "# the real one"),
+            ("gate: 'it''s # x'", "gate: 'it''s # x'", None),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual((code, comment), self.layout.split_comment(line))
+
+    def test_a_dropdown_whose_description_lists_bullets_is_rewritten(self) -> None:
+        project = self.scratch()
+        forms = project / ".github/ISSUE_TEMPLATE"
+        forms.mkdir(parents=True)
+        (forms / "bug.yml").write_text("""name: Bug report
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: |
+        Where the fix lands:
+        - the API
+        - the tooling
+      options:
+        - area:docs
+        - area:src
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+""")
+        done = self.finish(project, {"policy": False, "converted": [], "carried": [],
+                                     "tracker": {"components": ["area:tooling", "api"], "categories": []}})
+        self.assertEqual(0, done.returncode, done.stderr)
+        form = yaml.safe_load((forms / "bug.yml").read_text())
+        self.assertEqual(["area:api", "area:tooling"], form["body"][0]["attributes"]["options"])
+        self.assertEqual("Where the fix lands:\n- the API\n- the tooling\n", form["body"][0]["attributes"]["description"])
+        self.assertEqual("What happened", form["body"][1]["attributes"]["label"])
+
+    def test_a_comment_equal_to_a_block_scalars_line_is_still_placed(self) -> None:
+        # the seed's text keeps a block scalar holding `# x`; the old block's own `# x` comment still goes beside its key
+        seed = "checks:\n  gate: |\n    # x\n    mise run check\n\nloop:\n  cap: 2\n"
+        block = "loop:\n  gate: |\n    # x\n    mise run check\n  # x\n  cap: 4\n"
+        gatekeeper = f"# G\n\n## Policy\n\n```yaml\n{block}```\n"
+        text = self.layout.gatekeeper_text(self.layout.Converted(gatekeeper, None, None, []), None, seed)
+        self.assertIn("checks:\n  gate: |\n    # x\n    mise run check\n", text)  # the seed's text
+        self.assertIn("loop:\n  # x\n  cap: 4\n", text)
+        self.assertEqual({"checks": {"gate": "# x\nmise run check\n"}, "loop": {"cap": 4}}, yaml.safe_load(text))
+
+    def test_a_body_item_without_an_id_keeps_its_own_options(self) -> None:
+        project = self.scratch()
+        forms = project / ".github/ISSUE_TEMPLATE"
+        forms.mkdir(parents=True)
+        (forms / "bug.yml").write_text("""name: Bug report
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - area:docs
+  - type: dropdown
+    attributes:
+      label: Severity
+      options:
+        - low
+        - high
+""")
+        done = self.finish(project, {"policy": False, "converted": [], "carried": [],
+                                     "tracker": {"components": ["api"], "categories": []}})
+        self.assertEqual(0, done.returncode, done.stderr)
+        form = yaml.safe_load((forms / "bug.yml").read_text())
+        self.assertEqual(["area:api"], form["body"][0]["attributes"]["options"])
+        self.assertEqual(["low", "high"], form["body"][1]["attributes"]["options"])
+
+    def test_the_closing_note_is_a_whole_sentence(self) -> None:
+        project = self.scratch()
+        done = self.finish(project, {"policy": True, "converted": [], "carried": [], "tracker": None})
+        self.assertEqual(0, done.returncode, done.stderr)
+        note = done.stdout.splitlines()[-1].removeprefix("  → ")
+        self.assertEqual(
+            "read the converted .gatekeeper.yml before merging this update: until the update's PR merges, the pack's"
+            " default policy, not the converted file, decides how that PR merges.",
+            note,
+        )
+        readme = " ".join((ROOT / "README.md").read_text().replace("`", "").split())
+        self.assertIn(note[0].upper() + note[1:], readme)
+        self.assertNotIn("so under the pack's default policy.", readme)
+
+    def test_a_ledger_section_naming_one_file_sets_ledger_path(self) -> None:
+        loop = f"# Loop facts\n\n## Owner\n\n@owner\n\n{OMNIGENT_LEDGER}\n## Verifier checklist\n\nNone.\n"
+        notes: list[str] = []
+        project = self.layout.Converted(None, loop, None, notes)
+        self.assertEqual({"ledger": {"path": "docs/agents/ledger.md"}}, project.ops)
+        self.assertEqual([], notes)
+        repo = self.scratch()
+        (repo / ".agents").mkdir()
+        (repo / ".agents/loop.yml").write_text(self.layout.dump(project.ops))
+        shown = loop_config(repo, "show")
+        self.assertEqual(0, shown.returncode, shown.stdout + shown.stderr)
+        self.assertRegex(shown.stdout, r"(?m)^ledger\.path: docs/agents/ledger\.md(  #|$)")
+        # the prose still moves
+        prose, _ = self.layout.loop_md_text(project, None, "# Loop facts\n\n## Ledger\n\nThe ledger's path.\n")
+        self.assertIn("Known limitations go in `docs/agents/ledger.md`", prose)
+        for body, which in (
+            ("Known limitations are tracked as issues labelled `limitation`.", "no file"),
+            ("See `docs/agents/ledger.md` and `docs/known-issues.md`.", "several files (docs/agents/ledger.md, docs/known-issues.md)"),
+        ):
+            with self.subTest(which=which):
+                notes = []
+                project = self.layout.Converted(None, f"# Loop facts\n\n## Ledger\n\n{body}\n", None, notes)
+                self.assertNotIn("ledger", project.ops)
+                self.assertEqual(
+                    [(f"docs/agents/loop.md's ## Ledger names {which}: `ledger.path` is left unset in .agents/loop.yml, so the"
+                      " pack reads docs/ledger.md; set it there if the ledger is elsewhere")],
+                    notes,
+                )
+        # the template's prompt, or the default path, sets nothing and says nothing
+        prompt = "# Loop facts\n\n## Ledger\n\nThe path of the file that lists known limitations, one line each.\n"
+        for loop in (prompt, "## Ledger\n\nIn `docs/ledger.md`.\n"):
+            notes = []
+            self.assertEqual({}, self.layout.Converted(None, loop, None, notes, (prompt,)).ops)
+            self.assertEqual([], notes)
+
+    def test_template_preamble_lines_are_dropped_and_no_heading_names_an_old_file(self) -> None:
+        # the old release's preambles, as it rendered them (no template tag above the first heading)
+        released = {
+            name: subprocess.run(["git", "show", f"{STABLE}:templates/_loop/agents/{name}.jinja"], cwd=ROOT,
+                                 capture_output=True, text=True, check=True).stdout.split("\n## ", 1)[0] + "\n"
+            for name in ("loop.md", "gatekeeper.md")
+        }
+        seed = (ROOT / "templates/_loop/loop.md.jinja").read_text()
+        policy = "\n## Policy\n\n```yaml\nspec:\n  auto:\n    - bug\n```\n"
+        owner = "\n## Owner\n\n@homelab-owner\n"
+        # homelab's files: the old preambles with a line of the project's own each, and a prose-only ## Settings
+        loop = released["loop.md"] + f"{HOMELAB_LOOP_LINE}\n\n{HOMELAB_SETTINGS}" + owner
+        gatekeeper = released["gatekeeper.md"] + f"\n{HOMELAB_POLICY_LINE}\n" + policy
+        self.assertNotIn("{%", "".join(released.values()))
+        released = {"loop.md": released["loop.md"] + owner, "gatekeeper.md": released["gatekeeper.md"] + policy}
+        baseline = self.layout.Converted(released["gatekeeper.md"], released["loop.md"], None, [])
+        project = self.layout.Converted(gatekeeper, loop, None, [])
+        text, carried = self.layout.loop_md_text(project, baseline, seed)
+        self.assertNotIn("## From docs/agents/", text)
+        self.assertEqual([], [h for h in carried if re.search(r"docs/agents|\.md\b", h)])
+        lines = [line for line in text.splitlines() if line.strip() and not line.startswith("{%")]
+        self.assertEqual([], sorted({line for line in lines if lines.count(line) > 1}))
+        preamble = text.split("\n## ", 1)[0]
+        self.assertTrue(preamble.startswith(seed.split("\n## ", 1)[0].rstrip("\n") + "\n\n"), preamble)
+        self.assertIn(HOMELAB_LOOP_LINE, preamble)
+        self.assertNotIn("Its project facts are in `docs/agents/`", text)
+        notes = text.split("\n## Policy notes\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn(HOMELAB_POLICY_LINE, notes)
+        self.assertIn("The loop's settings are in `docs/agents/gatekeeper.md` § Policy.", notes)
+        self.assertNotIn("The gatekeeper (`mise run loop:approvals`, `loop:land`) reads", text)
+
+    def test_files_naming_old_paths_or_dropped_keys_are_listed(self) -> None:
+        project = self.scratch()
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        files = {
+            "README.md": "# homelab\n\nThe loop's facts are in `docs/agents/loop.md`.\n",
+            "services/mise.toml": "[tasks.setup]\nrun = \".claude/cloud-setup.sh\"\n",
+            # a vendored skill and the project's own file that names nothing old: neither is listed
+            ".agents/skills/engineering-loop/SKILL.md": "Read `docs/agents/loop.md`.\n",
+            "docs/notes.md": "Nothing old here.\n",
+            # the conversion's own notes of where a value came from are not listed
+            ".agents/loop.yml": "# Converted from docs/agents/loop.md (#252):\nplacement: CI\n",
+            ".gatekeeper.yml": "# docs/agents/loop.md had `Gate: full`: uncomment to narrow the gate again\n#  affected: x\n",
+            ".agents/loop.md": (
+                "# Loop facts\n\nThe seed's preamble.\n\n## Owner\n\n@homelab-owner\n\n## Approvals\n\n"
+                "Specs are approved by `delegate: all`. Each gate runs the `Affected tests:` command, and `Gate: full`\n"
+                "keeps every gate on the full check.\n\n## Worktree\n\nThe seed names `loop.ci` here, and it isn't carried.\n"
+            ),
+        }
+        for name, text in files.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        commit_project(project, "the project's files")
+        done = self.finish(project, {"policy": False, "converted": [], "carried": ["## Owner", "## Approvals"], "tracker": None})
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual(1, done.stdout.count("which the update doesn't rewrite"), done.stdout)
+        listed = done.stdout.split("which the update doesn't rewrite:\n", 1)[1].splitlines()
+        self.assertEqual(
+            [
+                "README.md: docs/agents/loop.md",
+                "services/mise.toml: .claude/cloud-setup.sh",
+                ".agents/loop.md ## Approvals: `delegate`, Affected tests:, Gate:",
+            ],
+            [line.strip() for line in listed],
+        )
+        for name, text in files.items():
+            self.assertEqual(text, (project / name).read_text(), name)
 
 
 if __name__ == "__main__":

@@ -181,6 +181,11 @@ SLOW: dict[str, float] = {
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_from_the_latest_stable_release_converts_every_setting_and_keeps_the_prose": 7.2,
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_update_raises_a_range_pin_and_its_sibling_packs_to_the_floor": 3.0,
     "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_an_updated_project_fails_a_required_check_until_it_re_vendors": 3.7,
+    # #266's copier-update tests, measured in a cloud session with --durations 0 (not yet on GitHub: a nightly re-measures)
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_the_issue_forms_list_the_converted_components": 11.9,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_a_converted_file_the_old_template_never_rendered_is_deleted": 9.4,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_the_older_cloud_setup_name_moves_and_is_deleted": 9.2,
+    "tests.test_yaml_layout_migration.YamlLayoutMigrationTest.test_both_cloud_setup_names_with_the_projects_edits_stop_the_update": 7.1,
 }
 
 
