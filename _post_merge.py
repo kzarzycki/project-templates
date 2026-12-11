@@ -24,6 +24,8 @@ Usage: _post_merge.py <template root>
 
 from __future__ import annotations
 
+import ast
+import json
 import re
 import subprocess
 import sys
@@ -74,37 +76,70 @@ def keep_seeds(root: Path) -> list[str]:
 
 # ---- TOML -------------------------------------------------------------------------------------------------------
 
-# A key as TOML writes it (bare, "basic" or 'literal'), and a dotted one: `tasks."lint:x"`.
-KEY = r"""(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')"""
-DOTTED = rf"{KEY}(?:\s*\.\s*{KEY})*"
-HEADER = re.compile(rf"\s*(\[\[?)\s*({DOTTED})\s*\]\]?\s*(?:#.*)?")
-ASSIGNMENT = re.compile(rf"\s*({DOTTED})\s*=")
+# tomllib's errors for a key or a table set twice; each says where it stopped, at the end of the second one.
+OVERWRITE = re.compile(r"Cannot overwrite a value \(at line (\d+), column \d+\)")
+REDECLARE = re.compile(r"Cannot declare (\(.*\)) twice \(at line (\d+), column \d+\)")
+MARK = "__post_merge_duplicate_{}__"
+
+
+def toml_name(parts: tuple[str, ...]) -> str:
+    """A key path as TOML writes it: bare where it can be, quoted where it must (`tasks."lint:x"`)."""
+    return ".".join(part if re.fullmatch(r"[A-Za-z0-9_-]+", part) else json.dumps(part) for part in parts)
+
+
+def leaf(data: Any) -> tuple[str, ...] | None:
+    """The one key a document of one key/value statement sets, or None for anything else (a header, two keys)."""
+    path: list[str] = []
+    while isinstance(data, dict) and len(data) == 1:
+        key, data = next(iter(data.items()))
+        path.append(key)
+    return tuple(path) if path and not (isinstance(data, dict) and not data) else None
+
+
+def find(data: Any, key: str, path: tuple[str, ...] = ()) -> tuple[str, ...] | None:
+    """The table path holding `key`, entries of an array of tables named by the array."""
+    if isinstance(data, list):
+        return next((found for item in data if (found := find(item, key, path)) is not None), None)
+    if not isinstance(data, dict):
+        return None
+    if key in data:
+        return path
+    return next((found for name, value in data.items() if (found := find(value, key, (*path, name))) is not None), None)
 
 
 def duplicates(text: str) -> list[str]:
-    """Each table declared twice and each key set twice in one table, as the file writes them, in its order. A line
-    inside a multi-line string is text, not a key."""
-    found: list[str] = []
-    tables: set[str] = set()
-    table, keys = "the top level", set()
-    in_string = False
-    for line in text.splitlines():
-        delimiters = line.count('"""') + line.count("'''")
-        if in_string:
-            in_string = delimiters % 2 == 0
+    """Each key set twice in one table and each table declared twice, as tomllib reads them: its errors find each one,
+    so quoting, dotted keys, comments and multi-line strings read as TOML reads them. Each one found is set aside under
+    a key or table name of its own, and the file read again, until it parses or fails for another reason. In the order
+    tomllib meets them, which is the file's."""
+    lines, found = text.split("\n"), []
+    for _ in range(len(lines)):
+        try:
+            tomllib.loads("\n".join(lines))
+            break
+        except tomllib.TOMLDecodeError as failure:
+            message = str(failure)
+        if twice := REDECLARE.fullmatch(message):
+            row = int(twice.group(2)) - 1
+            lines[row] = f"[{MARK.format(row)}]"
+            found.append(f"table [{toml_name(ast.literal_eval(twice.group(1)))}] is declared twice")
             continue
-        if header := HEADER.fullmatch(line):
-            table, keys = f"[{header.group(2)}]", set()
-            if header.group(1) == "[":  # each [[entry]] of an array is a table of its own
-                if table in tables:
-                    found.append(f"table {table} is declared twice")
-                tables.add(table)
-        elif assignment := ASSIGNMENT.match(line):
-            key = re.sub(r"\s*\.\s*", ".", assignment.group(1))
-            if key in keys:
-                found.append(f"{table} sets {key} twice")
-            keys.add(key)
-        in_string = delimiters % 2 == 1
+        if not (value := OVERWRITE.fullmatch(message)):
+            break  # tomllib's message, which the caller prints, names the rest
+        end = int(value.group(1)) - 1
+        for start in range(end, -1, -1):  # the statement that ends there: the fewest lines that parse alone as one key
+            try:
+                key = leaf(tomllib.loads("\n".join(lines[start : end + 1])))
+            except tomllib.TOMLDecodeError:
+                continue
+            if key:
+                break
+        else:
+            break
+        lines[start : end + 1] = [f"{MARK.format(start)} = 0"] + [""] * (end - start)
+        # the lines before it parsed, so they and the marker in its place tell the table it sits in
+        table = find(tomllib.loads("\n".join(lines[: start + 1])), MARK.format(start))
+        found.append(f"{f'[{toml_name(table)}]' if table else 'the top level'} sets {toml_name(key)} twice")
     return found
 
 
