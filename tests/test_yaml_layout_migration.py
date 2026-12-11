@@ -697,6 +697,38 @@ risk:
             with self.subTest(line=line):
                 self.assertEqual((code, comment), self.layout.split_comment(line))
 
+    def test_a_dropdown_whose_description_lists_bullets_is_rewritten(self) -> None:
+        project = self.scratch()
+        forms = project / ".github/ISSUE_TEMPLATE"
+        forms.mkdir(parents=True)
+        (forms / "bug.yml").write_text("""name: Bug report
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: |
+        Where the fix lands:
+        - the API
+        - the tooling
+      options:
+        - area:docs
+        - area:src
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+""")
+        done = self.finish(project, {"policy": False, "converted": [], "carried": [],
+                                     "tracker": {"components": ["area:tooling", "api"], "categories": []}})
+        self.assertEqual(0, done.returncode, done.stderr)
+        form = yaml.safe_load((forms / "bug.yml").read_text())
+        self.assertEqual(["area:api", "area:tooling"], form["body"][0]["attributes"]["options"])
+        self.assertEqual("Where the fix lands:\n- the API\n- the tooling\n", form["body"][0]["attributes"]["description"])
+        self.assertEqual("What happened", form["body"][1]["attributes"]["label"])
+
     def test_the_closing_note_is_a_whole_sentence(self) -> None:
         project = self.scratch()
         done = self.finish(project, {"policy": True, "converted": [], "carried": [], "tracker": None})

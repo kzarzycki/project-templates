@@ -1008,13 +1008,21 @@ def forms(components: list[str], categories: list[str]) -> list[Path]:
         lines = (read(form) or "").split("\n")
         out: list[str] = []
         field = None
+        body: str | None = None  # the indent of the top-level `body:` list's items, once known
+        in_body = False
         index = 0
         while index < len(lines):
             line = lines[index]
             out.append(line)
             index += 1
-            if re.match(r"\s*- ", line):
-                field = None  # a new body item
+            if re.match(r"body:\s*$", line):
+                in_body = True
+                continue
+            item = re.match(r"(\s*)- ", line)
+            if item and in_body and body is None:
+                body = item[1]
+            if item and item[1] == body:
+                field = None  # a new body item: a `- ` inside one (a description's bullets) is not
             found = re.match(r"\s*(?:- )?id:\s*(\S+)\s*$", line)
             if found:
                 field = found[1]
