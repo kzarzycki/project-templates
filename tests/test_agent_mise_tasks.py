@@ -210,6 +210,28 @@ class AgentMiseTasksTest(unittest.TestCase):
                 manifest.write_text(text)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_pack_lock_checks_a_pin_whose_lines_carry_an_inline_comment(self) -> None:
+        # A YAML comment after the source or the ref is no part of either, as the floor reads them: the pin is checked.
+        manifest = self.project / "apm.yml"
+        text = manifest.read_text()
+        line = "    - kzarzycki/agent-skills/engineering\n"
+        commented = ("    - git: kzarzycki/agent-skills/engineering  # the main pack\n"
+                     "      ref: engineering-v0.5.0  # pinned by hand\n")
+        for locked, exit_code in (("engineering-v0.6.0", 1), ("engineering-v0.5.0", 0)):
+            with self.subTest(locked=locked):
+                manifest.write_text(text.replace(line, commented))
+                (self.project / "apm.lock.yaml").write_text(
+                    "lockfile_version: '4'\ndependencies:\n- repo_url: kzarzycki/agent-skills\n  name: engineering\n"
+                    f"  resolved_ref: {locked}\n  virtual_path: engineering\n  deployed_files: []\n"
+                )
+                result = self.run_task("lint:pack-lock")
+                self.assertEqual(exit_code, result.returncode, result.stdout + result.stderr)
+                if exit_code:
+                    self.assertIn("lint:pack-lock: apm.yml pins kzarzycki/agent-skills/engineering engineering-v0.5.0 "
+                                  "(apm.lock.yaml: engineering-v0.6.0)", result.stderr)
+                else:
+                    self.assertIn("apm.lock.yaml holds every pin (1)", result.stdout)
+
     def test_sync_default_converges_and_validates(self) -> None:
         result = self.run_task("agent-sync")  # the old name runs as an alias
 
