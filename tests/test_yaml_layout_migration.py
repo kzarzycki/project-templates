@@ -729,6 +729,16 @@ body:
         self.assertEqual("Where the fix lands:\n- the API\n- the tooling\n", form["body"][0]["attributes"]["description"])
         self.assertEqual("What happened", form["body"][1]["attributes"]["label"])
 
+    def test_a_comment_equal_to_a_block_scalars_line_is_still_placed(self) -> None:
+        # the seed's text keeps a block scalar holding `# x`; the old block's own `# x` comment still goes beside its key
+        seed = "checks:\n  gate: |\n    # x\n    mise run check\n\nloop:\n  cap: 2\n"
+        block = "loop:\n  gate: |\n    # x\n    mise run check\n  # x\n  cap: 4\n"
+        gatekeeper = f"# G\n\n## Policy\n\n```yaml\n{block}```\n"
+        text = self.layout.gatekeeper_text(self.layout.Converted(gatekeeper, None, None, []), None, seed)
+        self.assertIn("checks:\n  gate: |\n    # x\n    mise run check\n", text)  # the seed's text
+        self.assertIn("loop:\n  # x\n  cap: 4\n", text)
+        self.assertEqual({"checks": {"gate": "# x\nmise run check\n"}, "loop": {"cap": 4}}, yaml.safe_load(text))
+
     def test_the_closing_note_is_a_whole_sentence(self) -> None:
         project = self.scratch()
         done = self.finish(project, {"policy": True, "converted": [], "carried": [], "tracker": None})
