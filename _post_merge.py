@@ -136,7 +136,7 @@ def duplicates(text: str) -> list[str]:
                 break
         else:
             break
-        lines[start : end + 1] = [f"{MARK.format(start)} = 0"] + [""] * (end - start)
+        lines[start : end + 1] = [f"{MARK.format(start)} = 0"]
         # the lines before it parsed, so they and the marker in its place tell the table it sits in
         table = find(tomllib.loads("\n".join(lines[: start + 1])), MARK.format(start))
         found.append(f"{f'[{toml_name(table)}]' if table else 'the top level'} sets {toml_name(key)} twice")
