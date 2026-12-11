@@ -818,21 +818,27 @@ template line the release reworded, which you delete. Read the end of `AGENTS.md
 Updating to the next release after v0.20.0 moves the loop to the files the engineering pack reads from
 `engineering-v0.37.45-dev` on (#252): `docs/agents/` becomes `.gatekeeper.yml` (the policy, its check commands under
 `checks:` and the tracker under `tracker:`), `.agents/loop.yml` (the operational config), `.agents/loop.md` (the
-prose) and `docs/coding-standards.md`, and `.claude/claude-cloud-setup.sh` becomes `.agents/scripts/cloud-setup.sh`.
+prose) and `docs/coding-standards.md`, and `.claude/claude-cloud-setup.sh` (or the older name the pack read,
+`.claude/cloud-setup.sh`, which a project wrote itself) becomes `.agents/scripts/cloud-setup.sh`.
 The update converts what the project wrote, with `_yaml_layout.py`, a migration that runs before the merge, since the
 merge deletes the old files, filled-in seeds included: every setting keeps its value at the key the pack reads
 (`loop.gate`, `gate_steps`, `machine_exit` and `required_checks` under `checks:`; `Affected tests:`, `Test report:`,
 `Gate base:`, `Gate cost:` and the other setting lines of `loop.md` under `checks:` or in `.agents/loop.yml`;
 `merge: owner` as `approval`; a glob naming a moved file names its new path too), a key the pack removed is dropped and
 named in one line, all prose and domain facts move, and the cloud setup script keeps the project's edits. What still
-holds the template's own text gives way to the new seed. Other files under `docs/agents/` stay. The update stops,
-changing nothing, where a value can't be converted or an old file and its new destination both hold the project's own
-content, and says which and why: fix that file, commit, and update again. It also raises a pack pin below the floor,
-`engineering-v0.37.45-dev`, to it, in one line: the new files work with no older pack. Then run
+holds the template's own text gives way to the new seed. After the merge, an old file it converted that the merge
+left (one the old template never rendered, such as a hand-added `docs/agents/gatekeeper.md` or
+`.claude/cloud-setup.sh`) is deleted and named; other files under `docs/agents/` stay. The issue forms' component and
+category dropdowns list the converted `tracker.components` and `tracker.categories`. The update doesn't rewrite free
+text: it prints one list of the files that still name an old `docs/agents/` file or an old setup name, and of the
+sections it carried into `.agents/loop.md` that name a dropped key or an old setting line, for you to reword. The
+update stops, changing nothing, where a value can't be converted, an old file and its new destination both hold the
+project's own content, or both old setup names hold the project's edits, and says which and why: fix that file,
+commit, and update again. It also raises a pack pin below the floor, `engineering-v0.37.45-dev`, to it, in one line: the new files work with no older pack. Then run
 `mise run agent:sync` and commit what it changes; until you do, `lint:pack-lock` (in `mise run check:lint`, so CI's
-required lint job and the local-ci gate) fails. Read the converted `.gatekeeper.yml` before merging: the update's PR is
-judged against a base with no `.gatekeeper.yml`, so under the pack's default policy. The conversion is temporary
-(#253 removes it once adopters have updated).
+required lint job and the local-ci gate) fails. Read the converted `.gatekeeper.yml` before merging this update:
+until the update's PR merges, the pack's default policy, not the converted file, decides how that PR merges. The
+conversion is temporary (#253 removes it once adopters have updated).
 
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run

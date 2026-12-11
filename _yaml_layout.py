@@ -13,10 +13,15 @@ the pack reads:
   setting lines and `## Loop settings` block of docs/agents/loop.md and issue-tracker.md's `## Settings` block go to
   .gatekeeper.yml and .agents/loop.yml, each value at the key the pack reads (CONVERSIONS). A key the pack removed is
   dropped and named in one line; `merge: owner` and `spec: owner` become `approval`; a glob naming a moved file
-  names its new path too.
-- The prose of loop.md, issue-tracker.md and gatekeeper.md goes to .agents/loop.md, docs/agents/coding-standards.md to
-  docs/coding-standards.md, and the project's edits to .claude/claude-cloud-setup.sh are merged into the new
-  .agents/scripts/cloud-setup.sh, which `finish` writes once the merge has rendered it.
+  names its new path too, unless another glob of its list already covers it. A heading with prose and no yaml block
+  holds no settings, and says so. Each comment of the old policy block stays beside its key.
+- The prose of loop.md, issue-tracker.md and gatekeeper.md goes to .agents/loop.md, less the template's lines,
+  docs/agents/coding-standards.md to docs/coding-standards.md, and the project's edits to .claude/claude-cloud-setup.sh
+  (or its whole .claude/cloud-setup.sh, the older name) are merged into the new .agents/scripts/cloud-setup.sh, which
+  `finish` writes once the merge has rendered it.
+- After the merge, `finish` deletes each converted old file the merge left (one the old template never rendered),
+  lists the issue forms' converted components and categories, and prints the project's files and carried sections
+  that still name an old path, a dropped key or an old setting line, which it doesn't rewrite.
 
 Only the project's own content moves. What a file holds is compared with the template's text of the release the
 project last updated to (copier's `VERSION_FROM`, else the answers' `_commit`), which this renders with copier itself
@@ -26,7 +31,7 @@ fails (a template without its history), everything in the old files counts as th
 
 It stops before writing anything, naming the file and the reason, when a value can't be converted (a malformed
 setting line, a key no pack release knows, a list of hosts the pack no longer has) or when an old file and its new
-destination both hold the project's own content. Files the project put under docs/agents/ itself stay. Once the old
+destination both hold the project's own content. Other files the project put under docs/agents/ itself stay. Once the old
 files are gone it does nothing. Run with copier's own Python (PyYAML and Jinja2), from the project root.
 
 Usage: _yaml_layout.py convert|finish <template root>
@@ -37,6 +42,7 @@ Usage: _yaml_layout.py convert|finish <template root>
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 import shutil
@@ -55,9 +61,22 @@ GATEKEEPER_MD, LOOP_MD, TRACKER_MD, STANDARDS_MD = (
 POLICY, LOOP_YML, LOOP_NEW, STANDARDS = (
     Path(".gatekeeper.yml"), Path(".agents/loop.yml"), Path(".agents/loop.md"), Path("docs/coding-standards.md"),
 )
-OLD_SETUP, NEW_SETUP = Path(".claude/claude-cloud-setup.sh"), Path(".agents/scripts/cloud-setup.sh")
-# what `convert` leaves for `finish`: the merged cloud setup script, and a marker that the policy was converted
+# the old cloud setup script's names, newer first: before .claude/claude-cloud-setup.sh the pack read
+# .claude/cloud-setup.sh, a name the template never rendered but projects wrote themselves
+OLD_SETUPS = (Path(".claude/claude-cloud-setup.sh"), Path(".claude/cloud-setup.sh"))
+OLD_SETUP, NEW_SETUP = OLD_SETUPS[0], Path(".agents/scripts/cloud-setup.sh")
+# what `convert` leaves for `finish`: the merged cloud setup script, and what it converted (HANDOFF)
 STASH = Path(".copier-yaml-layout")
+HANDOFF = STASH / "converted.json"
+FORMS = Path(".github/ISSUE_TEMPLATE")
+# the loop's four kinds, first in a form's category dropdown (the pack's issue_forms.py, the template's forms)
+KINDS = ["kind:bug", "kind:enhancement", "kind:chore", "kind:documentation"]
+DEFAULT_LEDGER = "docs/ledger.md"
+# the closing note `finish` prints after a converted policy; the README's update paragraph says the same sentence
+CLOSING = (
+    f"read the converted {Path('.gatekeeper.yml')} before merging this update: until the update's PR merges, the"
+    " pack's default policy, not the converted file, decides how that PR merges."
+)
 
 # Where each old file's content now lives, for a policy glob that names one (risk.paths, say).
 MOVED = {
@@ -65,7 +84,7 @@ MOVED = {
     str(TRACKER_MD): [str(POLICY)],
     str(LOOP_MD): [str(LOOP_NEW), str(LOOP_YML)],
     str(STANDARDS_MD): [str(STANDARDS)],
-    str(OLD_SETUP): [str(NEW_SETUP)],
+    **{str(old): [str(NEW_SETUP)] for old in OLD_SETUPS},
 }
 GLOB_KEYS = ("paths", "critical_paths", "merge_paths", "build_inputs", "non_product", "whole_suite", "append_paths")
 
@@ -160,14 +179,16 @@ def join(parts: list[tuple[str | None, str]]) -> str:
     return "\n".join((f"{heading}\n{body}" if heading else body) for heading, body in parts)
 
 
-def block(text: str, heading: str, file: Path) -> tuple[str | None, str]:
-    """The first ```yaml block under `## <heading>` and `text` without that section; (None, text) without the heading."""
+def block(text: str, heading: str, file: Path, notes: list[str]) -> tuple[str | None, str]:
+    """The first ```yaml block under `## <heading>` and `text` without that block; (None, text) without the heading, or
+    under a heading with only prose, which holds no settings: a note says so and its prose moves as any other."""
     parts = sections(text)
     for index, (name, body) in enumerate(parts):
         if name == f"## {heading}":
             found = re.search(r"^```yaml[ \t]*\n(.*?)^```[ \t]*$", body, re.DOTALL | re.MULTILINE)
             if not found:
-                raise Stop(f"{file} has a ## {heading} heading but no ```yaml block under it")
+                notes.append(f"{file}'s ## {heading} holds prose and no ```yaml block: no settings from it, its prose moves to {LOOP_NEW}")
+                return None, text
             prose = body[: found.start()] + body[found.end() :]
             return found[1], join(parts[:index] + [(name, prose)] + parts[index + 1 :])
     return None, text
@@ -178,6 +199,154 @@ def load(text: str, where: str) -> Any:
         return yaml.safe_load(text)
     except yaml.YAMLError as error:
         raise Stop(f"{where} is not YAML: {error}") from None
+
+
+# ---- comments ---------------------------------------------------------------------------------------------------
+
+# A path into a YAML file: each key, each list item's index, or ("=", value) for an item that is one scalar (a glob,
+# whose index moves when a moved file's path is added beside it).
+Key = tuple[Any, ...]
+KEY_LINE = re.compile(r"""("[^"]*"|'[^']*'|[^\s#"'\[\]{},][^#]*?)[ \t]*:(?=[ \t]|$)""")
+BLOCK_SCALAR = re.compile(r"[|>][-+0-9]*$")
+
+
+def split_comment(line: str) -> tuple[str, str | None]:
+    """A YAML line's code and its comment (`#` at the start or after a blank, outside quotes), else None."""
+    quote = None
+    for index, char in enumerate(line):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "\"'" and (index == 0 or line[index - 1] in " \t-:[{,"):
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1] in " \t"):
+            return line[:index].rstrip(), line[index:].rstrip()
+    return line.rstrip(), None
+
+
+def scalar(text: str) -> Any:
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError:
+        return text
+
+
+def line_paths(text: str) -> list[Key | None]:
+    """Each line's path in a block-style YAML text: a key line's keys, a list item's; None for a blank line, a comment
+    and a line inside a value."""
+    # each open node: its column, its segment, whether it is a list item, and how many items it holds
+    stack: list[list[Any]] = []
+    root = [-1, None, False, 0]
+    out: list[Key | None] = []
+    inside: int | None = None  # the column of a key whose block scalar the next deeper lines are
+    for line in text.split("\n"):
+        code = split_comment(line)[0]
+        if not code.strip():
+            out.append(None)
+            continue
+        column = len(code) - len(code.lstrip(" "))
+        if inside is not None and column > inside:
+            out.append(None)
+            continue
+        inside = None
+        rest, path = code.strip(), None
+        while rest:
+            if rest == "-" or rest.startswith("- "):
+                while stack and (stack[-1][0] > column or (stack[-1][0] == column and stack[-1][2])):
+                    stack.pop()
+                parent = stack[-1] if stack else root
+                after = rest[1:]
+                item = after.strip()
+                value = None if not item or KEY_LINE.match(item) or item.startswith("- ") else scalar(item)
+                segment: Any = ("=", value) if isinstance(value, (str, int, float, bool)) else parent[3]
+                parent[3] += 1
+                stack.append([column, segment, True, 0])
+                path = tuple(node[1] for node in stack)
+                column += 1 + len(after) - len(after.lstrip())
+                rest = item
+                continue
+            key = KEY_LINE.match(rest)
+            if key:
+                while stack and stack[-1][0] >= column:
+                    stack.pop()
+                stack.append([column, scalar(key[1]) if key[1][0] in "\"'" else key[1], False, 0])
+                path = tuple(node[1] for node in stack)
+                if BLOCK_SCALAR.match(rest[key.end() :].strip()):
+                    inside = column
+            break
+        out.append(path)
+    return out
+
+
+def comments_of(text: str) -> list[tuple[Key | None, bool, str]]:
+    """Each comment of a YAML text: the path it belongs to (a full-line comment's next key or item, an inline one's own
+    line; None after the last), whether it is inline, and its text."""
+    found: list[tuple[Key | None, bool, str]] = []
+    waiting: list[str] = []
+    for line, path in zip(text.split("\n"), line_paths(text)):
+        code, comment = split_comment(line)
+        if not code.strip():
+            if comment:
+                waiting.append(comment)
+            continue
+        if path is None:
+            continue
+        found.extend((path, False, above) for above in waiting)
+        waiting = []
+        if comment:
+            found.append((path, True, comment))
+    found.extend((None, False, below) for below in waiting)
+    return found
+
+
+def renamed(path: Key | None) -> Key | None:
+    """Where the conversion puts the value at an old policy path; None for a key the pack dropped."""
+    if path is None:
+        return None
+    head, key, rest = path[0], path[1] if len(path) > 1 else None, path[2:]
+    if head == "carry_over_main" or (head, key) in GONE:
+        return None
+    if head == "loop" and key in TO_CHECKS:
+        path = ("checks", TO_CHECKS[key], *rest)
+    elif head == "loop" and key == "opt_out":
+        path = ("loop", "required", *rest)
+    elif head == "land" and key == "where":
+        path = ("land", "needs")
+    # a glob naming a moved file: the comment goes with its first new path
+    return tuple(("=", MOVED[s[1]][0]) if isinstance(s, tuple) and s[1] in MOVED else s for s in path)
+
+
+def dotted(path: Key) -> str:
+    return "".join(f"[{s}]" if isinstance(s, int) else "" if isinstance(s, tuple) else f".{s}" for s in path).lstrip(".")
+
+
+def placed(text: str, comments: list[tuple[Key | None, Key | None, bool, str]]) -> tuple[str, list[tuple[Key | None, str]]]:
+    """`text` with each comment at its new path (above its line, or at its end), and the comments with nowhere to go:
+    each (old path, new path, inline, text). A comment `text` already holds is left out."""
+    lines = text.split("\n")
+    first: dict[Key, int] = {}
+    for index, path in enumerate(line_paths(text)):
+        if path is not None:
+            first.setdefault(path, index)
+    above: dict[int, list[str]] = {}
+    ends: dict[int, str] = {}
+    left: list[tuple[Key | None, str]] = []
+    held = {split_comment(line)[1] for line in lines} - {None}
+    for old, new, inline, comment in comments:
+        if comment in held:
+            continue
+        at = first.get(new) if new is not None else None
+        if at is None:
+            left.append((old, comment))
+        elif inline and at not in ends and split_comment(lines[at])[1] is None:
+            ends[at] = comment
+        else:
+            above.setdefault(at, []).append(comment)
+    out: list[str] = []
+    for index, line in enumerate(lines):
+        indent = line[: len(line) - len(line.lstrip(" "))]
+        out.extend(indent + comment for comment in above.get(index, []))
+        out.append(f"{line}  {ends[index]}" if index in ends else line)
+    return "\n".join(out), left
 
 
 # ---- the template's text ---------------------------------------------------------------------------------------
@@ -238,7 +407,9 @@ def loop_on(given: dict[str, Any]) -> bool:
 
 
 def moved(globs: list[Any]) -> list[Any]:
-    """`globs` with each moved file's new path beside any glob that names it, the exact old path replaced."""
+    """`globs` with each moved file's new path beside any glob that names it, the exact old path replaced; a new path
+    another glob of the list already covers is not added (fnmatch, as the gatekeeper matches them: `*` crosses `/`)."""
+    others = [glob for glob in globs if isinstance(glob, str) and glob not in MOVED]
     out: list[Any] = []
     for glob in globs:
         if not isinstance(glob, str):
@@ -248,7 +419,7 @@ def moved(globs: list[Any]) -> list[Any]:
         if glob not in MOVED:
             out.append(glob)
         for old in hits:
-            out.extend(MOVED[old])
+            out.extend(new for new in MOVED[old] if glob == old or not any(fnmatch.fnmatchcase(new, g) for g in others))
     return list(dict.fromkeys(out))
 
 
@@ -348,6 +519,7 @@ LINES = {
     "tools.verifier": re.compile(r"^Verifier tools:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE),
     "verifier_session": re.compile(r"^Verifier session:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE),
     "orchestration_backend": re.compile(r"^Orchestration backend:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE),
+    "cloud_setup_script": re.compile(r"^Cloud setup script:[ \t]*`?([^`\s]+)`?.*$", re.MULTILINE),
 }
 GATE_COST = re.compile(
     r"^Gate cost:[ \t]*`?(?P<cores>\d+(?:\.\d+)?) cores?,[ \t]*(?P<gb>\d+(?:\.\d+)?) GB"
@@ -449,6 +621,10 @@ def operational(values: dict[str, Any], file: Path, notes: list[str]) -> tuple[d
         ops["cloud"] = {{"agent": "worker"}.get(k, k): v for k, v in cloud.items() if k in ("agent", "gate", "env") and v}
         if not ops["cloud"]:
             del ops["cloud"]
+    if "cloud_setup_script" in values:
+        # a line naming an old setup name points at the moved script
+        script = values["cloud_setup_script"]
+        ops.setdefault("cloud", {})["setup_script"] = str(NEW_SETUP) if script in map(str, OLD_SETUPS) else script
     if "placement" in values:
         if values["placement"] not in ("same machine", "CI", "auto"):
             raise Stop(f"{file}'s placement {values['placement']!r} is not `same machine`, `CI` or `auto`")
@@ -469,27 +645,51 @@ def operational(values: dict[str, Any], file: Path, notes: list[str]) -> tuple[d
     return checks, ops
 
 
-class Converted:
-    """One set of old files (the project's, or the template's at its last release) as the new layout holds them."""
+PATH_LIKE = re.compile(r"[\w.~-]*(?:/[\w.~-]+)+|[\w~-][\w.~-]*\.[A-Za-z]\w*")
 
-    def __init__(self, gatekeeper: str | None, loop: str | None, tracker: str | None, notes: list[str]) -> None:
+
+def ledger(loop: str, prompts: tuple[str | None, ...], notes: list[str]) -> str | None:
+    """The ledger file loop.md's `## Ledger` names, where it is one file and not the pack's default; else None, with a
+    note when the project wrote the section but named no file, or several."""
+    body = dict(sections(loop)).get("## Ledger")
+    if body is None or normal(body) in {normal(dict(sections(p)).get("## Ledger")) for p in prompts if p is not None}:
+        return None
+    named = list(dict.fromkeys(token for token in re.findall(r"`([^`\s]+)`", body) if PATH_LIKE.fullmatch(token)))
+    if len(named) == 1:
+        return None if named[0] == DEFAULT_LEDGER else named[0]
+    which = "no file" if not named else "several files (" + ", ".join(named) + ")"
+    notes.append(
+        f"{LOOP_MD}'s ## Ledger names {which}: `ledger.path` is left unset in {LOOP_YML}, so the pack reads"
+        f" {DEFAULT_LEDGER}; set it there if the ledger is elsewhere"
+    )
+    return None
+
+
+class Converted:
+    """One set of old files (the project's, or the template's at its last release) as the new layout holds them.
+    `prompts` are the template's loop.md texts (its last release's, the new seed's), whose `## Ledger` prompt names
+    no ledger of the project's."""
+
+    def __init__(
+        self, gatekeeper: str | None, loop: str | None, tracker: str | None, notes: list[str], prompts: tuple[str | None, ...] = ()
+    ) -> None:
         self.notes = notes
         self.prose: list[tuple[Path, str]] = []
-        self.comments: list[str] = []
+        # each comment of the old policy block: its path there, its path in .gatekeeper.yml, whether inline, its text
+        self.comments: list[tuple[Key | None, Key | None, bool, str]] = []
         held = None
         if gatekeeper is not None:
-            held, rest = block(gatekeeper, "Policy", GATEKEEPER_MD)
+            held, rest = block(gatekeeper, "Policy", GATEKEEPER_MD, notes)
             self.prose.append((GATEKEEPER_MD, rest))
-            if held is not None:
-                self.comments = [l.strip() for l in held.splitlines() if l.strip().startswith("#")]
         loop_text = loop
         if loop is not None:
-            old, loop_text = block(loop, "Settings", LOOP_MD)
+            old, loop_text = block(loop, "Settings", LOOP_MD, notes)
             if old is not None and held is not None:
                 raise Stop(f"{LOOP_MD} still has a ## Settings policy block beside {GATEKEEPER_MD}'s ## Policy: keep one, then update")
             if old is not None:
                 held = old
-                self.comments = [l.strip() for l in old.splitlines() if l.strip().startswith("#")]
+        if held is not None:
+            self.comments = [(path, renamed(path), inline, text) for path, inline, text in comments_of(held)]
         self.policy = with_moves(policy(load(held, f"{GATEKEEPER_MD if gatekeeper else LOOP_MD}'s policy block") if held else None, GATEKEEPER_MD if gatekeeper else LOOP_MD, notes))
         self.ops: dict[str, Any] = {}
         if loop_text is not None:
@@ -499,12 +699,15 @@ class Converted:
                 if key in lines or (key == "tools" and "tools" in lines):
                     raise Stop(f"{LOOP_MD} sets `{key}` twice: in its ## Loop settings block and as a line")
             checks, self.ops = operational({**lines, **settings}, LOOP_MD, notes)
+            path = ledger(loop, prompts, notes)
+            if path is not None:
+                self.ops["ledger"] = {"path": path}
             if checks:
                 merged = {**checks, **self.policy.get("checks", {})}
                 self.policy["checks"] = {k: merged[k] for k in sorted(merged, key=lambda k: CHECKS_ORDER.index(k.lstrip("#")))}
             self.prose.insert(0, (LOOP_MD, loop_text))
         if tracker is not None:
-            held, rest = block(tracker, "Settings", TRACKER_MD)
+            held, rest = block(tracker, "Settings", TRACKER_MD, notes)
             data = load(held, f"{TRACKER_MD}'s ## Settings block") if held else None
             if held is not None and not isinstance(data, dict):
                 raise Stop(f"{TRACKER_MD}'s ## Settings block is not a map")
@@ -589,63 +792,85 @@ def gatekeeper_text(project: Converted, baseline: Converted | None, seed: str) -
         out.extend(dump({key: values[key]}) for key in extra)
     if commented is not None:
         out.append(f"\n# docs/agents/loop.md had `Gate: full`: uncomment to narrow the gate again\n#  affected: {commented}\n")
-    own = [c for c in project.comments if baseline is None or c not in baseline.comments]
-    if own:
-        out.append("\n# Comments from the old policy block, kept as written:\n" + "".join(f"{c}\n" for c in own))
-    return "".join(out)
+    # the project's comments, each beside its key: the template's own stay with the seed's text
+    template = {text for *_, text in baseline.comments} if baseline is not None else set()
+    text, left = placed("".join(out), [c for c in project.comments if c[3] not in template])
+    if left:
+        text += "\n# Comments from the old policy block on keys the pack dropped, kept as written:\n" + "".join(
+            f"# {dotted(path)}: {comment.lstrip('#').strip()}\n" if path else f"{comment}\n" for path, comment in left
+        )
+    return text
 
 
-def loop_md_text(project: Converted, baseline: Converted | None, seed: str) -> str | None:
+# where each old file's carried prose goes in .agents/loop.md: its preamble (None: the seed's preamble), and the
+# headings that are renamed
+PREAMBLES = {LOOP_MD: None, GATEKEEPER_MD: "## Policy notes", TRACKER_MD: "## Tracker notes"}
+HEADINGS = {
+    LOOP_MD: {"## Settings": "## Policy notes"}, GATEKEEPER_MD: {"## Policy": "## Policy notes"},
+    TRACKER_MD: {"## Settings": "## Tracker notes"},
+}
+
+
+def untitled(body: str) -> str:
+    """A preamble without its leading blank lines and its `# ` title."""
+    lines = body.split("\n")
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    if lines and lines[0].startswith("# "):
+        lines.pop(0)
+    return "\n".join(lines)
+
+
+def loop_md_text(project: Converted, baseline: Converted | None, seed: str) -> tuple[str | None, list[str]]:
     """The new .agents/loop.md: the seed, where each section of the old files' prose that differs from the template's
-    replaces the seed's same-named section or is added at the end; None when nothing differs."""
-    names = {GATEKEEPER_MD: {"## Policy": "## Policy notes"}, TRACKER_MD: {"## Settings": "## Tracker notes"}}
+    replaces the seed's same-named section or is added at the end, and each preamble's own lines (not a line of the old
+    release's preambles or the new seed's) join the seed's preamble or the section PREAMBLES names; None when nothing
+    differs. Also the carried headings, the seed's preamble as ``."""
     old = {file: dict(sections(text)) for file, text in (baseline.prose if baseline else [])}
-    carried: list[tuple[str, str]] = []
-    for file, text in project.prose:
-        for heading, body in sections(text):
-            body_text = body
-            if heading is None:
-                lines = body.split("\n")
-                while lines and not lines[0].strip():
-                    lines.pop(0)
-                if lines and lines[0].startswith("# "):
-                    lines.pop(0)
-                body_text = "\n".join(lines)
-                if OLD_RULE.fullmatch(normal(body_text) or "") or OLD_RULE.fullmatch((normal(body_text) or "").split("\nReplace each prompt")[0]):
-                    continue
-            if not normal(body_text):
-                continue
-            seed_body = old.get(file, {}).get(heading)
-            if heading is None and seed_body is not None:
-                seed_lines = [l for l in seed_body.split("\n")]
-                while seed_lines and not seed_lines[0].strip():
-                    seed_lines.pop(0)
-                if seed_lines and seed_lines[0].startswith("# "):
-                    seed_lines.pop(0)
-                seed_body = "\n".join(seed_lines)
-            if seed_body is not None and normal(seed_body) == normal(body_text):
-                continue
-            name = names.get(file, {}).get(heading or f"## From {file}", heading or f"## From {file}")
-            if seed_body is not None and name not in [h for h, _ in sections(seed)]:
-                # a section the new seed lacks: only the paragraphs the project wrote, not the old template's
-                known = {normal(p) for p in re.split(r"\n\s*\n", seed_body)}
-                body_text = "\n\n".join(p.strip("\n") for p in re.split(r"\n\s*\n", body_text) if normal(p) and normal(p) not in known)
-            carried.append((name, "\n" + body_text.strip("\n") + "\n"))
-    if not carried:
-        return None
     parts = sections(seed)
     headings = [heading for heading, _ in parts]
-    for heading, body in carried:
-        if heading in headings:
-            parts[headings.index(heading)] = (heading, body + "\n")
+    template = {
+        line.strip() for text in [parts[0][1], *(found.get(None) or "" for found in old.values())] for line in text.split("\n")
+    }
+    carried: dict[str | None, list[str]] = {}
+    for file, text in project.prose:
+        for heading, body in sections(text):
+            if heading is None:
+                body = untitled(body)
+                if OLD_RULE.fullmatch(normal(body) or "") or OLD_RULE.fullmatch((normal(body) or "").split("\nReplace each prompt")[0]):
+                    continue
+                own = normal("\n".join(line for line in body.split("\n") if not line.strip() or line.strip() not in template))
+                if own:
+                    carried.setdefault(PREAMBLES[file], []).append(own)
+                continue
+            if not normal(body):
+                continue
+            seed_body = old.get(file, {}).get(heading)
+            if seed_body is not None and normal(seed_body) == normal(body):
+                continue
+            name = HEADINGS.get(file, {}).get(heading, heading)
+            if seed_body is not None and name not in headings:
+                # a section the new seed lacks: only the paragraphs the project wrote, not the old template's
+                known = {normal(p) for p in re.split(r"\n\s*\n", seed_body)}
+                body = "\n\n".join(p.strip("\n") for p in re.split(r"\n\s*\n", body) if normal(p) and normal(p) not in known)
+            if body.strip():
+                carried.setdefault(name, []).append(body.strip("\n"))
+    if not carried:
+        return None, []
+    for heading, bodies in carried.items():
+        body = "\n\n".join(bodies)
+        if heading is None:
+            parts[0] = (None, parts[0][1].rstrip("\n") + "\n\n" + body + "\n\n")
+        elif heading in headings:
+            parts[headings.index(heading)] = (heading, "\n" + body + "\n\n")
         else:
-            parts.append((heading, body + "\n"))
+            parts.append((heading, "\n" + body + "\n\n"))
             headings.append(heading)
     text = join(parts)
-    return re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n"
+    return re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n", [heading or "" for heading in carried]
 
 
-def merged_setup(project: str, base: str | None, new: str) -> str:
+def merged_setup(project: str, base: str | None, new: str, source: Path = OLD_SETUP) -> str:
     """The project's edits to the old cloud setup script on the new one: a three-way merge from the template's last
     release (else the project's file whole)."""
     if base is None:
@@ -657,14 +882,14 @@ def merged_setup(project: str, base: str | None, new: str) -> str:
         theirs.write_text(new)
         done = subprocess.run(["git", "merge-file", "-p", str(mine), str(old), str(theirs)], capture_output=True, check=False)
         if done.returncode:
-            raise Stop(f"{OLD_SETUP}'s edits conflict with the template's new {NEW_SETUP}: move them there by hand, delete {OLD_SETUP}, then update")
+            raise Stop(f"{source}'s edits conflict with the template's new {NEW_SETUP}: move them there by hand, delete {source}, then update")
         return done.stdout.decode("utf-8")
 
 
 def convert(root: Path) -> None:
     given = answers()
     old_files = [path for path in (GATEKEEPER_MD, LOOP_MD, TRACKER_MD, STANDARDS_MD) if path.is_file()]
-    if not (old_files and loop_on(given)) and not OLD_SETUP.is_file():
+    if not (old_files and loop_on(given)) and not any(path.is_file() for path in OLD_SETUPS):
         return
     ref = os.environ.get("VERSION_FROM") or given.get("_commit")
     scratch = Path(tempfile.mkdtemp(prefix="yaml-layout-"))
@@ -682,6 +907,8 @@ def convert_with(root: Path, given: dict[str, Any], old_files: list[Path], last:
     new = Template(root, given)
     writes: dict[Path, str] = {}
     notes: list[str] = []
+    # what `finish` needs after the merge (HANDOFF)
+    handoff: dict[str, Any] = {"converted": [], "carried": [], "tracker": None}
 
     def held(path: Path, seed_name: str) -> bool:
         """Whether `path` exists holding more than the template's seed."""
@@ -689,23 +916,29 @@ def convert_with(root: Path, given: dict[str, Any], old_files: list[Path], last:
         return text is not None and normal(text) != normal(new.render(seed_name))
 
     if old_files and loop_on(given):
-        project = Converted(read(GATEKEEPER_MD), read(LOOP_MD), read(TRACKER_MD), notes)
+        handoff["converted"] = [str(path) for path in old_files]
+        prompts = (read(last / LOOP_MD) if last else None, new.render("templates/_loop/loop.md.jinja"))
+        project = Converted(read(GATEKEEPER_MD), read(LOOP_MD), read(TRACKER_MD), notes, prompts)
         baseline = None
         if last is not None:
             try:
                 baseline = Converted(read(last / GATEKEEPER_MD), read(last / LOOP_MD), read(last / TRACKER_MD), [])
             except Stop:
                 baseline = None
-        own_policy = baseline is None or project.policy != baseline.policy or any(c not in baseline.comments for c in project.comments)
+        template = {text for *_, text in baseline.comments} if baseline is not None else set()
+        own_policy = baseline is None or project.policy != baseline.policy or any(c[3] not in template for c in project.comments)
         if (GATEKEEPER_MD.is_file() or LOOP_MD.is_file() or TRACKER_MD.is_file()) and own_policy:
             if held(POLICY, "templates/_loop/gatekeeper.yml.jinja"):
                 raise Stop(f"{POLICY} and the policy in {OLD} both hold the project's own settings: merge them into {POLICY}, delete the old ones, then update")
             writes[POLICY] = gatekeeper_text(project, baseline, new.render("templates/_loop/gatekeeper.yml.jinja") or "")
+            tracker = (load(writes[POLICY], str(POLICY)) or {}).get("tracker")
+            if isinstance(tracker, dict):
+                handoff["tracker"] = {key: list(tracker.get(key) or []) for key in ("components", "categories")}
         if project.ops:
             if held(LOOP_YML, "templates/_loop/loop.yml.jinja"):
                 raise Stop(f"{LOOP_YML} and {LOOP_MD}'s settings both hold the project's own values: merge them into {LOOP_YML}, then update")
             writes[LOOP_YML] = (new.render("templates/_loop/loop.yml.jinja") or "") + "\n# Converted from docs/agents/loop.md (#252):\n" + dump(project.ops)
-        prose = loop_md_text(project, baseline, new.render("templates/_loop/loop.md.jinja") or "")
+        prose, handoff["carried"] = loop_md_text(project, baseline, new.render("templates/_loop/loop.md.jinja") or "")
         if prose is not None:
             if held(LOOP_NEW, "templates/_loop/loop.md.jinja"):
                 raise Stop(f"{LOOP_NEW} and {OLD}'s prose both hold the project's own text: merge them into {LOOP_NEW}, then update")
@@ -716,44 +949,141 @@ def convert_with(root: Path, given: dict[str, Any], old_files: list[Path], last:
             if held(STANDARDS, "templates/_loop/coding-standards.md.jinja"):
                 raise Stop(f"{STANDARDS} and {STANDARDS_MD} both hold the project's own facts: merge them into {STANDARDS}, then update")
             writes[STANDARDS] = read(STANDARDS_MD) or ""
-    setup = None
-    if OLD_SETUP.is_file():
-        mine = read(OLD_SETUP) or ""
-        base = read(last / OLD_SETUP) if last else None
-        if base is None or mine != base:
-            if held(NEW_SETUP, "templates/_base/_claude_cloud_setup.sh"):
-                raise Stop(f"{NEW_SETUP} and {OLD_SETUP} both hold the project's own edits: merge them into {NEW_SETUP}, delete {OLD_SETUP}, then update")
-            setup = merged_setup(mine, base, new.render("templates/_base/_claude_cloud_setup.sh") or "")
+    setup = source = None
+    # each old setup name holding the project's edits: the older name has no template text, so all of it is the project's
+    edited = {path: read(path) or "" for path in OLD_SETUPS if path.is_file()}
+    handoff["converted"] += [str(path) for path in edited]
+    bases = {path: read(last / path) if last else None for path in edited}
+    edited = {path: text for path, text in edited.items() if bases[path] is None or text != bases[path]}
+    if len(edited) > 1:
+        raise Stop(f"{' and '.join(map(str, edited))} both hold the project's own edits: keep one of them, delete the other, then update")
+    for source, mine in edited.items():
+        if held(NEW_SETUP, "templates/_base/_claude_cloud_setup.sh"):
+            raise Stop(f"{NEW_SETUP} and {source} both hold the project's own edits: merge them into {NEW_SETUP}, delete {source}, then update")
+        setup = merged_setup(mine, bases[source], new.render("templates/_base/_claude_cloud_setup.sh") or "", source)
     # every check passed: write
     for path, text in writes.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     for path in writes:
-        source = {POLICY: "the policy and tracker settings", LOOP_YML: "the loop settings", LOOP_NEW: "the prose", STANDARDS: "the domain facts"}[path]
-        say(f"{source} of {OLD}/ → {path}")
+        what = {POLICY: "the policy and tracker settings", LOOP_YML: "the loop settings", LOOP_NEW: "the prose", STANDARDS: "the domain facts"}[path]
+        say(f"{what} of {OLD}/ → {path}")
     for note in notes:
         say(note)
-    if writes or setup is not None:
+    if writes or setup is not None or handoff["converted"]:
         STASH.mkdir(exist_ok=True)
+        handoff["policy"] = POLICY in writes
+        HANDOFF.write_text(json.dumps(handoff))
     if setup is not None:
         (STASH / "cloud-setup.sh").write_text(setup)
-        say(f"the project's edits to {OLD_SETUP} → {NEW_SETUP}")
-    if POLICY in writes:
-        (STASH / "policy").write_text("")
+        say(f"the project's edits to {source} → {NEW_SETUP}")
+
+
+def forms(components: list[str], categories: list[str]) -> list[Path]:
+    """Rewrite the `options:` lists of the issue forms' `id: component` and `id: category` dropdowns to the converted
+    tracker's, with the template's and the pack's rule: components as `area:` labels, sorted; the loop's four kinds,
+    then the extra categories as `kind:` labels, sorted. The forms that changed."""
+    wanted = {
+        "component": sorted({"area:" + str(name).removeprefix("area:") for name in components}),
+        "category": KINDS + sorted({"kind:" + str(name).removeprefix("kind:") for name in categories} - set(KINDS)),
+    }
+    changed = []
+    for form in sorted(FORMS.glob("*.yml")) if FORMS.is_dir() else []:
+        lines = (read(form) or "").split("\n")
+        out: list[str] = []
+        field = None
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            out.append(line)
+            index += 1
+            if re.match(r"\s*- ", line):
+                field = None  # a new body item
+            found = re.match(r"\s*(?:- )?id:\s*(\S+)\s*$", line)
+            if found:
+                field = found[1]
+            option = re.match(r"(\s*)options:\s*$", line)
+            if not (option and field in wanted and wanted[field]):
+                continue
+            indent = None
+            while index < len(lines) and (item := re.match(r"(\s*)- ", lines[index])) and len(item[1]) > len(option[1]):
+                indent = item[1]
+                index += 1
+            out.extend(f"{indent or option[1] + '  '}- {name}" for name in wanted[field])
+        text = "\n".join(out)
+        if text != read(form):
+            form.write_text(text)
+            changed.append(form)
+    return changed
+
+
+# the free text `finish` lists, which the migration doesn't rewrite: the old files' paths, and the keys the pack
+# dropped and the setting lines the old pack read
+OLD_PATHS = re.compile(
+    "|".join(re.escape(str(path)) for path in (GATEKEEPER_MD, LOOP_MD, TRACKER_MD, STANDARDS_MD, *OLD_SETUPS))
+)
+GONE_KEYS = "|".join(sorted({key for _, key in GONE} | {"opt_out", "carry_over_main"}))
+DROPPED = re.compile(
+    rf"(?<![\w.-])(?:loop|land)\.({GONE_KEYS})\b|(?:^[ \t]*(?:[-*][ \t]+)?|`)({GONE_KEYS}):(?:\s|`)"
+    r"|(?<![\w-])(Affected tests|Test report|Gate base|Gate cost|Gate|Wall-clock variable|Acceptance tests"
+    r"|Acceptance budget|Cloud worker|Cloud setup script|Placement|Verifier hosts|Lead autocompact|Worker tools"
+    r"|Verifier tools|Verifier session|Orchestration backend):",
+    re.MULTILINE,
+)
+
+
+def stale(carried: list[str]) -> list[str]:
+    """Each project file that still names an old path (the old files themselves and vendored skills left out), and
+    each carried section of .agents/loop.md that names a dropped key or an old setting line, with what it names."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True, text=True, check=False
+    ).stdout.split("\0")
+    found = []
+    for name in sorted(set(listed) - {""}):
+        path = Path(name)
+        if path.parts[:1] == (STASH.name,) or path.parts[:2] in ((".agents", "skills"), (".claude", "skills")) or str(path) in MOVED:
+            continue
+        try:
+            text = path.read_text() if path.is_file() else ""
+        except (UnicodeDecodeError, OSError):
+            continue
+        names = list(dict.fromkeys(OLD_PATHS.findall(text)))
+        if names:
+            found.append(f"{path}: {', '.join(names)}")
+    for heading, body in sections(read(LOOP_NEW) or ""):
+        if (heading or "") not in carried:
+            continue
+        names = list(dict.fromkeys(f"`{dotted or key}`" if dotted or key else f"{line}:" for dotted, key, line in DROPPED.findall(body)))
+        if names:
+            found.append(f"{LOOP_NEW} {heading or '(its preamble)'}: {', '.join(names)}")
+    return found
 
 
 def finish() -> None:
     if not STASH.is_dir():
         return
+    handoff = json.loads(read(HANDOFF) or "{}")
     if (STASH / "cloud-setup.sh").is_file():
         # the merge rendered it executable; only its text is the project's
         NEW_SETUP.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(STASH / "cloud-setup.sh", NEW_SETUP)
-    if (STASH / "policy").is_file():
-        say(
-            f"read the converted {POLICY} before merging this update: its PR is judged against a base with no {POLICY},"
-            " so under the pack's default policy"
-        )
+    # a converted file the merge left (one the old template never rendered) would read as a second source
+    for name in handoff.get("converted", []):
+        if Path(name).is_file():
+            Path(name).unlink()
+            say(f"{name}: converted, so deleted")
+    if OLD.is_dir() and not any(OLD.iterdir()):
+        OLD.rmdir()
+    if handoff.get("tracker"):
+        for form in forms(handoff["tracker"]["components"], handoff["tracker"]["categories"]):
+            say(f"{form}: its component and category dropdowns list the converted tracker's")
+    found = stale(handoff.get("carried", []))
+    if found:
+        say("these still name an old path, a dropped key or an old setting line, which the update doesn't rewrite:")
+        for line in found:
+            print(f"      {line}")
+    if handoff.get("policy"):
+        say(CLOSING)
     shutil.rmtree(STASH)
 
 

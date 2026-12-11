@@ -1333,8 +1333,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     "# Loop facts\n\nThe `engineering-loop` skill reads this file at every step but the gate; `AGENTS.md` turns the loop on."))
                 self.assertNotIn(LOOP_LINE_MARK, new_loop_md)
                 if edited:
-                    self.assertIn(" Ours too.", new_loop_md, "a project-edited rule stays")
-                    self.assertIn("## From docs/agents/loop.md", new_loop_md)
+                    # a project-edited rule stays, in the seed's preamble: no carried heading names an old file (#266)
+                    self.assertIn(" Ours too.", new_loop_md.split("\n## ", 1)[0], "a project-edited rule stays")
+                    self.assertNotIn("## From docs/agents/", new_loop_md)
                 else:
                     self.assertNotIn(OLD_LOOP_RULE, new_loop_md)
                 unmerged = subprocess.run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=project,
