@@ -1473,7 +1473,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
             {
                 "spec": {"auto": ["bug", "follow-up", "sub-issue"]},
                 "checks": {"gate": "mise run check:all", "affected": "mise run test:affected"},
-                "issue_lint": {"mode": "warn"},  # #237: the issue linter reports and blocks nothing until a repo enforces it
+                "issue_lint": {"mode": "enforce"},  # #280: new projects enforce the Issue & Spec Standard by default
                 "risk": {"verifier": True, "paths": [".github/**", "CODEOWNERS", ".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md"]},
                 "land": None,  # no merge queue: the batch keys stay at their defaults
                 "select": {"unkeyed": []},

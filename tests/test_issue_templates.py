@@ -156,11 +156,16 @@ class LoopFormsTest(unittest.TestCase):
                 self.assertIn('uv run "$gatekeeper" lint-issue "$ISSUE_NUMBER" --stage auto --post-comment', lint)
                 self.assertIn("gatekeeper=.agents/skills/gatekeeper/scripts/gatekeeper.py", lint)
 
-    def test_the_seed_policy_sets_the_issue_linter_to_warn(self) -> None:
+    def test_the_seed_policy_sets_the_issue_linter_to_enforce(self) -> None:
         for project_type, answers, project in self.projects:
             with self.subTest(project_type=project_type, **answers):
-                self.assertEqual({"mode": "warn"}, policy(project)["issue_lint"])
+                self.assertEqual({"mode": "enforce"}, policy(project)["issue_lint"])
                 self.assertIn("off lints nothing, warn reports each", (project / ".gatekeeper.yml").read_text())
+
+    def test_repo_own_policy_enforces_issue_lint_with_quoted_since(self) -> None:
+        own_policy = yaml.safe_load((Path(__file__).resolve().parent.parent / ".gatekeeper.yml").read_text())
+        self.assertEqual({"mode": "enforce", "since": "2026-12-14"}, own_policy["issue_lint"])
+        self.assertIsInstance(own_policy["issue_lint"]["since"], str)
 
     def test_the_workflow_passes_actionlint_and_zizmor(self) -> None:
         project = self.projects[0][2]
