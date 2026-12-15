@@ -18,20 +18,7 @@ run = "uv run pytest"
 
 [tasks."test:changed"]
 description = "Runs only the tests the change affects (pytest-testmon), from the default branch's recorded data; without data it runs them all."
-run = '''
-uv run python scripts/testmon_data.py restore || exit $? # exits non-zero only in CI, when GitHub refuses the download
-sel=$(uv run python scripts/testmon_data.py mode)
-uv run pytest $sel && rc=0 || rc=$?
-# exit 3: testmon could not read its data; drop it and record the whole tier again
-if [ "$rc" = 3 ]; then
-  rm -f .testmondata*
-  sel=--testmon-noselect
-  uv run pytest $sel && rc=0 || rc=$?
-fi
-# a whole-tier pass records every test, so the data is as current as this commit
-if [ "$rc" = 0 ] && [ "$sel" = --testmon-noselect ]; then uv run python scripts/testmon_data.py stamp; fi
-exit $rc
-'''
+run = "uv run python scripts/testmon_data.py run" # restores the data (exits non-zero only in CI, when GitHub refuses the download), runs pytest with the mode flag, retries a failed database read and stamps a whole-tier pass
 
 [tasks."testmon:key"]
 description = "Writes the dependency key of the testmon data to $GITHUB_OUTPUT, for the loop-ci testmon-data job's artifact name."

@@ -3,6 +3,7 @@
     python scripts/testmon_data.py restore    # prints what it did; exits 0, but 1 in CI when GitHub refuses the download
     python scripts/testmon_data.py mode       # prints the pytest flag: --testmon-forceselect, or --testmon-noselect
     python scripts/testmon_data.py stamp      # dates the data to HEAD, after a whole-tier run that passed
+    python scripts/testmon_data.py run [TARGET...]   # restore, pytest with the mode flag, retry and stamp: test:changed and test:affected
     python scripts/testmon_data.py key        # prints the artifact name's dependency key
 
 A fresh worktree or cloud VM has no `.testmondata`, so testmon selects every test. The push run on the default
@@ -21,6 +22,7 @@ file, a fixture script) selects no test and passes. `mode` says `--testmon-nosel
 change since the data's commit touches such a path.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -38,9 +40,28 @@ DEPTH = 60  # commits walked from the merge base; the artifacts' retention is sh
 PAGES = 3  # of 100 artifacts each, newest first
 GH = os.environ.get("TESTMON_GH", "gh")  # a test offers a stand-in
 REV_FILE = ".testmondata.rev"  # the commit the restored data was recorded on
+LIVE = (
+    ".testmondata",
+    ".testmondata-wal",
+    ".testmondata-shm",
+    REV_FILE,
+)  # the files of the data in use
 # Directories whose non-.py files tests do not read (docs, CI and agent config): a change there selects nothing,
 # and the nightly's full run covers the few tests that read them. ponytail: add a directory here to widen the net.
 NOT_READ = ("docs/", "acceptance/", ".github/", ".claude/", ".agents/", ".apm/")
+
+
+def table(x: object, what: str) -> dict:
+    """Input from outside (uv.lock, GitHub's reply) is checked at the boundary: a wrong shape is a ValueError."""
+    if not isinstance(x, dict):
+        raise ValueError(f"{what} is not a table")
+    return x
+
+
+def tables(x: object, what: str) -> list[dict]:
+    if not isinstance(x, list):
+        raise ValueError(f"{what} is not a list")
+    return [table(i, what) for i in x]
 
 
 def lock_key() -> str:
@@ -51,8 +72,11 @@ def lock_key() -> str:
     """
     packages = sorted(
         f"{p['name']}=={p.get('version', '')}"
-        for p in tomllib.loads(Path("uv.lock").read_text()).get("package", [])
-        if p.get("source", {}).get("editable") != "." and p.get("source", {}).get("virtual") != "."
+        for p in tables(
+            tomllib.loads(Path("uv.lock").read_text()).get("package", []), "uv.lock package"
+        )
+        if (src := table(p.get("source", {}), "uv.lock source")).get("editable") != "."
+        and src.get("virtual") != "."
     )
     python = Path(".python-version")
     h = hashlib.sha256("\n".join(packages).encode())
@@ -102,7 +126,7 @@ def unseen() -> list[str]:
         f
         for f in changed
         if not f.startswith(NOT_READ)
-        and (not f.endswith(".py") or "/fixtures/" in f or f.endswith("conftest.py"))
+        and (not f.endswith(".py") or "fixtures" in Path(f).parts[:-1] or f.endswith("conftest.py"))
     ]
 
 
@@ -131,7 +155,7 @@ def artifacts() -> dict[str, int]:
     """name -> workflow run id of every live `testmon-` artifact, newest first."""
     out: dict[str, int] = {}
     for page in range(1, PAGES + 1):
-        data = json.loads(
+        reply = json.loads(
             run(
                 GH,
                 "api",
@@ -143,10 +167,11 @@ def artifacts() -> dict[str, int]:
                 "-f",
                 f"page={page}",
             )
-        )["artifacts"]
+        )
+        data = tables(table(reply, "the artifact list")["artifacts"], "the artifacts")
         for a in data:
             if a["name"].startswith("testmon-") and not a["expired"]:
-                out.setdefault(a["name"], a["workflow_run"]["id"])
+                out.setdefault(a["name"], table(a["workflow_run"], "workflow_run")["id"])
         if len(data) < 100:
             break
     return out
@@ -188,9 +213,23 @@ def whole_tier(why: str) -> str:
     return msg
 
 
+def drop(names: list[str] | tuple[str, ...]) -> None:
+    """Removes these files if they are there. An error is ignored: a file left behind is rerun-safe, an exception is not."""
+    for n in names:
+        with contextlib.suppress(OSError):
+            Path(n).unlink(missing_ok=True)
+
+
+def refusal(e: Exception) -> str | None:
+    """The line of gh's diagnostic that says the token was refused, if any line does."""
+    lines = (getattr(e, "stderr", "") or "").splitlines()
+    return next((ln.strip() for ln in lines if any(d in ln for d in DENIED)), None)
+
+
 def restore() -> str:
     if Path(".testmondata").exists():
         return "testmon: using the .testmondata already here"
+    installed: list[str] = []  # what this attempt put here: the only files an error may remove
     try:
         key = lock_key()
         found = artifacts()
@@ -199,12 +238,14 @@ def restore() -> str:
             return whole_tier(f"no artifact for dependency key {key} near the merge base")
         with tempfile.TemporaryDirectory() as tmp:
             run(GH, "run", "download", str(found[name]), "-n", name, "-D", tmp)
-            files = list(Path(tmp).glob(".testmondata*"))
+            files = [f for f in Path(tmp).glob(".testmondata*") if f.is_file()]
             if not any(f.name == ".testmondata" for f in files):
                 raise RuntimeError("the artifact holds no .testmondata")
             check_environment(Path(tmp, ".testmondata"))
             for f in files:
+                installed.append(f.name)
                 f.replace(f.name)
+            installed.append(REV_FILE)
             Path(REV_FILE).write_text(name.rsplit("-", 1)[1] + "\n")
         return f"testmon: restored {name}"
     except (
@@ -215,25 +256,47 @@ def restore() -> str:
         ImportError,
         KeyError,
         ValueError,
+        TypeError,
+        AttributeError,
     ) as e:
-        for f in Path().glob(".testmondata*"):
-            f.unlink()
-        detail = (getattr(e, "stderr", "") or "").strip().splitlines()[-1:] or [repr(e)]
-        if any(d in detail[0] for d in DENIED):
+        drop(installed)
+        if denied := refusal(e):
             # a config bug (the token lacks `actions: read`), not missing data: CI fails at once with the reason
             # instead of spending the whole tier's time on it; a host or cloud VM falls back and names the scope
-            msg = (
-                f"testmon: the download was refused ({detail[0]}): the token needs `actions: read`"
-            )
+            msg = f"testmon: the download was refused ({denied}): the token needs `actions: read`"
             if os.environ.get("GITHUB_ACTIONS"):
                 print(f"::error::{msg}")
                 sys.exit(msg)
             return f"{msg}; running the whole tier"
-        return whole_tier(f"no data restored ({detail[0]})")
+        stderr = (getattr(e, "stderr", "") or "").strip().splitlines()
+        return whole_tier(f"no data restored ({stderr[-1] if stderr else repr(e)})")
+
+
+def pytest(flag: str, targets: list[str]) -> int:
+    return subprocess.run([sys.executable, "-m", "pytest", *targets, flag]).returncode
+
+
+def test(targets: list[str]) -> int:
+    """Restore the data, run pytest (the given targets, or the project's selection) with the mode flag.
+
+    Exit 3 means testmon could not read its data: only the live database files go, and the whole tier runs again.
+    A whole-tier pass over the project's own selection (no targets) records every test, so it stamps the data."""
+    print(restore())
+    flag = mode()
+    rc = pytest(flag, targets)
+    if rc == 3:
+        drop(LIVE)
+        flag = "--testmon-noselect"
+        rc = pytest(flag, targets)
+    if rc == 0 and flag == "--testmon-noselect" and not targets:
+        print(stamp())
+    return rc
 
 
 if __name__ == "__main__":
     arg = sys.argv[1:]
+    if arg[:1] == ["run"]:
+        sys.exit(test(arg[1:]))
     print(
         lock_key()
         if arg == ["key"]

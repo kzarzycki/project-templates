@@ -103,6 +103,10 @@ class KeyTest(unittest.TestCase):
             self.assertNotEqual(base, self.key(lock(requests="2.33.0")))
             self.assertNotEqual(base, self.key(lock(), python="3.13\n"))
 
+    def test_a_dependency_renamed_at_the_same_version_changes_the_key(self) -> None:
+        with Project():
+            self.assertNotEqual(self.key(lock()), self.key(lock().replace('name = "requests"', 'name = "requests2"')))
+
     def test_the_key_command_prints_the_key(self) -> None:
         with Project():
             out = subprocess.run(["python3", str(ROOT / "templates/_lang/python/_testmon_data.py"), "key"],
@@ -133,6 +137,34 @@ class RestoreTest(unittest.TestCase):
                 self.assertIn("actions: read", str(raised.exception))
                 self.assertIn(reason.split(":")[0].split(" (")[0], str(raised.exception))
                 self.assertIn("::error::", out.getvalue())
+
+    def test_each_refusal_marker_alone_fails_ci_and_the_line_that_says_so_is_reported(self) -> None:
+        for marker in testmon_data.DENIED:
+            with self.subTest(marker=marker):
+                self.project.gh(f"sys.stderr.write('gh: first line\\n{marker}\\nTry: gh auth refresh\\n'); sys.exit(1)")
+                self.ci()
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                    testmon_data.restore()
+                self.assertIn(f"({marker})", str(raised.exception))  # the refusal's line, not the advice after it
+
+    def test_a_failed_restore_removes_only_what_it_installed_and_never_aborts_off_ci(self) -> None:
+        Path(".testmondata.backup").write_text("keep\n")
+        Path(".testmondata.cache").mkdir()
+        self.project.refuses("HTTP 502: Bad Gateway")
+        self.assertIn("HTTP 502", testmon_data.restore())
+        self.assertEqual("keep\n", Path(".testmondata.backup").read_text())
+        self.assertTrue(Path(".testmondata.cache").is_dir())
+
+    def test_a_wrong_shape_of_input_falls_back_off_ci_with_exit_zero(self) -> None:
+        for reply in ("null", '{"artifacts": 1}', '{"artifacts": [1]}', '[]', "not json"):
+            with self.subTest(reply=reply):
+                self.project.gh(f"print({reply!r})")
+                self.assertIn("running the whole tier", testmon_data.restore())
+        self.project.gh("print(json.dumps({'artifacts': []}))")
+        for text in ("package = 1\n", 'version = 1\n[[package]]\nname = "a"\nsource = "x"\n', "x = = 1"):
+            with self.subTest(lock=text):
+                Path("uv.lock").write_text(text)
+                self.assertIn("running the whole tier", testmon_data.restore())
 
     def test_a_refused_download_off_ci_falls_back_and_never_exits_non_zero(self) -> None:
         self.project.refuses("HTTP 403: Resource not accessible by integration")
@@ -192,6 +224,35 @@ else:
         with mock.patch.object(testmon_data, "local_environment", return_value=("pkgs", "3.14.1")):
             self.assertIn("already here", testmon_data.restore())
 
+    def test_the_walk_follows_the_first_parent_and_ignores_a_closer_record_on_a_side_branch(self) -> None:
+        git("switch", "-q", "-c", "side")
+        Path("b.py").write_text("y = 1\n")
+        git("add", ".")
+        git("commit", "-qm", "side")
+        side = git("rev-parse", "HEAD")
+        git("switch", "-q", "-")
+        Path("a.py").write_text("x = 2\n")
+        git("commit", "-qam", "main work")
+        git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        key = testmon_data.lock_key()
+        self.assertEqual(side, git("rev-parse", "HEAD^2"))
+        self.assertEqual([git("rev-parse", "HEAD"), git("rev-parse", "HEAD^1"), self.project.sha], testmon_data.history())
+        self.project.gh(f"""
+if sys.argv[1] == "api":
+    print(json.dumps({{"artifacts": [
+        {{"name": "testmon-{key}-{side}", "expired": False, "workflow_run": {{"id": 5}}}},
+        {{"name": "testmon-{key}-{self.project.sha}", "expired": False, "workflow_run": {{"id": 7}}}}]}}))
+else:
+    import sqlite3
+    assert sys.argv[1:4] == ["run", "download", "7"], sys.argv
+    con = sqlite3.connect(sys.argv[sys.argv.index("-D") + 1] + "/.testmondata")
+    con.execute("create table environment (system_packages text, python_version text)")
+    con.execute("insert into environment values ('pkgs', '3.14.1')")
+    con.commit()
+""")
+        with mock.patch.object(testmon_data, "local_environment", return_value=("pkgs", "3.14.1")):
+            self.assertIn(self.project.sha, testmon_data.restore())
+
     def test_data_recorded_with_other_packages_or_python_is_dropped(self) -> None:
         name = f"testmon-{testmon_data.lock_key()}-{self.project.sha}"
         self.project.gh(f"""
@@ -210,6 +271,56 @@ else:
                 self.assertIn("another environment", message)
                 self.assertIn("running the whole tier", message)
                 self.assertEqual([], list(Path().glob(".testmondata*")))
+
+
+class RunTest(unittest.TestCase):
+    """`run`: the code test:changed and test:affected share, with pytest replaced by a recorder."""
+
+    def setUp(self) -> None:
+        self.project = Project().__enter__()
+        self.addCleanup(self.project.__exit__)
+        self.project.gh("print(json.dumps({'artifacts': []}))")
+        self.addCleanup(self.project.stop)
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def run_with(self, codes: list[int], targets: list[str]) -> int:
+        def fake(flag: str, given: list[str]) -> int:
+            self.calls.append((flag, given))
+            return codes[len(self.calls) - 1]
+
+        with mock.patch.object(testmon_data, "pytest", fake), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return testmon_data.test(targets)
+
+    def test_a_failed_database_read_replaces_only_the_database_and_runs_the_whole_tier_again(self) -> None:
+        for name in testmon_data.LIVE:
+            Path(name).write_text("old\n")
+        Path(testmon_data.REV_FILE).write_text(self.project.sha + "\n")
+        Path(".testmondata.backup").write_text("keep\n")
+        Path(".testmondata.cache").mkdir()
+        self.assertEqual(0, self.run_with([3, 0], []))
+        self.assertEqual(["--testmon-forceselect", "--testmon-noselect"], [flag for flag, _ in self.calls])
+        self.assertEqual("keep\n", Path(".testmondata.backup").read_text())
+        self.assertTrue(Path(".testmondata.cache").is_dir())
+        self.assertEqual([".testmondata.backup", ".testmondata.cache", ".testmondata.rev"], sorted(p.name for p in Path().glob(".testmondata*")))
+        self.assertEqual(self.project.sha, Path(testmon_data.REV_FILE).read_text().strip())  # the second run passed whole: stamped
+
+    def test_the_result_of_the_second_run_is_the_result(self) -> None:
+        Path(".testmondata").write_text("old\n")
+        Path(testmon_data.REV_FILE).write_text(self.project.sha + "\n")
+        self.assertEqual(1, self.run_with([3, 1], []))
+        self.assertEqual(2, len(self.calls))
+        self.assertFalse(Path(testmon_data.REV_FILE).exists())  # the failed run did not date the new data
+
+    def test_a_failing_first_run_is_not_retried(self) -> None:
+        Path(".testmondata").write_text("old\n")
+        Path(testmon_data.REV_FILE).write_text(self.project.sha + "\n")
+        self.assertEqual(1, self.run_with([1], []))
+        self.assertEqual(1, len(self.calls))
+
+    def test_given_targets_pass_through_and_a_whole_run_of_them_does_not_date_the_data(self) -> None:
+        self.assertEqual(0, self.run_with([0], ["tests/test_a.py::t", "tests/b c.py"]))
+        self.assertEqual([("--testmon-noselect", ["tests/test_a.py::t", "tests/b c.py"])], self.calls)  # no data: exactly the path set
+        self.assertFalse(Path(testmon_data.REV_FILE).exists())
 
 
 class ModeTest(unittest.TestCase):
@@ -234,7 +345,7 @@ class ModeTest(unittest.TestCase):
         self.assertEqual("--testmon-forceselect", self.mode()[0])
 
     def test_a_file_testmon_cannot_trace_runs_the_whole_tier_and_says_which(self) -> None:
-        for path in ("Dockerfile", "tests/fixtures/run.py", "tests/conftest.py", "README.md"):
+        for path in ("Dockerfile", "tests/fixtures/run.py", "fixtures/run.py", "tests/conftest.py", "README.md"):
             with self.subTest(path=path):
                 Path(path).parent.mkdir(parents=True, exist_ok=True)
                 Path(path).write_text("x\n")

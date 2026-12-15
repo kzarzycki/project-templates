@@ -180,7 +180,7 @@ class NarrowedCiTest(unittest.TestCase):
         self.assertIn("merge_group", loop_ci[True])
         self.assertEqual("mise run ci:narrowed", next(s for s in loop_ci["jobs"]["narrowed"]["steps"] if s.get("id") == "mode")["run"])
 
-    RESTORES = ("testmon_data.py restore", "mise run test:changed", "affected-tests")  # what needs `actions: read`
+    RESTORES = ("testmon_data.py run", "mise run test:changed", "affected-tests")  # what needs `actions: read`
 
     def restoring_jobs_without_actions_read(self, jobs: dict) -> list[str]:
         """Jobs with a step that calls the restore (directly, through test:changed or the pack's affected-tests
@@ -203,6 +203,19 @@ class NarrowedCiTest(unittest.TestCase):
                 # the check bites: without the line it names the job
                 without = yaml.safe_load(text.replace("      actions: read # to list and download the default branch's testmon data (scripts/testmon_data.py restore)\n", ""))
                 self.assertEqual(["affected"], self.restoring_jobs_without_actions_read(without["jobs"]))
+
+    def test_only_the_restoring_steps_of_a_python_project_get_the_github_token_and_the_grant(self) -> None:
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                python = project_type == "software/python" or answers.get("language") == "python"
+                job = loop_workflow(project_type, **answers)[0]["jobs"]["affected"]
+                self.assertEqual("read" if python else None, job["permissions"].get("actions"))
+                self.assertNotIn("GH_TOKEN", job.get("env", {}))  # the token is the restoring steps' alone
+                with_token = [s["name"] for s in job["steps"] if "GH_TOKEN" in s.get("env", {})]
+                self.assertEqual(["Affected tests (pull request)", "Affected tests (push to the default branch)"] if python else [], with_token)
+                for step in job["steps"]:
+                    if "GH_TOKEN" in step.get("env", {}):
+                        self.assertEqual("${{ github.token }}", step["env"]["GH_TOKEN"])
 
     def test_the_push_to_the_default_branch_records_the_whole_fast_tier_and_uploads_it(self) -> None:
         for merge_queue in (False, True):
@@ -230,10 +243,10 @@ class NarrowedCiTest(unittest.TestCase):
                 self.assertEqual(python, "testmon-data" in loop_workflow(project_type, **answers)[0]["jobs"])
                 self.assertEqual(python, (project / "scripts/testmon_data.py").is_file())
                 if python:
-                    run = task(project, "test:changed")
-                    self.assertLess(run.index("testmon_data.py restore"), run.index("pytest"))
-                    self.assertIn("testmon_data.py mode", run)
-                    self.assertIn("testmon_data.py stamp", run)
+                    self.assertIn("testmon_data.py run", task(project, "test:changed"))
+                    affected = task(project, "test:affected")  # the selector's lint and path set stay; the tests run through the restore
+                    self.assertIn("scripts/affected_tests.py", affected)
+                    self.assertIn("testmon_data.py run", affected)
                     self.assertIn(".testmondata*", (project / ".gitignore").read_text())
 
     def test_the_cloud_environment_allows_github_artifact_storage_and_nothing_broader(self) -> None:

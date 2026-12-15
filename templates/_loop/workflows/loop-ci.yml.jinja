@@ -19,7 +19,7 @@ concurrency:
   group: {% raw %}loop-ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}{% endraw %}
   cancel-in-progress: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}
 
-jobs:
+{% set python = project_type == 'software/python' or (project_type == 'ai/mcp' and (language | default('')) == 'python') %}jobs:
   # A PR or a push is narrowed when .gatekeeper.yml names a `checks.affected` command: the
   # `affected` job then runs in place of the parts loop-checks.yml plans. The nightly and a queue entry keep the full parts.
   narrowed:
@@ -54,8 +54,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      actions: read # to list and download the default branch's testmon data (scripts/testmon_data.py restore)
-    env:
+{% if python %}      actions: read # to list and download the default branch's testmon data (scripts/testmon_data.py restore)
+{% endif %}    env:
       UV_LOCKED: "1" # a uv sync fails on a stale uv.lock instead of rewriting it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,14 +68,17 @@ jobs:
       # tip. github.event.pull_request.base.sha is that branch when the PR opened and selects every test once it moves.
       - name: Affected tests (pull request)
         if: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}
-        run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base HEAD^1
+{% if python %}        env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh downloads the testmon data
+{% endif %}        run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base HEAD^1
       - name: Affected tests (push to the default branch)
         if: {% raw %}${{ github.event_name == 'push' }}{% endraw %}
         env:
           BEFORE: {% raw %}${{ github.event.before }}{% endraw %}
-        run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base "$BEFORE"
+{% if python %}          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh downloads the testmon data
+{% endif %}        run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base "$BEFORE"
 
-{% if project_type == 'software/python' or (project_type == 'ai/mcp' and (language | default('')) == 'python') %}  # The data the narrowed gates select by: a push to the default branch records the whole fast tier once with testmon
+{% if python %}  # The data the narrowed gates select by: a push to the default branch records the whole fast tier once with testmon
   # (no coverage: it slows the run and testmon's data needs none) and keeps the file for a week. scripts/testmon_data.py
   # restore finds it by the dependency key and the commit.
   testmon-data:
