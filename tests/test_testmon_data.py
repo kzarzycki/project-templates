@@ -89,6 +89,12 @@ class Project(contextlib.AbstractContextManager):
             patch.stop()
 
 
+class IgnoredDependenciesTest(unittest.TestCase):
+    def test_the_generated_pyproject_has_testmon_ignore_the_project_and_itself(self) -> None:
+        text = (ROOT / "templates/_lang/python/_pyproject.toml.jinja").read_text()
+        self.assertIn('testmon_ignore_dependencies = ["{{ project_name }}", "pytest-testmon"]', text)
+
+
 class OldestPythonTest(unittest.TestCase):
     """`python_version` is free text and the project's `requires-python` is `>=` it, so the script may run on 3.10."""
 
@@ -387,6 +393,40 @@ class ModeTest(unittest.TestCase):
                 self.assertEqual("--testmon-noselect", flag)
                 self.assertIn(path, said)
                 Path(path).unlink()
+
+    def commit_release_files(self, version: str = "0.1.0") -> None:
+        Path("pyproject.toml").write_text(f'[project]\nname = "demo"\nversion = "{version}"\ndependencies = ["requests"]\n')
+        Path("CHANGELOG.md").write_text("# Changes\n")
+        git("add", ".")
+        git("commit", "-qm", "release files")
+        Path(testmon_data.REV_FILE).write_text(git("rev-parse", "HEAD") + "\n")
+
+    def test_a_release_only_change_selects_instead_of_running_the_whole_tier(self) -> None:
+        self.commit_release_files()
+        Path("pyproject.toml").write_text(Path("pyproject.toml").read_text().replace("0.1.0", "0.2.0"))
+        Path("uv.lock").write_text(lock("0.2.0"))
+        Path("CHANGELOG.md").write_text("# Changes\n\n## 0.2.0\n")
+        flag, said = self.mode()
+        self.assertEqual("--testmon-forceselect", flag, said)
+        self.assertEqual([], testmon_data.unseen())
+
+    def test_a_dependency_change_beside_a_release_bump_runs_the_whole_tier(self) -> None:
+        self.commit_release_files()
+        Path("pyproject.toml").write_text(Path("pyproject.toml").read_text().replace("0.1.0", "0.2.0").replace('"requests"', '"requests", "rich"'))
+        Path("uv.lock").write_text(lock("0.2.0", requests="2.33.0"))
+        flag, said = self.mode()
+        self.assertEqual("--testmon-noselect", flag)
+        self.assertIn("pyproject.toml", said)
+        self.assertIn("uv.lock", said)
+
+    def test_a_lock_change_of_another_package_alone_runs_the_whole_tier(self) -> None:
+        Path(testmon_data.REV_FILE).write_text(self.project.sha + "\n")
+        Path("uv.lock").write_text(lock(requests="2.33.0"))
+        self.assertEqual(["uv.lock"], testmon_data.unseen())
+
+    def test_a_new_pyproject_is_not_a_release_bump(self) -> None:
+        Path("pyproject.toml").write_text('[project]\nname = "demo"\nversion = "0.1.0"\n')
+        self.assertEqual(["pyproject.toml"], testmon_data.unseen())
 
     def test_data_with_no_known_base_runs_the_whole_tier(self) -> None:
         Path(testmon_data.REV_FILE).unlink()

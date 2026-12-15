@@ -24,6 +24,8 @@ extend = ".config/ruff-base.toml"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A release bump changes the project's own version: testmon must not count it as a changed dependency.
+testmon_ignore_dependencies = ["{{ project_name }}", "pytest-testmon"]
 
 [tool.coverage.run]
 source = ["src"]

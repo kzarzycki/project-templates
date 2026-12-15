@@ -19,7 +19,9 @@ fall-back in CI is also a `::warning::` and a step-summary line.
 
 testmon traces Python imports only, so a change to a file a test reads without importing it (a Dockerfile, a data
 file, a fixture script) selects no test and passes. `mode` says `--testmon-noselect` (the whole tier) when the
-change since the data's commit touches such a path.
+change since the data's commit touches such a path. A release bump (the project's own version in pyproject.toml
+and uv.lock, and CHANGELOG.md) is not such a change, and pyproject.toml's `testmon_ignore_dependencies` keeps testmon
+from counting the project's own package and pytest-testmon as changed dependencies at the bump.
 """
 
 import contextlib
@@ -53,7 +55,7 @@ LIVE = (
 )  # the files of the data in use
 # Directories whose non-.py files tests do not read (docs, CI and agent config): a change there selects nothing,
 # and the nightly's full run covers the few tests that read them. ponytail: add a directory here to widen the net.
-NOT_READ = ("docs/", "acceptance/", ".github/", ".claude/", ".agents/", ".apm/")
+NOT_READ = ("docs/", "acceptance/", ".github/", ".claude/", ".agents/", ".apm/", "CHANGELOG.md")
 
 
 def table(x: object, what: str) -> dict:
@@ -69,6 +71,31 @@ def tables(x: object, what: str) -> list[dict]:
     return [table(i, what) for i in x]
 
 
+def is_own(p: dict) -> bool:
+    """The project's own entry of uv.lock: source `.`, editable or virtual."""
+    src = table(p.get("source", {}), "uv.lock source")
+    return src.get("editable") == "." or src.get("virtual") == "."
+
+
+def without_release(path: str, text: str) -> dict:
+    """The file's table without what a release bump changes: pyproject's own version, uv.lock's own entry."""
+    data = tomllib.loads(text)
+    if path == "uv.lock":
+        data["package"] = [p for p in tables(data.get("package", []), "uv.lock package") if not is_own(p)]
+    else:
+        table(data.get("project", {}), "pyproject project").pop("version", None)
+    return data
+
+
+def release_only(path: str, base: str) -> bool:
+    """True when pyproject.toml or uv.lock differs from `base` by the project's own version alone."""
+    try:
+        old = run("git", "show", f"{base}:{path}")
+        return without_release(path, old) == without_release(path, Path(path).read_text())
+    except (subprocess.CalledProcessError, OSError, ValueError, tomllib.TOMLDecodeError):
+        return False
+
+
 def lock_key() -> str:
     """Hash of the locked dependency set (name and version of each package) and .python-version.
 
@@ -80,8 +107,7 @@ def lock_key() -> str:
         for p in tables(
             tomllib.loads(Path("uv.lock").read_text()).get("package", []), "uv.lock package"
         )
-        if (src := table(p.get("source", {}), "uv.lock source")).get("editable") != "."
-        and src.get("virtual") != "."
+        if not is_own(p)
     )
     python = Path(".python-version")
     h = hashlib.sha256("\n".join(packages).encode())
@@ -131,6 +157,7 @@ def unseen() -> list[str]:
         f
         for f in changed
         if not f.startswith(NOT_READ)
+        and not (f in ("pyproject.toml", "uv.lock") and release_only(f, base))
         and (not f.endswith(".py") or "fixtures" in Path(f).parts[:-1] or f.endswith("conftest.py"))
     ]
 
