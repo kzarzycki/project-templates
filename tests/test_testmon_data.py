@@ -89,6 +89,15 @@ class Project(contextlib.AbstractContextManager):
             patch.stop()
 
 
+class TaskTest(unittest.TestCase):
+    def test_test_changed_depends_on_a_hook_a_project_redefines_and_reads_pytest_options_from_the_environment(self) -> None:
+        tasks = testmon_data.tomllib.loads((ROOT / "templates/_lang/python/_mise_tasks.part").read_text())["tasks"]
+        self.assertEqual(["test:changed:before"], tasks["test:changed"]["depends"])
+        self.assertEqual("true", tasks["test:changed:before"]["run"])
+        self.assertIn("TESTMON_PYTEST_OPTS", tasks["test:changed"]["description"])
+        self.assertIn("testmon_data.py run", tasks["test:changed"]["run"])
+
+
 class OldestPythonTest(unittest.TestCase):
     """`python_version` is free text and the project's `requires-python` is `>=` it, so the script may run on 3.10."""
 
@@ -317,13 +326,13 @@ class RunTest(unittest.TestCase):
         self.addCleanup(self.project.stop)
         self.calls: list[tuple[str, list[str]]] = []
 
-    def run_with(self, codes: list[int], targets: list[str]) -> int:
-        def fake(flag: str, given: list[str]) -> int:
-            self.calls.append((flag, given))
+    def run_with(self, codes: list[int], targets: list[str], opts: list[str] = ()) -> int:
+        def fake(flag: str, given: list[str], opts: list[str] = ()) -> int:
+            self.calls.append((flag, given) if not opts else (flag, given, list(opts)))
             return codes[len(self.calls) - 1]
 
         with mock.patch.object(testmon_data, "pytest", fake), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return testmon_data.test(targets)
+            return testmon_data.test(targets, opts)
 
     def test_a_failed_database_read_replaces_only_the_database_and_runs_the_whole_tier_again(self) -> None:
         for name in testmon_data.LIVE:
@@ -355,6 +364,34 @@ class RunTest(unittest.TestCase):
         self.assertEqual(0, self.run_with([0], ["tests/test_a.py::t", "tests/b c.py"]))
         self.assertEqual([("--testmon-noselect", ["tests/test_a.py::t", "tests/b c.py"])], self.calls)  # no data: exactly the path set
         self.assertFalse(Path(testmon_data.REV_FILE).exists())
+
+
+    def test_options_reach_pytest_on_both_runs_and_a_whole_tier_pass_still_stamps(self) -> None:
+        opts = ["-n", "auto", "--dist", "loadgroup"]
+        self.assertEqual(0, self.run_with([3, 0], [], opts))
+        self.assertEqual([("--testmon-noselect", [], opts)] * 2, self.calls)
+        self.assertEqual(self.project.sha, Path(testmon_data.REV_FILE).read_text().strip())
+
+    def test_the_environment_variable_comes_before_the_options_given(self) -> None:
+        with mock.patch.dict(os.environ, {"TESTMON_PYTEST_OPTS": "-n 2 -p 'no cacheprovider'"}):
+            self.assertEqual(0, self.run_with([0], [], ["-q"]))
+        self.assertEqual([("--testmon-noselect", [], ["-n", "2", "-p", "no cacheprovider", "-q"])], self.calls)
+
+    def test_the_command_line_splits_targets_from_options_at_the_double_dash(self) -> None:
+        fake = Path(self.project.path, "bin/pytest")
+        fake.mkdir(parents=True)
+        fake.joinpath("__init__.py").write_text("")
+        fake.joinpath("__main__.py").write_text("import sys, pathlib\npathlib.Path('argv').write_text(repr(sys.argv[1:]))\n")
+        self.project.gh("print(json.dumps({'artifacts': []}))")
+        env = {**os.environ, "PYTHONPATH": str(fake.parent), "TESTMON_GH": "unused"}
+        script = ROOT / "templates/_lang/python/_testmon_data.py"
+        stdin = subprocess.run(["python3", str(script), "run", "--", "-n", "auto", "--dist", "loadgroup"],
+                               capture_output=True, text=True, env=env)
+        self.assertEqual(0, stdin.returncode, stdin.stderr)
+        self.assertEqual("['-n', 'auto', '--dist', 'loadgroup', '--testmon-noselect']", Path("argv").read_text())
+        self.assertEqual(self.project.sha, Path(testmon_data.REV_FILE).read_text().strip())  # stamped
+        subprocess.run(["python3", str(script), "run", "tests/a.py", "--", "-x"], capture_output=True, text=True, env=env, check=True)
+        self.assertEqual("['tests/a.py', '-x', '--testmon-noselect']", Path("argv").read_text())
 
 
 class ModeTest(unittest.TestCase):

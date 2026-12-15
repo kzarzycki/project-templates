@@ -3,7 +3,7 @@
     python scripts/testmon_data.py restore    # prints what it did; exits 0, but 1 in CI when GitHub refuses the download
     python scripts/testmon_data.py mode       # prints the pytest flag: --testmon-forceselect, or --testmon-noselect
     python scripts/testmon_data.py stamp      # dates the data to HEAD, after a whole-tier run that passed
-    python scripts/testmon_data.py run [TARGET...]   # restore, pytest with the mode flag, retry and stamp: test:changed and test:affected
+    python scripts/testmon_data.py run [TARGET...] [-- PYTEST_OPTION...]   # restore, pytest with the mode flag, retry and stamp: test:changed and test:affected
     python scripts/testmon_data.py key        # prints the artifact name's dependency key
 
 A fresh worktree or cloud VM has no `.testmondata`, so testmon selects every test. The push run on the default
@@ -17,6 +17,9 @@ whole tier, never a run of no test. Existing data is kept. A refused download (H
 lacks `actions: read`) is a config bug: with GITHUB_ACTIONS set `restore` exits 1 with the reason; any other
 fall-back in CI is also a `::warning::` and a step-summary line.
 
+Options after `--` (and TESTMON_PYTEST_OPTS, split like a shell line, which a project sets under `[env]` of its
+mise.toml) go to pytest as they are, e.g. `-- -n auto --dist loadgroup`; they do not change what the stamp means.
+
 testmon traces Python imports only, so a change to a file a test reads without importing it (a Dockerfile, a data
 file, a fixture script) selects no test and passes. `mode` says `--testmon-noselect` (the whole tier) when the
 change since the data's commit touches such a path.
@@ -26,6 +29,7 @@ import contextlib
 import hashlib
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -277,22 +281,24 @@ def restore() -> str:
         return whole_tier(f"no data restored ({stderr[-1] if stderr else repr(e)})")
 
 
-def pytest(flag: str, targets: list[str]) -> int:
-    return subprocess.run([sys.executable, "-m", "pytest", *targets, flag]).returncode
+def pytest(flag: str, targets: list[str], opts: tuple[str, ...] | list[str] = ()) -> int:
+    return subprocess.run([sys.executable, "-m", "pytest", *targets, *opts, flag]).returncode
 
 
-def test(targets: list[str]) -> int:
+def test(targets: list[str], opts: tuple[str, ...] | list[str]) -> int:
     """Restore the data, run pytest (the given targets, or the project's selection) with the mode flag.
 
     Exit 3 means testmon could not read its data: only the live database files go, and the whole tier runs again.
-    A whole-tier pass over the project's own selection (no targets) records every test, so it stamps the data."""
+    A whole-tier pass over the project's own selection (no targets) records every test, so it stamps the data.
+    `opts` are the project's own pytest options (parallelism, say); they are passed on both runs and keep the stamp."""
     print(restore())
     flag = mode()
-    rc = pytest(flag, targets)
+    opts = [*shlex.split(os.environ.get("TESTMON_PYTEST_OPTS", "")), *opts]
+    rc = pytest(flag, targets, opts)
     if rc == 3:
         drop(LIVE)
         flag = "--testmon-noselect"
-        rc = pytest(flag, targets)
+        rc = pytest(flag, targets, opts)
     if rc == 0 and flag == "--testmon-noselect" and not targets:
         print(stamp())
     return rc
@@ -301,7 +307,9 @@ def test(targets: list[str]) -> int:
 if __name__ == "__main__":
     arg = sys.argv[1:]
     if arg[:1] == ["run"]:
-        sys.exit(test(arg[1:]))
+        rest = arg[1:]
+        cut = rest.index("--") if "--" in rest else len(rest)
+        sys.exit(test(rest[:cut], rest[cut + 1 :]))
     print(
         lock_key()
         if arg == ["key"]

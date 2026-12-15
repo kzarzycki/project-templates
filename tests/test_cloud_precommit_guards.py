@@ -42,11 +42,14 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
             self.assertEqual(hook["language"], "system")
             self.assertIs(hook["pass_filenames"], False)
             self.assertIs(hook["always_run"], True)
-            self.assertIn(f".claude/hooks/engineering-hooks/hooks/{name}.py", hook["entry"])
+            self.assertIn(f".agents/skills/gatekeeper/scripts/{name}.py", hook["entry"])
+            self.assertIn(f".claude/skills/gatekeeper/scripts/{name}.py", hook["entry"])
             self.assertIn("--git-pre-push", hook["entry"])
-            self.assertIn("unset $(git rev-parse --local-env-vars)", hook["entry"])
+            self.assertNotIn("unset $(git rev-parse --local-env-vars)", hook["entry"])
 
-    def _push(self, entry: str, *, policy: bool, guard: bool) -> subprocess.CompletedProcess[str]:
+    def _push(
+        self, entry: str, *, policy: bool, guard: bool, guard_dir: str = ".agents/skills/gatekeeper/scripts"
+    ) -> subprocess.CompletedProcess[str]:
         """A guard hook's entry run in a scratch git repo, with or without .gatekeeper.yml and the guard script."""
         repo = Path(tempfile.mkdtemp(prefix="push-guard-"))
         self.addCleanup(shutil.rmtree, repo, True)
@@ -54,7 +57,8 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
         if policy:
             (repo / ".gatekeeper.yml").write_text("checks:\n  gate: mise run check:all\n")
         if guard:
-            path = repo / entry.split("f=", 1)[1].split(";", 1)[0]
+            name = Path(entry.split("f=", 1)[1].split(";", 1)[0]).name
+            path = repo / guard_dir / name
             path.parent.mkdir(parents=True)
             path.write_text("import sys\nprint('guarded', *sys.argv[1:])\n")
         return subprocess.run(["sh", "-c", entry], cwd=repo, capture_output=True, text=True)
@@ -71,16 +75,28 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
             with self.subTest(name, policy=False, guard=False):
                 done = self._push(entry, policy=False, guard=False)
                 self.assertEqual((0, "", ""), (done.returncode, done.stdout, done.stderr))
-            for policy in (True, False):
-                with self.subTest(name, policy=policy, guard=True):
-                    done = self._push(entry, policy=policy, guard=True)
-                    self.assertEqual((0, "guarded --git-pre-push\n"), (done.returncode, done.stdout), done.stderr)
+            for guard_dir in (".agents/skills/gatekeeper/scripts", ".claude/skills/gatekeeper/scripts"):
+                for policy in (True, False):
+                    with self.subTest(name, policy=policy, guard=True, guard_dir=guard_dir):
+                        done = self._push(entry, policy=policy, guard=True, guard_dir=guard_dir)
+                        self.assertEqual((0, "guarded --git-pre-push\n"), (done.returncode, done.stdout), done.stderr)
 
     def test_without_agent_layer_no_push_guards(self) -> None:
         hooks = self._hooks(include_agent_layer=False)
         self.assertNotIn("push_merge_guard", hooks)
         self.assertNotIn("hold_guard", hooks)
         self.assertIn("test:changed", hooks)
+
+    def test_with_the_loop_off_no_push_guards_and_no_gatekeeper_text(self) -> None:
+        # the guards are the gatekeeper's: a project without the loop has neither them nor a line naming them
+        for answers in ({"include_agent_layer": True}, {"include_agent_layer": False}):
+            with self.subTest(**answers):
+                project = render(loop=False, **answers)
+                text = (project / ".pre-commit-config.yaml").read_text()
+                hooks = {hook["id"] for repo in yaml.safe_load(text)["repos"] for hook in repo["hooks"]}
+                self.assertFalse({"push_merge_guard", "hold_guard"} & hooks)
+                self.assertNotIn("gatekeeper", text.lower())
+                self.assertIn("test:changed", hooks)
 
 
 if __name__ == "__main__":
