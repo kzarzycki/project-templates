@@ -254,9 +254,12 @@ def merge_cloud_environment(root: Path) -> bool:
         return False
     have = hosts_of(project)
     network["allowed_hosts"] = [*have, *(host for host in dict.fromkeys(hosts_of(template)) if host not in have)]
+    try:
+        if json.loads(CLOUD_ENVIRONMENT.read_text()) == project:
+            return False  # the merge already holds all of it, in the template's own layout
+    except json.JSONDecodeError:
+        pass  # copier's conflict markers: the merged text below replaces it
     text = json.dumps(project, indent=2) + "\n"
-    if CLOUD_ENVIRONMENT.read_text() == text:
-        return False
     CLOUD_ENVIRONMENT.write_text(text)
     return True
 
