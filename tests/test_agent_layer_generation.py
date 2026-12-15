@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Renovate can't bump it (it isn't apm.yml); move it with the README's pack notes, one literal tag.
 PACK_REF = "engineering-v0.37.45-dev"
 MISE = shutil.which("mise")
+UNSET_GIT_ENV = "sh -c 'unset $(git rev-parse --local-env-vars); exec "  # a pre-push test entry's prefix (#25)
 assert MISE is not None
 
 
@@ -1454,9 +1455,10 @@ class AgentLayerGenerationTest(unittest.TestCase):
             for repo in yaml.safe_load((project / ".pre-commit-config.yaml").read_text())["repos"]
             for hook in repo["hooks"]
         }
+        entries = {"test:changed": UNSET_GIT_ENV + "mise run test:changed'", "check:secrets": "mise run check:secrets"}
         for name in ("test:changed", "check:secrets"):
             self.assertEqual(
-                {"id": name, "name": name, "entry": f"mise run {name}", "language": "system",
+                {"id": name, "name": name, "entry": entries[name], "language": "system",
                  "pass_filenames": False, "always_run": True, "stages": ["pre-push"]},
                 hooks[name],
             )
@@ -1641,6 +1643,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     self.assertEqual("system", hook["language"], hook["id"])
                     if hook["id"] in ("push_merge_guard", "hold_guard"):  # the pack's push guards: a script, not a task (#229)
                         self.assertEqual(["pre-push"], hook["stages"])
+                    elif hook["id"] == "test:changed":  # tests start without a linked worktree's GIT_DIR (#25)
+                        self.assertEqual(UNSET_GIT_ENV + "mise run test:changed'", hook["entry"])
                     elif hook.get("stages") == ["pre-push"]:
                         self.assertEqual(f"mise run {hook['id']}", hook["entry"])
                     else:
@@ -2088,6 +2092,35 @@ class AgentLayerGenerationTest(unittest.TestCase):
             run = mise_config(render(leaf))["tasks"]["setup:dev"]["run"]
             self.assertIn("pre-commit install --allow-missing-config --install-hooks", run, leaf)
         self.assertEqual(1, (ROOT / "_post_gen.sh").read_text().count("--allow-missing-config --install-hooks"))  # a fresh repo only (#175)
+
+    @unittest.skipUnless(shutil.which("pre-commit"), "needs pre-commit")
+    def test_pre_push_tests_run_outside_a_linked_worktrees_git_dir(self) -> None:
+        # A push from a linked worktree runs the installed pre-push hook; a test that makes its own repo
+        # must not touch the pushing one (#25). Only the test runners are stand-ins: they run `git init`.
+        project = render("software/python", include_mise=False)  # the pytest hook runs through uv here
+        scratch = project.parent
+        bin_dir, fixture, remote, linked = (scratch / name for name in ("bin", "fixture", "remote.git", "linked"))
+        bin_dir.mkdir()
+        (bin_dir / "uv").write_text(f"#!/bin/sh\ngit init -q --template= {fixture} && git -C {fixture} commit -q --allow-empty -m fixture\n")
+        (bin_dir / "uv").chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        git = lambda *args, cwd=project: subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True)
+        git("init", "-q", "--template=", "-b", "main")
+        git("add", "-A")
+        git("commit", "-q", "--no-verify", "-m", "render")
+        git("init", "-q", "--bare", "--template=", str(remote))
+        git("remote", "add", "origin", str(remote))
+        subprocess.run(["pre-commit", "install", "--hook-type", "pre-push"], cwd=project, env=env, check=True, capture_output=True)
+        git("worktree", "add", "-q", "-b", "feature", str(linked))
+        head = git("rev-parse", "HEAD", cwd=linked).stdout
+        pushed = subprocess.run(["git", "push", "-q", "origin", "feature"], cwd=linked, env=env, capture_output=True, text=True)
+        self.assertEqual(0, pushed.returncode, pushed.stdout + pushed.stderr)
+        self.assertEqual(head, git("rev-parse", "HEAD", cwd=linked).stdout)
+        self.assertTrue((fixture / ".git").is_dir(), "the fixture repo is missing: its git init acted on another repo")
+        self.assertNotEqual("true", subprocess.run(["git", "config", "core.bare"], cwd=project, env=env,
+                                                   capture_output=True, text=True).stdout.strip())
 
     def test_apm_version_has_one_template_source(self) -> None:
         partial = (ROOT / "templates/_base/_mise_agent_tasks.part").read_text()

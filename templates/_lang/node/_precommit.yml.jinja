@@ -9,7 +9,7 @@
         exclude: *apm_managed
       - id: vitest
         name: vitest (pre-push)
-        entry: npm test
+        entry: sh -c 'unset $(git rev-parse --local-env-vars); exec npm test'
         language: system
         pass_filenames: false
         stages: [pre-push]

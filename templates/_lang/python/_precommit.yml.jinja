@@ -10,7 +10,7 @@
     hooks:
       - id: pytest
         name: pytest (pre-push)
-        entry: uv run pytest -q
+        entry: sh -c 'unset $(git rev-parse --local-env-vars); exec uv run pytest -q'
         language: system
         pass_filenames: false
         stages: [pre-push]
