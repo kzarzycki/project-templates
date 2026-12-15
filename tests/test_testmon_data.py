@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import importlib.util
 import io
@@ -9,7 +10,9 @@ import os
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -86,6 +89,24 @@ class Project(contextlib.AbstractContextManager):
             patch.stop()
 
 
+class OldestPythonTest(unittest.TestCase):
+    """`python_version` is free text and the project's `requires-python` is `>=` it, so the script may run on 3.10."""
+
+    def test_the_script_parses_as_python_3_10(self) -> None:
+        ast.parse((ROOT / "templates/_lang/python/_testmon_data.py").read_text(), feature_version=(3, 10))
+
+    def test_without_tomllib_it_loads_with_tomli_which_pytest_installs_on_3_10(self) -> None:
+        text = (ROOT / "templates/_lang/python/_testmon_data.py").read_text()
+        imports = {n.names[0].name for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Import)}
+        self.assertLessEqual(imports - set(sys.stdlib_module_names), {"tomli"})  # no other third-party import at load
+        fake = types.ModuleType("tomli")
+        fake.loads = lambda s: {"marker": s}  # type: ignore[attr-defined]
+        with mock.patch.dict(sys.modules, {"tomllib": None, "tomli": fake}):
+            old = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(old)
+        self.assertIs(fake, old.tomllib)
+
+
 class KeyTest(unittest.TestCase):
     def key(self, text: str, python: str = "3.14\n") -> str:
         Path("uv.lock").write_text(text)
@@ -146,6 +167,19 @@ class RestoreTest(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as raised:
                     testmon_data.restore()
                 self.assertIn(f"({marker})", str(raised.exception))  # the refusal's line, not the advice after it
+
+    def test_a_bare_http_403_or_401_is_a_refusal_in_ci_and_a_fall_back_off_it(self) -> None:
+        # literal gh lines, not testmon_data.DENIED: editing the marker list must fail this
+        for line in ("gh: HTTP 403", "HTTP 403: Forbidden", "gh: HTTP 401"):
+            with self.subTest(line=line):
+                self.project.gh(f"sys.stderr.write({line!r} + '\\n'); sys.exit(1)")
+                self.ci()
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                    testmon_data.restore()
+                self.assertIn(line.removeprefix("gh: ").split(":")[0], str(raised.exception))
+                self.assertNotEqual(0, raised.exception.code if not isinstance(raised.exception.code, str) else 1)
+                os.environ.pop("GITHUB_ACTIONS")  # off CI: the same refusal falls back and exits zero
+                self.assertIn("running the whole tier", testmon_data.restore())
 
     def test_a_failed_restore_removes_only_what_it_installed_and_never_aborts_off_ci(self) -> None:
         Path(".testmondata.backup").write_text("keep\n")

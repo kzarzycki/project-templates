@@ -30,8 +30,13 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:
+    # Python 3.10, which a project may still support: pytest needs tomli there, so it is installed
+    import tomli as tomllib
 
 # ponytail: DEPTH and PAGES are ceilings. A merge base more than DEPTH first-parent commits behind the default
 # branch, or a matching artifact beyond the newest PAGES*100 (other artifacts fill them), finds none and runs the

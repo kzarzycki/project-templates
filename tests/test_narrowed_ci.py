@@ -180,16 +180,35 @@ class NarrowedCiTest(unittest.TestCase):
         self.assertIn("merge_group", loop_ci[True])
         self.assertEqual("mise run ci:narrowed", next(s for s in loop_ci["jobs"]["narrowed"]["steps"] if s.get("id") == "mode")["run"])
 
-    RESTORES = ("testmon_data.py run", "mise run test:changed", "affected-tests")  # what needs `actions: read`
+    # What reaches the restore and so needs `actions: read`: the script's restore and run, the tasks that run it
+    # (test:changed, test:affected, any testmon: task but key and record, which never download) and the pack's selection.
+    RESTORES = re.compile(
+        r"testmon_data\.py\s+(restore|run)\b"
+        r"|mise\s+run\s+(-\S+\s+)*(test:changed|test:affected|testmon:(?!key\b|record\b))"
+        r"|affected-tests"
+    )
 
     def restoring_jobs_without_actions_read(self, jobs: dict) -> list[str]:
         """Jobs with a step that calls the restore (directly, through test:changed or the pack's affected-tests
         selection) and no `actions: read`: the download then fails with a 403 in CI."""
         return [
             name for name, job in jobs.items()
-            if any(call in step.get("run", "") for step in job.get("steps", []) for call in self.RESTORES)
+            if any(self.RESTORES.search(step.get("run", "")) for step in job.get("steps", []))
             and job.get("permissions", {}).get("actions") != "read"
         ]
+
+    def test_every_command_that_reaches_the_restore_is_seen_by_the_permission_check(self) -> None:
+        for run in ("uv run python scripts/testmon_data.py restore", "python scripts/testmon_data.py run tests",
+                    "mise run test:changed", "mise run --skip-tools test:affected", "mise run testmon:restore",
+                    "uv run gatekeeper.py affected-tests --base HEAD^1"):
+            with self.subTest(run=run):
+                jobs = {"j": {"steps": [{"run": f"echo hi\n{run}"}], "permissions": {"contents": "read"}}}
+                self.assertEqual(["j"], self.restoring_jobs_without_actions_read(jobs))
+                jobs["j"]["permissions"]["actions"] = "read"
+                self.assertEqual([], self.restoring_jobs_without_actions_read(jobs))
+        for run in ("mise run testmon:key", "mise run testmon:record", "uv run python scripts/testmon_data.py key"):
+            with self.subTest(run=run):  # these never download
+                self.assertEqual([], self.restoring_jobs_without_actions_read({"j": {"steps": [{"run": run}]}}))
 
     def test_every_job_that_restores_testmon_data_has_actions_read(self) -> None:
         for merge_queue in (False, True):
