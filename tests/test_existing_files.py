@@ -3,6 +3,8 @@ merge file keeps the repo's lines and takes the template's change."""
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import re
 import unittest
 from pathlib import Path, PurePosixPath
@@ -138,6 +140,65 @@ class ExistingFilesTest(unittest.TestCase):
                 self.assertNotIn("<<<<<<<", text)
                 self.assertIn(own, text)
                 self.assertIn(new, text)
+
+
+def post_merge():
+    """_post_merge.py as a module: its check-paths step needs only git and the standard library."""
+    spec = importlib.util.spec_from_file_location("_post_merge", ROOT / "_post_merge.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+OWN_CI = "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: mise run check\n"
+PARTS = '[tasks."ci:parts"]\nrun = "echo parts"\n'
+
+
+class CheckPathsSeedTest(unittest.TestCase):
+    """#303: an update adds .github/check-paths.yml (a seed) only where the project's CI reads it, `mise run ci:parts`."""
+
+    def run_step(self, head: dict[str, str]) -> tuple[bool, Path]:
+        """The post-merge check-paths step in a project whose HEAD holds `head`, with the file the update just added."""
+        project = scratch() / "project"
+        project.mkdir()
+        git(project, "init", "-q")
+        for name, text in head.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        commit(project, "the project before the update")
+        added = project / ".github/check-paths.yml"
+        if ".github/check-paths.yml" not in head:
+            added.parent.mkdir(parents=True, exist_ok=True)
+            added.write_text("check:lint: ['**']\n")  # the update's render of the seed
+        here = os.getcwd()
+        os.chdir(project)
+        self.addCleanup(os.chdir, here)
+        return post_merge().drop_unread_check_paths(), added
+
+    def test_check_paths_is_skipped_for_a_projects_own_ci_without_ci_parts(self) -> None:
+        dropped, added = self.run_step({"mise.toml": '[tasks.check]\nrun = "true"\n', ".github/workflows/ci.yml": OWN_CI})
+        self.assertTrue(dropped)
+        self.assertFalse(added.exists())
+
+    def test_check_paths_stays_where_ci_reads_it_or_that_cant_be_told(self) -> None:
+        cases = {
+            "mise.toml has ci:parts": {"mise.toml": PARTS, ".github/workflows/ci.yml": OWN_CI},
+            "the project committed its own": {"mise.toml": "", ".github/workflows/ci.yml": OWN_CI,
+                                               ".github/check-paths.yml": "check:unit: [src/**]\n"},
+            "no ci.yml at HEAD: the update writes the template's": {"mise.toml": ""},
+            "no mise.toml at HEAD": {".github/workflows/ci.yml": OWN_CI},
+            "mise.toml doesn't parse": {"mise.toml": "[tasks\n", ".github/workflows/ci.yml": OWN_CI},
+        }
+        for case, head in cases.items():
+            with self.subTest(case):
+                dropped, added = self.run_step(head)
+                self.assertFalse(dropped)
+                self.assertTrue(added.is_file())
+
+    def test_check_paths_step_runs_after_every_update(self) -> None:
+        # the step is _post_merge.py's, which copier runs after every update's merge
+        self.assertIn("drop_unread_check_paths()", (ROOT / "_post_merge.py").read_text().split("def main(", 1)[1])
+        self.assertIn("_post_merge.py' '{{ _copier_conf.src_path }}'", (ROOT / "copier.yml").read_text())
 
 
 if __name__ == "__main__":

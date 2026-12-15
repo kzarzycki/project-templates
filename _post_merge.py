@@ -2,7 +2,7 @@
 """Copier migration (copier.yml), after every update's merge (#265). Run with copier's own Python, from the project root.
 
 Copier refuses to update a repository with any change or untracked file, so HEAD is the project as it was before the
-update, and every difference from it is the update's. This does two jobs with that:
+update, and every difference from it is the update's. This does three jobs with that:
 
 - **Keep the seeds.** Copier deletes each file the old render had and the new one lacks, by name, without checking
   `_skip_if_exists`: answering `include_example=false` deletes the committed starter code, `include_ci=false` a
@@ -10,6 +10,8 @@ update, and every difference from it is the update's. This does two jobs with th
   covers (rendered with the project's answers and matched as copier matches them) goes back to HEAD's copy. The loop's
   seeds are patterns only while the loop is on, so turning it off still removes them. HEAD's .apm/instructions goes
   back too (#182): no template renders it any more, so what is there is a compiled project's own instructions.
+- **Skip a seed nothing reads.** A .github/check-paths.yml the update adds is removed again when HEAD keeps its own
+  ci.yml and HEAD's mise.toml has no `ci:parts` task, the only reader of the file (#303).
 - **Check the merged TOML.** Each TOML file the merge modified must parse (a file the update adds is the template's
   render). A key set twice in one table, or a table
   declared twice, stops the update even where the two lines are the same, naming the file, the table and each key: the
@@ -186,12 +188,47 @@ def check_toml() -> list[str]:
     return problems
 
 
+# ---- check-paths.yml --------------------------------------------------------------------------------------------
+
+CHECK_PATHS = Path(".github/check-paths.yml")
+
+
+def at_head(path: str) -> str | None:
+    """HEAD's copy of `path`, or None where HEAD doesn't track it."""
+    done = subprocess.run(["git", "show", f"HEAD:{path}"], capture_output=True, text=True, check=False)
+    return done.stdout if done.returncode == 0 else None
+
+
+def drop_unread_check_paths() -> bool:
+    """Remove the .github/check-paths.yml this update added when the project's CI never reads it (#303); whether it did.
+
+    Only `mise run ci:parts`, from the plan job of the template's CI, reads the file. A project that keeps its own ci.yml
+    (a seed) and whose mise.toml at HEAD has no `ci:parts` task has no such job, so the file would be dead config that
+    looks like it filters CI. Kept wherever that can't be told: HEAD tracks the file, HEAD has no ci.yml (the update
+    writes the template's, which reads it), or HEAD's mise.toml is missing or doesn't parse."""
+    if not CHECK_PATHS.is_file() or at_head(str(CHECK_PATHS)) is not None:
+        return False
+    mise = at_head("mise.toml")
+    if at_head(".github/workflows/ci.yml") is None or mise is None:
+        return False
+    try:
+        tasks = tomllib.loads(mise).get("tasks")
+    except tomllib.TOMLDecodeError:
+        return False
+    if isinstance(tasks, dict) and "ci:parts" in tasks:
+        return False
+    CHECK_PATHS.unlink()
+    return True
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
     if kept := keep_seeds(Path(argv[1])):
         print(f"  → kept {', '.join(kept)}, which the project committed: copier deletes a file the new render lacks")
+    if drop_unread_check_paths():
+        print(f"  → skipped {CHECK_PATHS}: mise.toml has no ci:parts task, so the project's own CI never reads it")
     if problems := check_toml():
         for problem in problems:
             print(f"_post_merge.py: {problem}", file=sys.stderr)
