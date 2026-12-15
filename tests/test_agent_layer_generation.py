@@ -2096,13 +2096,16 @@ class AgentLayerGenerationTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pre-commit"), "needs pre-commit")
     def test_pre_push_tests_run_outside_a_linked_worktrees_git_dir(self) -> None:
         # A push from a linked worktree runs the installed pre-push hook; a test that makes its own repo
-        # must not touch the pushing one (#25). Only the test runners are stand-ins: they run `git init`.
-        project = render("software/python", include_mise=False)  # the pytest hook runs through uv here
+        # must not touch the pushing one (#25). Only `mise` is a stand-in: its test:changed is that test.
+        project = render("software/python", include_agent_layer=False)  # the pack's push guards need its scripts
         scratch = project.parent
         bin_dir, fixture, remote, linked = (scratch / name for name in ("bin", "fixture", "remote.git", "linked"))
         bin_dir.mkdir()
-        (bin_dir / "uv").write_text(f"#!/bin/sh\ngit init -q --template= {fixture} && git -C {fixture} commit -q --allow-empty -m fixture\n")
-        (bin_dir / "uv").chmod(0o755)
+        (bin_dir / "mise").write_text(
+            "#!/bin/sh\n"
+            '[ "$*" = "run test:changed" ] || exit 0\n'
+            f"git init -q --template= {fixture} && git -C {fixture} commit -q --allow-empty -m fixture\n")
+        (bin_dir / "mise").chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -2121,6 +2124,14 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertTrue((fixture / ".git").is_dir(), "the fixture repo is missing: its git init acted on another repo")
         self.assertNotEqual("true", subprocess.run(["git", "config", "core.bare"], cwd=project, env=env,
                                                    capture_output=True, text=True).stdout.strip())
+
+    def test_without_mise_every_pre_push_test_entry_unsets_git_env(self) -> None:
+        for project_type in ("software/python", "software/node", "software/java"):
+            with self.subTest(project_type):
+                config = yaml.safe_load((render(project_type, include_mise=False) / ".pre-commit-config.yaml").read_text())
+                entries = [hook["entry"] for repo in config["repos"] for hook in repo["hooks"] if hook.get("stages") == ["pre-push"]]
+                self.assertEqual(1, len(entries), entries)
+                self.assertTrue(entries[0].startswith(UNSET_GIT_ENV), entries[0])
 
     def test_apm_version_has_one_template_source(self) -> None:
         partial = (ROOT / "templates/_base/_mise_agent_tasks.part").read_text()
