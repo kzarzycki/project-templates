@@ -87,6 +87,17 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
         self.assertNotIn("hold_guard", hooks)
         self.assertIn("test:changed", hooks)
 
+    def test_with_the_loop_off_no_push_guards_and_no_gatekeeper_text(self) -> None:
+        # the guards are the gatekeeper's: a project without the loop has neither them nor a line naming them
+        for answers in ({"include_agent_layer": True}, {"include_agent_layer": False}):
+            with self.subTest(**answers):
+                project = render(loop=False, **answers)
+                text = (project / ".pre-commit-config.yaml").read_text()
+                hooks = {hook["id"] for repo in yaml.safe_load(text)["repos"] for hook in repo["hooks"]}
+                self.assertFalse({"push_merge_guard", "hold_guard"} & hooks)
+                self.assertNotIn("gatekeeper", text.lower())
+                self.assertIn("test:changed", hooks)
+
 
 if __name__ == "__main__":
     unittest.main()
