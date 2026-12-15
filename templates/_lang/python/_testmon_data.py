@@ -28,6 +28,7 @@ import contextlib
 import hashlib
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -209,12 +210,26 @@ def artifacts() -> dict[str, int]:
     return out
 
 
+def ignored_dependencies() -> list[str] | None:
+    """pyproject.toml's `testmon_ignore_dependencies`, which testmon leaves out of the packages it records (as a list,
+    or a line of names as pytest reads an `args` option); None where none is set, which is testmon's own default."""
+    try:
+        names = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]["ini_options"][
+            "testmon_ignore_dependencies"
+        ]
+    except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError):
+        return None
+    return shlex.split(names) if isinstance(names, str) else [str(n) for n in names] or None
+
+
 def local_environment() -> tuple[str, str]:
-    """The (packages, python) strings testmon would record here: its own functions, so the format matches."""
+    """The (packages, python) strings testmon would record here: its own functions, so the format matches, and the
+    packages it ignores here, since the recorded data left those out too."""
     from testmon.common import drop_patch_version, get_system_packages
 
     v = sys.version_info
-    return drop_patch_version(get_system_packages()), f"{v.major}.{v.minor}.{v.micro}"
+    packages = drop_patch_version(get_system_packages(ignore=ignored_dependencies()))
+    return packages, f"{v.major}.{v.minor}.{v.micro}"
 
 
 def check_environment(db: Path) -> None:
