@@ -12,6 +12,9 @@ update, and every difference from it is the update's. This does three jobs with 
   back too (#182): no template renders it any more, so what is there is a compiled project's own instructions.
 - **Skip a seed nothing reads.** A .github/check-paths.yml the update adds is removed again when HEAD keeps its own
   ci.yml and HEAD's mise.toml has no `ci:parts` task, the only reader of the file (#303).
+- **Merge the cloud environment's hosts.** The project's `.claude/claude-cloud-environment.json` keeps its own hosts,
+  `network.access` and every other key; the template's `allowed_hosts` are added to them, where the merge would drop
+  the project's entries or stop on a conflict (#312). A host the template drops later stays in the project's list.
 - **Check the merged TOML.** Each TOML file the merge modified must parse (a file the update adds is the template's
   render). A key set twice in one table, or a table
   declared twice, stops the update even where the two lines are the same, naming the file, the table and each key: the
@@ -221,6 +224,43 @@ def drop_unread_check_paths() -> bool:
     return True
 
 
+# ---- claude-cloud-environment.json -------------------------------------------------------------------------------
+
+CLOUD_ENVIRONMENT = Path(".claude/claude-cloud-environment.json")
+TEMPLATE_CLOUD_ENVIRONMENT = "templates/_base/_claude_cloud_environment.json"
+
+
+def hosts_of(document: Any) -> list[str]:
+    network = document.get("network") if isinstance(document, dict) else None
+    hosts = network.get("allowed_hosts") if isinstance(network, dict) else None
+    return [host for host in hosts if isinstance(host, str)] if isinstance(hosts, list) else []
+
+
+def merge_cloud_environment(root: Path) -> bool:
+    """Put HEAD's `.claude/claude-cloud-environment.json` back with the template's allowed_hosts added to its own
+    (#312); whether the file changed. Left alone where HEAD doesn't track it, the update removed it, or either side
+    isn't a JSON object: the merge's own result stands there."""
+    own = at_head(str(CLOUD_ENVIRONMENT))
+    if own is None or not CLOUD_ENVIRONMENT.is_file():
+        return False
+    try:
+        project, template = json.loads(own), json.loads((root / TEMPLATE_CLOUD_ENVIRONMENT).read_text())
+    except (json.JSONDecodeError, OSError):
+        return False
+    if not isinstance(project, dict) or not isinstance(template, dict):
+        return False
+    network = project.setdefault("network", {})
+    if not isinstance(network, dict):
+        return False
+    have = hosts_of(project)
+    network["allowed_hosts"] = [*have, *(host for host in dict.fromkeys(hosts_of(template)) if host not in have)]
+    text = json.dumps(project, indent=2) + "\n"
+    if CLOUD_ENVIRONMENT.read_text() == text:
+        return False
+    CLOUD_ENVIRONMENT.write_text(text)
+    return True
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
@@ -229,6 +269,8 @@ def main(argv: list[str]) -> int:
         print(f"  → kept {', '.join(kept)}, which the project committed: copier deletes a file the new render lacks")
     if drop_unread_check_paths():
         print(f"  → skipped {CHECK_PATHS}: mise.toml has no ci:parts task, so the project's own CI never reads it")
+    if merge_cloud_environment(Path(argv[1])):
+        print(f"  → merged the template's allowed_hosts into {CLOUD_ENVIRONMENT}, keeping the project's hosts and settings")
     if problems := check_toml():
         for problem in problems:
             print(f"_post_merge.py: {problem}", file=sys.stderr)
