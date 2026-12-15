@@ -1614,7 +1614,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                             if "run" in step and job_name != "loop-check":  # loop-check only reads the results of the jobs it needs
                                 # The exceptions: the pack's own scripts, which the loop's narrowed and nightly steps call,
                                 # and CI's optional ci:narrowed hook, which runs the task only when the project has one.
-                                self.assertRegex(step["run"], r"^(mise run \S+|uv run \.agents/skills/(gatekeeper/scripts/\S+|engineering-loop/scripts/nightly)\.py [^\n]+|if mise tasks ls --no-header \| grep -q '\^ci:narrowed '; then mise run ci:narrowed; else [^\n]+; fi\n)$", f"{workflow.name} {job_name}")
+                                self.assertRegex(step["run"], r"^(mise run \S+|uv run \.agents/skills/(gatekeeper/scripts/\S+|engineering-loop/scripts/nightly)\.py [^\n]+|if grep -q '\^ci:narrowed ' < <\(mise tasks ls --no-header\); then mise run ci:narrowed; else [^\n]+; fi\n)$", f"{workflow.name} {job_name}")
 
                 # The ruleset's names: CI's aggregate and lint as GitHub names a called job's check (`<caller job> / <job>`),
                 # the loop's own check and the status the approvals step posts.

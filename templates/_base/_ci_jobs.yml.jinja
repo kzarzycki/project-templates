@@ -31,7 +31,7 @@
         env:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: |
-          if mise tasks ls --no-header | grep -q '^ci:narrowed '; then mise run ci:narrowed; else echo "narrowed=false" >> "$GITHUB_OUTPUT"; fi
+          if grep -q '^ci:narrowed ' < <(mise tasks ls --no-header); then mise run ci:narrowed; else echo "narrowed=false" >> "$GITHUB_OUTPUT"; fi
       - id: parts
         if: {% raw %}${{ steps.mode.outputs.narrowed != 'true' }}{% endraw %}
         env:
