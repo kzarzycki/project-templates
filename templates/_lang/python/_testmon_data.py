@@ -285,7 +285,7 @@ def pytest(flag: str, targets: list[str], opts: tuple[str, ...] | list[str] = ()
     return subprocess.run([sys.executable, "-m", "pytest", *targets, *opts, flag]).returncode
 
 
-def test(targets: list[str], opts: tuple[str, ...] | list[str] = ()) -> int:
+def test(targets: list[str], opts: tuple[str, ...] | list[str]) -> int:
     """Restore the data, run pytest (the given targets, or the project's selection) with the mode flag.
 
     Exit 3 means testmon could not read its data: only the live database files go, and the whole tier runs again.
