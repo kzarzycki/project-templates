@@ -16,8 +16,13 @@ description = "Runs every test but the Docker, live and cloud tiers: the fast ti
 # ponytail: the template has one tier, so this is test:fast's selection; add `-m` here once a tier is marked.
 run = "uv run pytest"
 
+[tasks."test:changed:before"]
+description = "Runs before test:changed; empty here. A project redefines it in its own mise.local.toml (or conf.d file) with `depends`, e.g. a build task, so that file stays its own."
+run = "true"
+
 [tasks."test:changed"]
-description = "Runs only the tests the change affects (pytest-testmon), from the default branch's recorded data; without data it runs them all."
+description = "Runs only the tests the change affects (pytest-testmon), from the default branch's recorded data; without data it runs them all. TESTMON_PYTEST_OPTS under [env] adds pytest options, e.g. -n auto --dist loadgroup."
+depends = ["test:changed:before"]
 run = "uv run python scripts/testmon_data.py run" # restores the data (exits non-zero only in CI, when GitHub refuses the download), runs pytest with the mode flag, retries a failed database read and stamps a whole-tier pass
 
 [tasks."testmon:key"]

@@ -31,7 +31,8 @@ elif path.endswith("/events"):
 else:
     sys.exit(1)
 """
-GUARD = ".claude/hooks/engineering-hooks/hooks/hold_guard.py"
+GUARD = ".agents/skills/gatekeeper/scripts/hold_guard.py"
+CLAUDE_GUARD = ".claude/skills/gatekeeper/scripts/hold_guard.py"
 
 
 class Project:
@@ -123,9 +124,9 @@ class YamlLayoutE2ETest(unittest.TestCase):
     def test_the_push_hooks_refuse_a_held_branch_and_fail_naming_agent_sync_when_a_guard_is_missing(self) -> None:
         project = self.project
         project.mise("exec", "--", "pre-commit", "install", "-t", "pre-push")
-        # origin is a GitHub repository to the guards, while the push itself goes to the bare repository
+        # origin is a GitHub repository to the guards, while git redirects both fetch and push to the bare mirror
         project.run("git", "remote", "set-url", "origin", "https://github.com/acme/demo.git")
-        project.run("git", "config", f"url.{project.origin}.pushInsteadOf", "https://github.com/acme/demo.git")
+        project.run("git", "config", f"url.{project.origin}.insteadOf", "https://github.com/acme/demo.git")
         path = f"{project.scratch / 'bin'}{os.pathsep}{os.environ['PATH']}"
         skip = "test:changed,check:secrets"  # the push's other hooks, which this doesn't test
         try:
@@ -135,8 +136,10 @@ class YamlLayoutE2ETest(unittest.TestCase):
             self.assertNotEqual(0, held.returncode, held.stdout + held.stderr)
             self.assertIn("hold_guard: refused, #7 is held", held.stdout + held.stderr)
 
-            # the pack not vendored (the guard missing from the commit): the hook fails and names the fix
-            project.run("git", "rm", "-q", GUARD)
+            # the pack not vendored (both guard paths missing from the commit): the hook fails and names the fix
+            for guard_path in (GUARD, CLAUDE_GUARD):
+                if (project.path / guard_path).exists():
+                    project.run("git", "rm", "-q", guard_path)
             project.run("git", "commit", "-q", "--no-verify", "-m", "chore: drop the guard")
             missing = project.run("git", "push", "origin", "held", check=False, PATH=path, SKIP=skip)
             self.assertNotEqual(0, missing.returncode, missing.stdout + missing.stderr)

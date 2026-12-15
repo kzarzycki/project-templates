@@ -46,9 +46,10 @@
 #                           the project's pin. An adopted repo's `-dev` or `-next` pin moves the line at its next update.
 set -euo pipefail
 
-# The oldest engineering pack release the rendered files work with: the first to read .gatekeeper.yml and
-# .agents/loop.yml (kzarzycki/agent-skills#4036). The template's one statement of it; README.md names it too.
-FLOOR=engineering-v0.37.45-dev
+# The oldest engineering pack release the rendered files work with: ships gatekeeper's stdlib pre-push guards
+# (.agents/skills/gatekeeper/scripts/{push_merge_guard,hold_guard}.py) and gatekeeper-hooks (kzarzycki/agent-skills#4238).
+# The template's one statement of it; README.md names it too.
+FLOOR=engineering-v0.37.68-dev
 
 mode="${1:?first|floor|preset|strip|restore}"
 
@@ -126,7 +127,7 @@ case "$mode" in
       function indent(line) { match(line, /^ */); return RLENGTH }
       function say(text) { print "  → apm.yml" text }
       # Judge pin p against bound (a release tag): sets new_ref[p] below it, else notes why it stays.
-      function judge(p, bound, why,   ref, locked, key, desc, target) {
+      function judge(p, bound, why,   ref, locked, key, desc, target, pkg, src) {
         ref = pin_ref[p]; locked = (pin_src[p] in lock) ? lock[pin_src[p]] : ""
         desc = ref == "" ? "<no ref>" : ref
         if (ref != "" && release_key(ref) != "") { key = release_key(ref); exact[p] = 1 }
@@ -142,9 +143,18 @@ case "$mode" in
           left[p] = "'"'"'s " pin_src[p] " pin " desc " is no release and no ^ or ~ range (a branch or a commit?): left as it is; this template'"'"'s files need " floor " or newer"; return
         }
         if (key >= release_key(bound)) return
-        target = bound; sub(/^.*-v/, "", target); target = pin_pkg[p] "-v" target
+        pkg = pin_pkg[p]; src = pin_src[p]
+        if (pkg == "engineering-hooks" && release_key(bound) >= release_key("engineering-v0.37.68-dev")) {
+          pkg = "gatekeeper-hooks"; src = repo "/gatekeeper-hooks"
+          new_src[p] = src
+        }
+        target = bound; sub(/^.*-v/, "", target); target = pkg "-v" target
         new_ref[p] = target; exact[p] = 1
-        raised[p] = "'"'"'s " pin_src[p] " pin " desc " is below " bound ", " why ": raised to " target "; run mise run agent:sync and commit its output"
+        if (p in new_src) {
+          raised[p] = "'"'"'s " pin_src[p] " pin " desc " is below " bound ", " why ": renamed to " src " and raised to " target "; run mise run agent:sync and commit its output"
+        } else {
+          raised[p] = "'"'"'s " pin_src[p] " pin " desc " is below " bound ", " why ": raised to " target "; run mise run agent:sync and commit its output"
+        }
       }
       NR == FNR {
         line[FNR] = $0; lines = FNR
@@ -194,18 +204,31 @@ case "$mode" in
         for (p = 1; p <= pins; p++) if (pin_pkg[p] != "engineering") judge(p, target, why)
         # In file order: one line per raise or ref left as it is.
         for (n = 1; n <= lines; n++) for (p = 1; p <= pins; p++) if (pin_line[p] == n) {
-          if (p in raised) { say(raised[p]); changed = 1; at[n] = p }
+          if (p in raised) {
+            say(raised[p]); changed = 1; at[n] = p
+            if ((p in new_src) && !bare[p]) rename_src[item_line[pin_item[p]]] = p
+          }
           else if (p in left) say(left[p])
         }
         if (conflict) say(" has merge conflict markers: each side'"'"'s pins were judged on their own; resolve the conflict, then run mise run agent:sync and commit its output")
         if (!changed) exit
       }
       {
+        if (FNR in rename_src) {
+          p = rename_src[FNR]; out = $0
+          sub(pin_src[p], new_src[p], out)
+          print out > (FILENAME ".new"); next
+        }
         if (!(FNR in at)) { print > (FILENAME ".new"); next }
         p = at[FNR]; pad = sprintf("%" item_indent[pin_item[p]] "s", "")
+        src = (p in new_src) ? new_src[p] : pin_src[p]
         if (!bare[p]) { comment = ""; if (match($0, /[ \t]+#.*$/)) comment = substr($0, RSTART); match($0, /^ */); print substr($0, 1, RLENGTH) "ref: " new_ref[p] comment > (FILENAME ".new") }
-        else if (item_form[pin_item[p]] == "git") { print > (FILENAME ".new"); print pad "  ref: " new_ref[p] > (FILENAME ".new") }
-        else { print pad "- git: " pin_src[p] item_comment[pin_item[p]] > (FILENAME ".new"); print pad "  ref: " new_ref[p] > (FILENAME ".new") }
+        else if (item_form[pin_item[p]] == "git") {
+          out = $0
+          if (p in new_src) sub(pin_src[p], src, out)
+          print out > (FILENAME ".new"); print pad "  ref: " new_ref[p] > (FILENAME ".new")
+        }
+        else { print pad "- git: " src item_comment[pin_item[p]] > (FILENAME ".new"); print pad "  ref: " new_ref[p] > (FILENAME ".new") }
       }
       END { if (changed) close(FILENAME ".new") }
     ' apm.yml apm.yml || true
