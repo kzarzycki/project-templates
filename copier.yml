@@ -222,6 +222,7 @@ _skip_if_exists:
   - "{% if loop %}/.agents/loop.yml{% endif %}"
   - "{% if loop %}/.agents/loop.md{% endif %}"
   - "{% if loop %}/docs/coding-standards.md{% endif %}"
+  - ".agents/scripts/cloud-setup.sh"  # the repo's own cloud setup (#295): scaffolded on copy, never rewritten by an update
   - ".github/PULL_REQUEST_TEMPLATE.md"  # a repo's own template wins, on copy and update (#176, #184)
 
 # Projects generated before the template stopped setting the pack's version keep their ref across the

@@ -23,6 +23,8 @@ SEEDS = {
     ".agents/loop.yml": (f"{LOOP}/loop.yml.jinja", None),
     ".agents/loop.md": (f"{LOOP}/loop.md.jinja", "# Our loop\n\nOur own text.\n"),
     "docs/coding-standards.md": (f"{LOOP}/coding-standards.md.jinja", "# Our standards\n"),
+    # the repo's own cloud setup script (#295), a shared partial the leaf includes
+    ".agents/scripts/cloud-setup.sh": ("templates/_base/_claude_cloud_setup.sh", None),
     # #184's seeds in the leaf the flow renders. A leaf file that is one include line has no newline to change, so the
     # row names the shared partial it includes.
     "README.md": (f"{LEAF}/README.md.jinja", OWN["README.md"]),
