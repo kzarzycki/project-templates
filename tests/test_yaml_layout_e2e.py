@@ -152,6 +152,51 @@ class YamlLayoutE2ETest(unittest.TestCase):
             project.run("git", "switch", "-q", "main")
             project.run("git", "branch", "-q", "-D", "held")
 
+    def test_test_changed_restores_testmon_data_names_what_runs_and_fails_a_refused_download_in_ci(self) -> None:
+        """The generated project's `mise run test:changed` through mise and a real pytest-testmon (#294)."""
+        project = self.project
+        stub = project.scratch / "bin/gh-testmon"
+        stub.write_text(
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "if os.environ.get('STUB_REFUSE'):\n    sys.exit('gh: HTTP 403: Resource not accessible by integration')\n"
+            "print(json.dumps({'artifacts': []}))\n"
+        )
+        stub.chmod(0o755)
+        project.run("uv", "sync", "-q")
+        tests = project.path / "tests"
+        source = next((project.path / "src").glob("*/__init__.py"))
+        for leftover in project.path.glob(".testmondata*"):  # the setup's own pre-push run left some
+            leftover.unlink()
+        try:
+            first = project.mise("run", "test:changed", check=False, TESTMON_GH=str(stub))
+            output = first.stdout + first.stderr
+            self.assertEqual(0, first.returncode, output)
+            self.assertIn("no artifact for dependency key", output)  # restore says only that
+            self.assertIn("the data has no known base: running the whole tier", output)
+            self.assertIn("passed", output)
+            head = project.run("git", "rev-parse", "HEAD").stdout.strip()
+            self.assertEqual(head, (project.path / ".testmondata.rev").read_text().strip())  # a whole-tier pass dated it
+
+            source.write_text(source.read_text() + "\n# a change testmon can trace\n")
+            second = project.mise("run", "test:changed", check=False, TESTMON_GH=str(stub))
+            output = second.stdout + second.stderr
+            self.assertEqual(0, second.returncode, output)
+            self.assertIn("using the .testmondata already here", output)
+            self.assertIn("selecting the tests the change affects", output)
+            self.assertTrue(tests.is_dir())
+
+            for leftover in project.path.glob(".testmondata*"):
+                leftover.unlink()
+            refused = project.mise("run", "test:changed", check=False, TESTMON_GH=str(stub), STUB_REFUSE="1", GITHUB_ACTIONS="true")
+            output = refused.stdout + refused.stderr
+            self.assertNotEqual(0, refused.returncode, output)
+            self.assertIn("the token needs `actions: read`", output)
+            self.assertNotIn("passed", output)  # it failed before the tests
+        finally:
+            project.run("git", "checkout", "--", ".")
+            for leftover in project.path.glob(".testmondata*"):
+                leftover.unlink()
+
     def test_a_project_without_ci_has_no_loop_ci_and_merges_on_its_local_ci_record(self) -> None:
         project = Project(include_ci=False)
         self.addCleanup(project.cleanup)

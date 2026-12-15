@@ -17,8 +17,21 @@ description = "Runs every test but the Docker, live and cloud tiers: the fast ti
 run = "uv run pytest"
 
 [tasks."test:changed"]
-description = "Runs only the tests whose code changed since the last run (pytest-testmon); its first run runs them all."
-run = "uv run pytest --testmon"
+description = "Runs only the tests the change affects (pytest-testmon), from the default branch's recorded data; without data it runs them all."
+run = '''
+uv run python scripts/testmon_data.py restore || exit $? # exits non-zero only in CI, when GitHub refuses the download
+sel=$(uv run python scripts/testmon_data.py mode)
+uv run pytest $sel && rc=0 || rc=$?
+# exit 3: testmon could not read its data; drop it and record the whole tier again
+if [ "$rc" = 3 ]; then
+  rm -f .testmondata*
+  sel=--testmon-noselect
+  uv run pytest $sel && rc=0 || rc=$?
+fi
+# a whole-tier pass records every test, so the data is as current as this commit
+if [ "$rc" = 0 ] && [ "$sel" = --testmon-noselect ]; then uv run python scripts/testmon_data.py stamp; fi
+exit $rc
+'''
 
 [tasks."check:unit"]
 description = "Runs test:unit in a host gate slot (gate-slot) with coverage, then fails on any changed line not covered (diff-cover)."

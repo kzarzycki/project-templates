@@ -180,6 +180,72 @@ class NarrowedCiTest(unittest.TestCase):
         self.assertIn("merge_group", loop_ci[True])
         self.assertEqual("mise run ci:narrowed", next(s for s in loop_ci["jobs"]["narrowed"]["steps"] if s.get("id") == "mode")["run"])
 
+    RESTORES = ("testmon_data.py restore", "mise run test:changed", "affected-tests")  # what needs `actions: read`
+
+    def restoring_jobs_without_actions_read(self, jobs: dict) -> list[str]:
+        """Jobs with a step that calls the restore (directly, through test:changed or the pack's affected-tests
+        selection) and no `actions: read`: the download then fails with a 403 in CI."""
+        return [
+            name for name, job in jobs.items()
+            if any(call in step.get("run", "") for step in job.get("steps", []) for call in self.RESTORES)
+            and job.get("permissions", {}).get("actions") != "read"
+        ]
+
+    def test_every_job_that_restores_testmon_data_has_actions_read(self) -> None:
+        for merge_queue in (False, True):
+            with self.subTest(merge_queue=merge_queue):
+                loop_ci, text = loop_workflow("software/python", merge_queue=merge_queue)
+                jobs = loop_ci["jobs"]
+                self.assertEqual([], self.restoring_jobs_without_actions_read(jobs))
+                self.assertEqual("read", jobs["affected"]["permissions"]["actions"])
+                self.assertRegex(text, r"actions: read # to list and download")  # with its reason
+                self.assertNotIn("actions", loop_ci["permissions"])  # per job, never the workflow
+                # the check bites: without the line it names the job
+                without = yaml.safe_load(text.replace("      actions: read # to list and download the default branch's testmon data (scripts/testmon_data.py restore)\n", ""))
+                self.assertEqual(["affected"], self.restoring_jobs_without_actions_read(without["jobs"]))
+
+    def test_the_push_to_the_default_branch_records_the_whole_fast_tier_and_uploads_it(self) -> None:
+        for merge_queue in (False, True):
+            with self.subTest(merge_queue=merge_queue):
+                job = loop_workflow("software/python", merge_queue=merge_queue)[0]["jobs"]["testmon-data"]
+                self.assertIn("github.event_name == 'push'", job["if"])
+                self.assertEqual({"contents": "read"}, job["permissions"])
+                runs = [step.get("run", "") for step in job["steps"]]
+                self.assertIn("mise run test:fast -- --testmon-noselect", runs)
+                self.assertFalse(any("--cov" in run for run in runs))
+                upload = job["steps"][-1]
+                self.assertEqual("${{ always() }}", upload["if"])
+                self.assertRegex(upload["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
+                self.assertEqual("testmon-${{ steps.key.outputs.key }}-${{ github.sha }}", upload["with"]["name"])
+                self.assertEqual(".testmondata", upload["with"]["path"])
+                self.assertIs(True, upload["with"]["include-hidden-files"])
+                self.assertEqual(7, upload["with"]["retention-days"])
+                self.assertIn("python scripts/testmon_data.py key", "\n".join(runs))
+
+    def test_only_python_projects_record_and_restore_testmon_data(self) -> None:
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                python = project_type == "software/python" or answers.get("language") == "python"
+                project = render(project_type, **answers)
+                self.assertEqual(python, "testmon-data" in loop_workflow(project_type, **answers)[0]["jobs"])
+                self.assertEqual(python, (project / "scripts/testmon_data.py").is_file())
+                if python:
+                    run = task(project, "test:changed")
+                    self.assertLess(run.index("testmon_data.py restore"), run.index("pytest"))
+                    self.assertIn("testmon_data.py mode", run)
+                    self.assertIn("testmon_data.py stamp", run)
+                    self.assertIn(".testmondata*", (project / ".gitignore").read_text())
+
+    def test_the_cloud_environment_allows_github_artifact_storage_and_nothing_broader(self) -> None:
+        rendered = (render("software/python") / ".claude/claude-cloud-environment.json").read_text()
+        hosts = json.loads(rendered)["network"]["allowed_hosts"]
+        self.assertIn("mise.run", hosts)
+        storage = [h for h in hosts if h != "mise.run"]
+        self.assertTrue(storage)
+        for host in storage:
+            self.assertRegex(host, r"^productionresultssa\d+\.blob\.core\.windows\.net$")  # no wildcard
+        self.assertLess(len(rendered.encode()), 9986)
+
     def narrowed(self, event: str, base: str | None, head: str | None, pack: bool = True,
                  env: dict[str, str] | None = None) -> str:
         """`ci:narrowed`'s answer in a repository whose HEAD^1 holds .gatekeeper.yml `base` and whose HEAD holds `head`."""

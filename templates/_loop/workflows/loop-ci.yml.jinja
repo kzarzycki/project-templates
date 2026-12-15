@@ -54,6 +54,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read # to list and download the default branch's testmon data (scripts/testmon_data.py restore)
     env:
       UV_LOCKED: "1" # a uv sync fails on a stale uv.lock instead of rewriting it
     steps:
@@ -74,7 +75,37 @@ jobs:
           BEFORE: {% raw %}${{ github.event.before }}{% endraw %}
         run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base "$BEFORE"
 
-  # The nightly: the full check on the default branch, since a PR or a push may run only the tests it affects.
+{% if project_type == 'software/python' or (project_type == 'ai/mcp' and (language | default('')) == 'python') %}  # The data the narrowed gates select by: a push to the default branch records the whole fast tier once with testmon
+  # (no coverage: it slows the run and testmon's data needs none) and keeps the file for a week. scripts/testmon_data.py
+  # restore finds it by the dependency key and the commit.
+  testmon-data:
+    if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}github.event_name == 'push' }}{% endraw %}
+    runs-on: {{ part_runner | default('ubuntu-latest') }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      UV_LOCKED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      - run: mise run setup:dev
+      - id: key
+        run: echo "key=$(uv run python scripts/testmon_data.py key)" >> "$GITHUB_OUTPUT"
+      - run: mise run test:fast -- --testmon-noselect
+      - if: {% raw %}${{ always() }}{% endraw %}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: {% raw %}testmon-${{ steps.key.outputs.key }}-${{ github.sha }}{% endraw %}
+          path: .testmondata
+          include-hidden-files: true # a dot file is skipped otherwise
+          retention-days: 7
+          if-no-files-found: ignore
+
+{% endif %}  # The nightly: the full check on the default branch, since a PR or a push may run only the tests it affects.
   nightly:
     if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}github.event_name == 'schedule' }}{% endraw %}
     runs-on: {{ part_runner | default('ubuntu-latest') }}

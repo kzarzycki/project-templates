@@ -1,0 +1,236 @@
+"""Restores pytest-testmon data for `mise run test:changed` from the full run on the default branch.
+
+    python scripts/testmon_data.py restore    # prints what it did; exits 0, but 1 in CI when GitHub refuses the download
+    python scripts/testmon_data.py mode       # prints the pytest flag: --testmon-forceselect, or --testmon-noselect
+    python scripts/testmon_data.py stamp      # dates the data to HEAD, after a whole-tier run that passed
+    python scripts/testmon_data.py key        # prints the artifact name's dependency key
+
+A fresh worktree or cloud VM has no `.testmondata`, so testmon selects every test. The push run on the default
+branch (loop-ci.yml) uploads that file as the artifact `testmon-<key>-<sha>`, `<key>` being a hash of the locked
+dependency set and .python-version. `restore` walks the first-parent history from the merge base with
+origin/<default branch>, downloads the nearest commit's artifact whose key matches. Testmon compares installed
+packages and the Python micro version with the data's, and reruns every test when they differ, as they do between
+Linux CI and a Mac: `restore` says so and drops the data, so that host runs the whole tier. Anything that goes wrong
+(no `gh`, no artifact, a failed download, another environment) leaves no `.testmondata`, and testmon then runs the
+whole tier, never a run of no test. Existing data is kept. A refused download (HTTP 401 or 403: the job's token
+lacks `actions: read`) is a config bug: with GITHUB_ACTIONS set `restore` exits 1 with the reason; any other
+fall-back in CI is also a `::warning::` and a step-summary line.
+
+testmon traces Python imports only, so a change to a file a test reads without importing it (a Dockerfile, a data
+file, a fixture script) selects no test and passes. `mode` says `--testmon-noselect` (the whole tier) when the
+change since the data's commit touches such a path.
+"""
+
+import hashlib
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+# ponytail: DEPTH and PAGES are ceilings. A merge base more than DEPTH first-parent commits behind the default
+# branch, or a matching artifact beyond the newest PAGES*100 (other artifacts fill them), finds none and runs the
+# whole tier, which is safe; raise them, or filter the list by name server-side, when that happens often.
+DEPTH = 60  # commits walked from the merge base; the artifacts' retention is shorter
+PAGES = 3  # of 100 artifacts each, newest first
+GH = os.environ.get("TESTMON_GH", "gh")  # a test offers a stand-in
+REV_FILE = ".testmondata.rev"  # the commit the restored data was recorded on
+# Directories whose non-.py files tests do not read (docs, CI and agent config): a change there selects nothing,
+# and the nightly's full run covers the few tests that read them. ponytail: add a directory here to widen the net.
+NOT_READ = ("docs/", "acceptance/", ".github/", ".claude/", ".agents/", ".apm/")
+
+
+def lock_key() -> str:
+    """Hash of the locked dependency set (name and version of each package) and .python-version.
+
+    The project's own entry (source `.`, editable or virtual) is left out: a release bump changes only that
+    line of uv.lock, and the data of the commit before it is still the right data, so the key must not move.
+    """
+    packages = sorted(
+        f"{p['name']}=={p.get('version', '')}"
+        for p in tomllib.loads(Path("uv.lock").read_text()).get("package", [])
+        if p.get("source", {}).get("editable") != "." and p.get("source", {}).get("virtual") != "."
+    )
+    python = Path(".python-version")
+    h = hashlib.sha256("\n".join(packages).encode())
+    h.update(b"\0" + (python.read_bytes() if python.exists() else b""))
+    return h.hexdigest()[:12]
+
+
+def run(*cmd: str) -> str:
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+
+
+def default_branch_ref() -> str:
+    """`origin/<the default branch>`: origin's HEAD when the clone knows it, else origin/main."""
+    try:
+        return run("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
+    except subprocess.CalledProcessError:
+        return "origin/main"
+
+
+def history() -> list[str]:
+    try:
+        base = run("git", "merge-base", "HEAD", default_branch_ref()).strip()
+    except subprocess.CalledProcessError:
+        base = "HEAD"
+    return run("git", "rev-list", "--first-parent", f"-n{DEPTH}", base).split()
+
+
+def unseen() -> list[str]:
+    """Changed paths testmon cannot trace: a non-Python file, or a fixture script a test runs, outside NOT_READ."""
+    # The revision to compare with: TESTMON_BASE (a check that must see only its own edit), else the commit the
+    # restored data was recorded on (the default branch may have moved a data file since: the merge base would not
+    # show it), else the merge base with the default branch.
+    rev = Path(REV_FILE)
+    try:
+        base = (
+            os.environ.get("TESTMON_BASE")
+            or (rev.read_text().strip() if rev.exists() else "")
+            or run("git", "merge-base", "HEAD", default_branch_ref()).strip()
+        )
+        changed = run("git", "diff", "--name-only", "--no-renames", base).split()
+    except subprocess.CalledProcessError:
+        # no base to compare with: data recorded on this checkout has none; a restored recording whose commit
+        # this clone lacks cannot say what changed since
+        return [f"(no diff against {REV_FILE})"] if rev.exists() else []
+    changed += run("git", "ls-files", "--others", "--exclude-standard").split()
+    return [
+        f
+        for f in changed
+        if not f.startswith(NOT_READ)
+        and (not f.endswith(".py") or "/fixtures/" in f or f.endswith("conftest.py"))
+    ]
+
+
+def mode() -> str:
+    """The whole tier when testmon cannot see what changed, which includes data of an unknown base (no revision file)."""
+    rev = Path(REV_FILE)
+    if not os.environ.get("TESTMON_BASE") and not (rev.exists() and rev.read_text().strip()):
+        print("testmon: the data has no known base: running the whole tier", file=sys.stderr)
+        return "--testmon-noselect"
+    if paths := unseen():
+        print(f"testmon: cannot see {', '.join(paths[:5])}: running the whole tier", file=sys.stderr)
+        return "--testmon-noselect"
+    print("testmon: selecting the tests the change affects", file=sys.stderr)
+    return "--testmon-forceselect"
+
+
+def stamp() -> str:
+    """After a whole-tier run that passed: the data records every test, so it is as current as this commit."""
+    Path(REV_FILE).write_text(run("git", "rev-parse", "HEAD").strip() + "\n")
+    return "testmon: data dated to this commit"
+
+
+def artifacts() -> dict[str, int]:
+    """name -> workflow run id of every live `testmon-` artifact, newest first."""
+    out: dict[str, int] = {}
+    for page in range(1, PAGES + 1):
+        data = json.loads(
+            run(
+                GH, "api", "-X", "GET", "repos/{owner}/{repo}/actions/artifacts",
+                "-f", "per_page=100", "-f", f"page={page}",
+            )
+        )["artifacts"]
+        for a in data:
+            if a["name"].startswith("testmon-") and not a["expired"]:
+                out.setdefault(a["name"], a["workflow_run"]["id"])
+        if len(data) < 100:
+            break
+    return out
+
+
+def local_environment() -> tuple[str, str]:
+    """The (packages, python) strings testmon would record here: its own functions, so the format matches."""
+    from testmon.common import drop_patch_version, get_system_packages
+
+    v = sys.version_info
+    return drop_patch_version(get_system_packages()), f"{v.major}.{v.minor}.{v.micro}"
+
+
+def check_environment(db: Path) -> None:
+    packages, python = local_environment()
+    con = sqlite3.connect(db)
+    try:
+        row = con.execute("SELECT system_packages, python_version FROM environment").fetchone()
+    finally:
+        con.close()
+    if row != (packages, python):
+        raise RuntimeError(
+            "the data was recorded in another environment, which testmon reruns every test for"
+        )
+
+
+DENIED = ("HTTP 401", "HTTP 403", "Resource not accessible by integration")
+
+
+def whole_tier(why: str) -> str:
+    """The message of a fall-back to the whole tier. In CI it is also an annotation and a step-summary line, so a
+    run that spent its time on the whole tier says why on the run page."""
+    msg = f"testmon: {why}; running the whole tier"
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::warning::{msg}")
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a") as f:
+                f.write(f"{msg}\n")
+    return msg
+
+
+def restore() -> str:
+    if Path(".testmondata").exists():
+        return "testmon: using the .testmondata already here"
+    try:
+        key = lock_key()
+        found = artifacts()
+        name = next((n for sha in history() if (n := f"testmon-{key}-{sha}") in found), None)
+        if name is None:
+            return whole_tier(f"no artifact for dependency key {key} near the merge base")
+        with tempfile.TemporaryDirectory() as tmp:
+            run(GH, "run", "download", str(found[name]), "-n", name, "-D", tmp)
+            files = list(Path(tmp).glob(".testmondata*"))
+            if not any(f.name == ".testmondata" for f in files):
+                raise RuntimeError("the artifact holds no .testmondata")
+            check_environment(Path(tmp, ".testmondata"))
+            for f in files:
+                f.replace(f.name)
+            Path(REV_FILE).write_text(name.rsplit("-", 1)[1] + "\n")
+        return f"testmon: restored {name}"
+    except (
+        OSError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+        sqlite3.Error,
+        ImportError,
+        KeyError,
+        ValueError,
+    ) as e:
+        for f in Path().glob(".testmondata*"):
+            f.unlink()
+        detail = (getattr(e, "stderr", "") or "").strip().splitlines()[-1:] or [repr(e)]
+        if any(d in detail[0] for d in DENIED):
+            # a config bug (the token lacks `actions: read`), not missing data: CI fails at once with the reason
+            # instead of spending the whole tier's time on it; a host or cloud VM falls back and names the scope
+            msg = f"testmon: the download was refused ({detail[0]}): the token needs `actions: read`"
+            if os.environ.get("GITHUB_ACTIONS"):
+                print(f"::error::{msg}")
+                sys.exit(msg)
+            return f"{msg}; running the whole tier"
+        return whole_tier(f"no data restored ({detail[0]})")
+
+
+if __name__ == "__main__":
+    arg = sys.argv[1:]
+    print(
+        lock_key()
+        if arg == ["key"]
+        else mode()
+        if arg == ["mode"]
+        else stamp()
+        if arg == ["stamp"]
+        else restore()
+        if arg == ["restore"]
+        else sys.exit(__doc__)
+    )
