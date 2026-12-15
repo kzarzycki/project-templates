@@ -57,7 +57,7 @@ class SelectTests(unittest.TestCase):
                 self.assertIn("tests.test_compiled_update" if "workflow" not in helper else "tests.test_promote", selected)
         self.assertEqual(sorted(set(ALL) - set(modules(["tests/test_agent_layer_generation.py"]))),
                          ["tests.test_affected_tests", "tests.test_bootstrap_local_source", "tests.test_python_selector",
-                          "tests.test_version_contract"])
+                          "tests.test_testmon_data", "tests.test_version_contract"])
 
     def test_every_import_of_a_test_module_is_followed(self):
         for module in ALL:
