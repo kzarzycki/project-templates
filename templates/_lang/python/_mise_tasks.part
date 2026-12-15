@@ -21,11 +21,11 @@ description = "Runs only the tests the change affects (pytest-testmon), from the
 run = "uv run python scripts/testmon_data.py run" # restores the data (exits non-zero only in CI, when GitHub refuses the download), runs pytest with the mode flag, retries a failed database read and stamps a whole-tier pass
 
 [tasks."testmon:key"]
-description = "Writes the dependency key of the testmon data to $GITHUB_OUTPUT, for the loop-ci testmon-data job's artifact name."
+description = "Writes the dependency key of the testmon data to $GITHUB_OUTPUT, for the CI job that records the data (its artifact name)."
 run = 'echo "key=$(uv run python scripts/testmon_data.py key)" >> "$GITHUB_OUTPUT"'
 
 [tasks."testmon:record"]
-description = "Runs the whole fast tier with testmon and keeps .testmondata, for the loop-ci testmon-data job."
+description = "Runs the whole fast tier with testmon and keeps .testmondata, for the CI job that records the data."
 run = "mise run --skip-tools test:fast -- --testmon-noselect"
 
 [tasks."check:unit"]
