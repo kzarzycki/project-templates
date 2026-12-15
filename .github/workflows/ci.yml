@@ -198,7 +198,7 @@ jobs:
         run: |
           test "$(git rev-list --all --count)" = "1"
           test -z "$(git status -s)"
-          git log -1 --format='%b' | grep -q 'Co-Authored-By: Claude'
+          grep -q 'Co-Authored-By: Claude' < <(git log -1 --format='%b')
           test -f apm.yml
           test -f fnox.toml
           test ! -e .apm

@@ -79,9 +79,11 @@
         stages: [commit-msg]
       # A push runs the changed tests and the branch's secret scan. Slower proofs stay
       # off the push: a push is reversible.
+      # git exports GIT_DIR and GIT_INDEX_FILE to a linked worktree's hooks; a test that runs `git init` in a
+      # temp dir would then act on this repo, so the tests start without them (#25).
       - id: test:changed
         name: test:changed
-        entry: mise run test:changed
+        entry: sh -c 'unset $(git rev-parse --local-env-vars); exec mise run test:changed'
         language: system
         pass_filenames: false
         always_run: true

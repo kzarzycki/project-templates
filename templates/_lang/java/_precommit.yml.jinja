@@ -7,7 +7,7 @@
         pass_filenames: false
       - id: gradle-test
         name: gradle test (pre-push)
-        entry: ./gradlew test
+        entry: sh -c 'unset $(git rev-parse --local-env-vars); exec ./gradlew test'
         language: system
         pass_filenames: false
         stages: [pre-push]

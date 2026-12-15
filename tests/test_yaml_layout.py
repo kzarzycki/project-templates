@@ -6,6 +6,7 @@ with its own loaders, which refuse a key or value they don't know and say `ignor
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -184,6 +185,96 @@ class YamlLayoutTest(unittest.TestCase):
         readme = render().joinpath("README.md").read_text()
         section = readme.split("## Engineering loop\n", 1)[1].split("\n## ", 1)[0]
         self.assertIn("`.gatekeeper.yml`", section)
+
+
+# a project already on the YAML layout whose loop.yml names the old setup script, with a comment that must survive
+SETUP_LOOP_YML = (
+    "# The loop's operational config.\n"
+    "backend: omnigent\n"
+    "cloud:\n"
+    "  # the repo's own setup, run before each cloud session\n"
+    "  setup_script: {quote}{old}{quote}  # kept in sync by hand\n"
+    "  worker: claude-cloud\n"
+)
+
+
+class SetupMoveTest(unittest.TestCase):
+    """#302: `finish` after a move of the cloud setup script repoints loop.yml's machine-read key and names the rest."""
+
+    def finish(self, old: str, loop_yml: str | None, files: dict[str, str] | None = None) -> tuple[Path, str]:
+        """_yaml_layout.py finish in a project whose `old` setup script convert moved, as copier runs it after the merge."""
+        project = Path(tempfile.mkdtemp(prefix="setup-move-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        for name, text in {**(files or {}), **({".agents/loop.yml": loop_yml} if loop_yml is not None else {})}.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        (project / old).parent.mkdir(parents=True, exist_ok=True)
+        (project / old).write_text("#!/bin/bash\necho ours\n")
+        (project / ".agents/scripts").mkdir(parents=True, exist_ok=True)
+        (project / ".agents/scripts/cloud-setup.sh").write_text("#!/bin/bash\necho template\n")  # the merge's render
+        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+        stash = project / ".copier-yaml-layout"
+        stash.mkdir()
+        (stash / "converted.json").write_text(json.dumps({"converted": [old], "carried": [], "tracker": None}))
+        (stash / "cloud-setup.sh").write_text("#!/bin/bash\necho ours\n")
+        done = subprocess.run(
+            ["python3", str(ROOT / "_yaml_layout.py"), "finish", str(ROOT)], cwd=project, capture_output=True, text=True
+        )
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        return project, done.stdout + done.stderr
+
+    def test_setup_script_in_loop_yml_follows_the_moved_script(self) -> None:
+        for old in (".claude/cloud-setup.sh", ".claude/claude-cloud-setup.sh"):
+            for quote in ("", '"', "'"):
+                with self.subTest(old=old, quote=quote):
+                    project, output = self.finish(old, SETUP_LOOP_YML.format(old=old, quote=quote))
+                    self.assertEqual(
+                        SETUP_LOOP_YML.format(old=".agents/scripts/cloud-setup.sh", quote=quote),
+                        (project / ".agents/loop.yml").read_text(),
+                    )
+                    self.assertIn(f".agents/loop.yml: cloud.setup_script {old} → .agents/scripts/cloud-setup.sh", output)
+                    self.assertFalse((project / old).exists())
+                    self.assertNotIn("      .agents/loop.yml:", output)  # not listed as still naming an old path
+
+    def test_setup_script_elsewhere_or_absent_is_left_alone(self) -> None:
+        own = SETUP_LOOP_YML.format(old="scripts/setup.sh", quote="")
+        project, output = self.finish(".claude/cloud-setup.sh", own)
+        self.assertEqual(own, (project / ".agents/loop.yml").read_text())
+        self.assertNotIn("cloud.setup_script", output)
+        project, output = self.finish(".claude/cloud-setup.sh", None)
+        self.assertFalse((project / ".agents/loop.yml").exists())
+
+    def test_setup_script_it_cant_rewrite_alone_is_named_for_the_owner(self) -> None:
+        # a flow mapping: no `setup_script:` line to rewrite, so the file stays and the key is named
+        text = "cloud: {setup_script: .claude/cloud-setup.sh, worker: claude-cloud}\n"
+        project, output = self.finish(".claude/cloud-setup.sh", text)
+        self.assertEqual(text, (project / ".agents/loop.yml").read_text())
+        self.assertIn(
+            ".agents/loop.yml's cloud.setup_script names .claude/cloud-setup.sh, which moved: set it to .agents/scripts/cloud-setup.sh",
+            output,
+        )
+
+    def test_old_setup_refs_in_hooks_prose_and_tests_are_named(self) -> None:
+        refs = {
+            ".claude/hooks/cloud-docker.sh": "#!/bin/bash\nbash .claude/cloud-setup.sh\n",
+            ".apm/hooks/cloud-docker.sh": "#!/bin/bash\nbash .claude/cloud-setup.sh\n",
+            "docs/cloud.md": "Run `.claude/claude-cloud-setup.sh` first.\n",
+            "tests/test_setup.py": "SETUP = '.claude/cloud-setup.sh'\n",
+            "src/unrelated.py": "print('nothing to see')\n",
+        }
+        project, output = self.finish(".claude/cloud-setup.sh", SETUP_LOOP_YML.format(old=".claude/cloud-setup.sh", quote=""), refs)
+        listed = output.split("which the update doesn't rewrite:\n", 1)[1].splitlines()
+        self.assertEqual(
+            [
+                "      .apm/hooks/cloud-docker.sh: .claude/cloud-setup.sh",
+                "      .claude/hooks/cloud-docker.sh: .claude/cloud-setup.sh",
+                "      docs/cloud.md: .claude/claude-cloud-setup.sh",
+                "      tests/test_setup.py: .claude/cloud-setup.sh",
+            ],
+            listed,
+        )
+        self.assertEqual(refs[".claude/hooks/cloud-docker.sh"], (project / ".claude/hooks/cloud-docker.sh").read_text())
 
 
 if __name__ == "__main__":

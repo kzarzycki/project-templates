@@ -286,5 +286,25 @@ class CiConcurrencyTest(unittest.TestCase):
                 evaluate(unsupported, run)
 
 
+class NoPipedEarlyExitGrepTest(unittest.TestCase):
+    """GitHub runs `run:` blocks under `bash -eo pipefail`. `grep -q`, `-m` and `-L` can exit before the producer has
+    written everything, so the producer dies of SIGPIPE and pipefail fails the step on a match (ShellCheck SC2337).
+    Feed grep by process substitution instead: `grep -q pat < <(cmd)`."""
+
+    PIPED = re.compile(
+        r"\|\s*grep\b[^|\n]*?\s(-[A-Za-z]*[qmL][A-Za-z]*|--quiet|--silent|--max-count\b|--files-without-match)")
+    SUFFIXES = {".yml", ".yaml", ".jinja", ".sh"}
+
+    def test_no_workflow_or_template_pipes_into_an_early_exit_grep(self):
+        offenders = []
+        for base in (ROOT / ".github", ROOT / "templates"):
+            for path in sorted(base.rglob("*")):
+                if path.is_file() and self.SUFFIXES & set(path.suffixes):
+                    for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+                        if self.PIPED.search(line):
+                            offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+        self.assertEqual(offenders, [], "use `grep -q pat < <(cmd)`, not `cmd | grep -q pat`")
+
+
 if __name__ == "__main__":
     unittest.main()
