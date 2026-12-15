@@ -113,7 +113,9 @@ def mode() -> str:
         print("testmon: the data has no known base: running the whole tier", file=sys.stderr)
         return "--testmon-noselect"
     if paths := unseen():
-        print(f"testmon: cannot see {', '.join(paths[:5])}: running the whole tier", file=sys.stderr)
+        print(
+            f"testmon: cannot see {', '.join(paths[:5])}: running the whole tier", file=sys.stderr
+        )
         return "--testmon-noselect"
     print("testmon: selecting the tests the change affects", file=sys.stderr)
     return "--testmon-forceselect"
@@ -131,8 +133,15 @@ def artifacts() -> dict[str, int]:
     for page in range(1, PAGES + 1):
         data = json.loads(
             run(
-                GH, "api", "-X", "GET", "repos/{owner}/{repo}/actions/artifacts",
-                "-f", "per_page=100", "-f", f"page={page}",
+                GH,
+                "api",
+                "-X",
+                "GET",
+                "repos/{owner}/{repo}/actions/artifacts",
+                "-f",
+                "per_page=100",
+                "-f",
+                f"page={page}",
             )
         )["artifacts"]
         for a in data:
@@ -213,7 +222,9 @@ def restore() -> str:
         if any(d in detail[0] for d in DENIED):
             # a config bug (the token lacks `actions: read`), not missing data: CI fails at once with the reason
             # instead of spending the whole tier's time on it; a host or cloud VM falls back and names the scope
-            msg = f"testmon: the download was refused ({detail[0]}): the token needs `actions: read`"
+            msg = (
+                f"testmon: the download was refused ({detail[0]}): the token needs `actions: read`"
+            )
             if os.environ.get("GITHUB_ACTIONS"):
                 print(f"::error::{msg}")
                 sys.exit(msg)

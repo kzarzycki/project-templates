@@ -33,6 +33,14 @@ if [ "$rc" = 0 ] && [ "$sel" = --testmon-noselect ]; then uv run python scripts/
 exit $rc
 '''
 
+[tasks."testmon:key"]
+description = "Writes the dependency key of the testmon data to $GITHUB_OUTPUT, for the loop-ci testmon-data job's artifact name."
+run = 'echo "key=$(uv run python scripts/testmon_data.py key)" >> "$GITHUB_OUTPUT"'
+
+[tasks."testmon:record"]
+description = "Runs the whole fast tier with testmon and keeps .testmondata, for the loop-ci testmon-data job."
+run = "mise run --skip-tools test:fast -- --testmon-noselect"
+
 [tasks."check:unit"]
 description = "Runs test:unit in a host gate slot (gate-slot) with coverage, then fails on any changed line not covered (diff-cover)."
 run = '''

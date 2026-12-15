@@ -211,7 +211,7 @@ class NarrowedCiTest(unittest.TestCase):
                 self.assertIn("github.event_name == 'push'", job["if"])
                 self.assertEqual({"contents": "read"}, job["permissions"])
                 runs = [step.get("run", "") for step in job["steps"]]
-                self.assertIn("mise run test:fast -- --testmon-noselect", runs)
+                self.assertIn("mise run testmon:record", runs)
                 self.assertFalse(any("--cov" in run for run in runs))
                 upload = job["steps"][-1]
                 self.assertEqual("${{ always() }}", upload["if"])
@@ -220,7 +220,7 @@ class NarrowedCiTest(unittest.TestCase):
                 self.assertEqual(".testmondata", upload["with"]["path"])
                 self.assertIs(True, upload["with"]["include-hidden-files"])
                 self.assertEqual(7, upload["with"]["retention-days"])
-                self.assertIn("python scripts/testmon_data.py key", "\n".join(runs))
+                self.assertIn("mise run testmon:key", "\n".join(runs))
 
     def test_only_python_projects_record_and_restore_testmon_data(self) -> None:
         for project_type, answers in LEAVES:
