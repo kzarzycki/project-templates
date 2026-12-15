@@ -46,6 +46,12 @@ ADD = ("ci.yml does not call loop-checks.yml and has none of the template's old 
 PRE_COMMIT = ("ci.yml's {jobs} pre-commit outside mise: the hooks now run mise tasks, so {fails} with \"Executable `mise` "
               "not found\" until {each} installs mise (jdx/mise-action) or the job `loop`, whose lint job runs the same "
               "hooks, replaces {them}")
+# Text the template's jobs once wrote, and the text that replaced it: code() reads the old one as the new one, since
+# the change was the template's, not the repo's (#299: grep -q read from a pipe fails under pipefail, SC2337).
+REWRITTEN = {
+    "if mise tasks ls --no-header | grep -q '^ci:narrowed '; then":
+        "if grep -q '^ci:narrowed ' < <(mise tasks ls --no-header); then",
+}
 # `pre-commit run` in a step, and the same run through mise (mise exec / mise x), which installs its tools
 PRE_COMMIT_RUN = re.compile(r"(?<![\w-])pre-commit\s+run(?![\w-])")
 THROUGH_MISE = re.compile(r"(?<![\w-])mise\s+(?:exec|x)(?![\w-]).*?(?<![\w-])pre-commit\s+run(?![\w-])")
@@ -54,11 +60,14 @@ THROUGH_MISE = re.compile(r"(?<![\w-])mise\s+(?:exec|x)(?![\w-]).*?(?<![\w-])pre
 def code(lines: list[str]) -> list[str]:
     """The lines without comments, blank lines, the version of each action (`uses: a/b@<sha>` is `uses: a/b`) and a
     `permissions:` block that grants only `contents: read` (#276): the template's jobs gained that grant (#272), and a
-    job that has it would get it from the template anyway. A block with any other grant still counts line by line."""
+    job that has it would get it from the template anyway. A block with any other grant still counts line by line.
+    Text the template once wrote reads as the text that replaced it (REWRITTEN)."""
     found = []
     for line in lines:
         line = re.sub(r"(^|\s+)#( .*)?$", "", line.rstrip("\n"))
         line = re.sub(r"(uses: [^@\s]+)@\S+", r"\1", line)
+        for old, new in REWRITTEN.items():
+            line = line.replace(old, new)
         if line.strip():
             found.append(line)
     indent = lambda line: len(line) - len(line.lstrip())
