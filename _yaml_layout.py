@@ -20,8 +20,9 @@ the pack reads:
   (or its whole .claude/cloud-setup.sh, the older name) are merged into the new .agents/scripts/cloud-setup.sh, which
   `finish` writes once the merge has rendered it.
 - After the merge, `finish` deletes each converted old file the merge left (one the old template never rendered),
-  lists the issue forms' converted components and categories, and prints the project's files and carried sections
-  that still name an old path, a dropped key or an old setting line, which it doesn't rewrite.
+  points .agents/loop.yml's `cloud.setup_script` at the moved script when it named an old setup name (#302), lists
+  the issue forms' converted components and categories, and prints the project's files and carried sections that
+  still name an old path, a dropped key or an old setting line (prose, hooks, tests), which it doesn't rewrite.
 
 Only the project's own content moves. What a file holds is compared with the template's text of the release the
 project last updated to (copier's `VERSION_FROM`, else the answers' `_commit`), which this renders with copier itself
@@ -1087,6 +1088,35 @@ def stale(carried: list[str]) -> list[str]:
     return found
 
 
+def repoint_setup() -> None:
+    """.agents/loop.yml's `cloud.setup_script`, when it names an old setup name, set to the moved script (#302): the
+    pack reads that key, so a cloud session would start without its setup. Only that value changes, comments kept;
+    where the line can't be told apart, it names the key for the owner instead."""
+    text = read(LOOP_YML)
+    if text is None or not NEW_SETUP.is_file():
+        return
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return
+    cloud = data.get("cloud") if isinstance(data, dict) else None
+    script = cloud.get("setup_script") if isinstance(cloud, dict) else None
+    if script not in map(str, OLD_SETUPS):
+        return
+    line = re.compile(rf"""^([ \t]+setup_script[ \t]*:[ \t]*)(["']?){re.escape(script)}\2(?=[ \t]*(?:#|$))""", re.MULTILINE)
+    new = line.sub(lambda found: f"{found[1]}{found[2]}{NEW_SETUP}{found[2]}", text)
+    expected = {**data, "cloud": {**cloud, "setup_script": str(NEW_SETUP)}}
+    try:
+        rewritten = yaml.safe_load(new) == expected
+    except yaml.YAMLError:
+        rewritten = False
+    if not rewritten:
+        say(f"{LOOP_YML}'s cloud.setup_script names {script}, which moved: set it to {NEW_SETUP}")
+        return
+    LOOP_YML.write_text(new)
+    say(f"{LOOP_YML}: cloud.setup_script {script} → {NEW_SETUP}")
+
+
 def finish() -> None:
     if not STASH.is_dir():
         return
@@ -1095,6 +1125,7 @@ def finish() -> None:
         # the merge rendered it executable; only its text is the project's
         NEW_SETUP.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(STASH / "cloud-setup.sh", NEW_SETUP)
+    repoint_setup()
     # a converted file the merge left (one the old template never rendered) would read as a second source
     for name in handoff.get("converted", []):
         if Path(name).is_file():
