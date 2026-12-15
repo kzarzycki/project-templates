@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import shlex
 import shutil
 import sys
 import tarfile
@@ -13,6 +14,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -2097,6 +2099,11 @@ class AgentLayerGenerationTest(unittest.TestCase):
     def test_pre_push_tests_run_outside_a_linked_worktrees_git_dir(self) -> None:
         # A push from a linked worktree runs the installed pre-push hook; a test that makes its own repo
         # must not touch the pushing one (#25). Only `mise` is a stand-in: its test:changed is that test.
+        # the test's own git calls, render included, must not inherit a caller's GIT_DIR or GIT_INDEX_FILE
+        local_vars = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True).stdout.split()
+        patch = mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k not in local_vars}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
         project = render("software/python", include_agent_layer=False)  # the pack's push guards need its scripts
         scratch = project.parent
         bin_dir, fixture, remote, linked = (scratch / name for name in ("bin", "fixture", "remote.git", "linked"))
@@ -2104,7 +2111,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         (bin_dir / "mise").write_text(
             "#!/bin/sh\n"
             '[ "$*" = "run test:changed" ] || exit 0\n'
-            f"git init -q --template= {fixture} && git -C {fixture} commit -q --allow-empty -m fixture\n")
+            f"git init -q --template= {shlex.quote(str(fixture))} && git -C {shlex.quote(str(fixture))} commit -q --allow-empty -m fixture\n")
         (bin_dir / "mise").chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
@@ -2122,8 +2129,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(0, pushed.returncode, pushed.stdout + pushed.stderr)
         self.assertEqual(head, git("rev-parse", "HEAD", cwd=linked).stdout)
         self.assertTrue((fixture / ".git").is_dir(), "the fixture repo is missing: its git init acted on another repo")
-        self.assertNotEqual("true", subprocess.run(["git", "config", "core.bare"], cwd=project, env=env,
-                                                   capture_output=True, text=True).stdout.strip())
+        bare = subprocess.run(["git", "config", "--bool", "core.bare"], cwd=project, env=env, capture_output=True, text=True)
+        self.assertIn(bare.stdout.strip(), ("false", ""), bare.stderr)
 
     def test_without_mise_every_pre_push_test_entry_unsets_git_env(self) -> None:
         for project_type in ("software/python", "software/node", "software/java"):
