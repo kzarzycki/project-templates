@@ -2474,6 +2474,16 @@ class RenovateGenerationTest(unittest.TestCase):
         self.assertEqual("mise run agent:sync -- --refresh", commands[1])
         self.assertEqual(["mise run agent:sync -- --refresh"], rules["agent packages"]["postUpgradeTasks"]["commands"])
 
+    def test_every_post_upgrade_command_is_allowed_by_the_renovate_runner(self) -> None:
+        project = render(include_mise=True, include_agent_layer=True)
+        config = json.loads((project / "renovate.json").read_text())
+        run = mise_config(project)["tasks"]["deps:renovate"]["run"]
+        allowed = json.loads(re.search(r"RENOVATE_ALLOWED_COMMANDS='(\[.*?\])'", run).group(1))
+        commands = [c for r in config["packageRules"] for c in r.get("postUpgradeTasks", {}).get("commands", [])]
+        self.assertEqual(4, len(commands))
+        for command in commands:
+            self.assertTrue(any(re.search(pattern, command) for pattern in allowed), command)
+
     def test_conflict_marker_check_names_conflicted_files_and_passes_a_clean_tree(self) -> None:
         config = json.loads((render(include_mise=True, include_agent_layer=True) / "renovate.json").read_text())
         rules = {rule.get("groupName"): rule for rule in reversed(config["packageRules"])}
