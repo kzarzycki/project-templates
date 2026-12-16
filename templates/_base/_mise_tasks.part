@@ -131,6 +131,15 @@ run = '{{ scripts_dir }}/files-or-repo --only "^\.github/workflows/[^/]+\.ya?ml$
 [tasks."lint:symlinks"]
 description = "Fails on a broken or absolute symlink."
 run = "{{ scripts_dir }}/check-symlinks.sh"
+
+[tasks."ci:queued"]
+description = "Prints the URL of a passing merge_group run of this workflow on this commit and exits 0, else exits 1: a merge queue lands the commit it tested, so the push to the default branch need not test it again."
+# The one lookup (_queue_run.part) behind ci:parts and the narrowed push run (loop-ci.yml); both render it.
+run = '''
+{% include "templates/_base/_queue_run.part" %}[ -n "$queued" ] || exit 1
+echo "$queued"
+'''
+
 {% if include_ci %}
 [tasks."ci:parts"]
 description = "Prints the check: parts this change needs, for CI's matrix."
@@ -138,28 +147,18 @@ description = "Prints the check: parts this change needs, for CI's matrix."
 # .github/check-paths.yml runs only when a file changed since the merge base matches its filter;
 # without a usable base (none set, as when run locally, all zeros, or a commit the checkout lacks)
 # every part runs. A push lists no part when a merge_group run of this workflow already passed on its
-# commit: a merge queue lands the commit it tested, so the push would repeat it; any other push, or a
+# commit (ci:queued): a merge queue lands the commit it tested, so the push would repeat it; any other push, or a
 # failed lookup, goes by the filters. In GitHub Actions it also writes the list to the step's output and summary.
 run = '''
 base=""
 if [ -n "${BASE_REF:-}" ]; then
 {% include "templates/_base/_diff_base.part" %}fi
-mise tasks ls --json | BASE="$base" python3 -c '
+queued=""
+if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+{% include "templates/_base/_queue_run.part" %}fi
+mise tasks ls --json | BASE="$base" QUEUED="$queued" python3 -c '
 import json, os, re, subprocess, sys
 from pathlib import Path
-
-
-def tested_by_the_queue():
-    workflow = os.environ.get("GITHUB_WORKFLOW_REF", "").split("@")[0].rsplit("/", 1)[-1]
-    query = "repos/{}/actions/workflows/{}/runs?event=merge_group&status=success&head_sha={}".format(
-        os.environ.get("GITHUB_REPOSITORY"), workflow, os.environ.get("GITHUB_SHA"))
-    try:
-        found = subprocess.run(["gh", "api", query, "--jq", ".total_count"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    # Only a positive count is a found run: null, an error text or a negative number is a failed lookup.
-    count = found.stdout.strip()
-    return found.returncode == 0 and re.fullmatch("[0-9]+", count) is not None and int(count) > 0
 
 
 # A mise monorepo root lists its own tasks as //:<task>, and CI runs them by the bare name.
@@ -259,7 +258,7 @@ if changed is not None:
 run = [part for part in parts
        if part not in filters or changed is None or any(matches(path, filters[part]) for path in changed)]
 skipped = [part for part in parts if part not in run]
-queued = os.environ.get("GITHUB_EVENT_NAME") == "push" and tested_by_the_queue()
+queued = os.environ.get("QUEUED", "")
 if queued:
     run, skipped = [], []
 print(json.dumps(run))
@@ -273,7 +272,7 @@ if os.environ.get("GITHUB_OUTPUT"):
 if os.environ.get("GITHUB_STEP_SUMMARY"):
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         if queued:
-            out.write("- every part: skipped, the merge queue tested this commit\n")
+            out.write(f"- every part: skipped, the merge queue tested this commit: {queued}\n")
         out.write("".join(f"- `{part}`: runs\n" for part in run))
         out.write("".join(f"- `{part}`: skipped, its path filter matched no change\n" for part in skipped))
 '

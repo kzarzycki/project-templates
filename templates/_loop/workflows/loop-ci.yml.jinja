@@ -54,7 +54,7 @@ concurrency:
     timeout-minutes: 45
     permissions:
       contents: read
-{% if python %}      actions: read # to list and download the default branch's testmon data (scripts/testmon_data.py restore)
+{% if python or merge_queue %}      actions: read # to {% if python %}list and download the default branch's testmon data (scripts/testmon_data.py restore){% if merge_queue %} and {% endif %}{% endif %}{% if merge_queue %}find the queue's run of this commit (ci:queued){% endif %}
 {% endif %}    env:
       UV_LOCKED: "1" # a uv sync fails on a stale uv.lock instead of rewriting it
     steps:
@@ -75,9 +75,18 @@ concurrency:
         if: {% raw %}${{ github.event_name == 'push' }}{% endraw %}
         env:
           BEFORE: {% raw %}${{ github.event.before }}{% endraw %}
-{% if python %}          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh downloads the testmon data
-{% endif %}        run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base "$BEFORE"
-
+{% if python or merge_queue %}          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh {% if merge_queue %}finds the queue's run{% if python %} and downloads the testmon data{% endif %}{% else %}downloads the testmon data{% endif %}
+{% endif %}{% if merge_queue %}        # The queue's merge_group run tested this commit with the full parts, so the push need not repeat it. ci:queued fails
+        # open: no run found, or a failed lookup, runs the tests.
+        run: |
+          if queued="$(mise run -q ci:queued)"; then
+            echo "- affected tests: skipped, the merge queue tested this commit: $queued" >> "$GITHUB_STEP_SUMMARY"
+            echo "skipped the affected tests: a merge_group run of this workflow passed on this commit: $queued"
+            exit 0
+          fi
+          uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base "$BEFORE"
+{% else %}        run: uv run .agents/skills/gatekeeper/scripts/gatekeeper.py affected-tests --base "$BEFORE"
+{% endif %}
 {% if python %}  # The data the narrowed gates select by: a push to the default branch records the whole fast tier once with testmon
   # (no coverage: it slows the run and testmon's data needs none) and keeps the file for a week. scripts/testmon_data.py
   # restore finds it by the dependency key and the commit.

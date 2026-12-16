@@ -1598,23 +1598,24 @@ class AgentMiseTasksTest(unittest.TestCase):
 
     def test_ci_parts_on_a_push_the_merge_queue_tested_lists_no_part(self) -> None:
         gh = self.bin / "gh"
-        gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$COMMAND_LOG"\n[ -n "$GH_COUNT" ] || exit 1\necho "$GH_COUNT"\n')
+        gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$COMMAND_LOG"\n[ -n "$GH_COUNT" ] || exit 1\n[ "$GH_COUNT" = 0 ] && exit 0\necho "$GH_COUNT"\n')
         gh.chmod(0o755)
         self.env.update({"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "abc",
                          "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/ci.yml@refs/heads/main"})
         everything = ["check:lint", "check:secrets", "check:unit"]
         # A wrong skip leaves main untested, so anything but a found run, the lookup failing included, runs every part.
-        for event, count, expected in (("push", "1", []), ("push", "0", everything), ("push", "", everything),
+        for event, count, expected in (("push", "https://github.com/o/r/actions/runs/7", []), ("push", "0", everything), ("push", "", everything),
                                        ("push", "null", everything), ("push", "false", everything),
                                        ("push", "-1", everything), ("push", "error", everything),
-                                       ("merge_group", "1", everything), ("pull_request", "1", everything)):
+                                       ("merge_group", "https://github.com/o/r/actions/runs/7", everything),
+                                       ("pull_request", "https://github.com/o/r/actions/runs/7", everything)):
             with self.subTest(event=event, count=count):
                 self.env.update({"GITHUB_EVENT_NAME": event, "GH_COUNT": count})
                 result = self.run_task("ci:parts")
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(expected, json.loads(result.stdout))
         self.assertIn(
-            "api repos/o/r/actions/workflows/ci.yml/runs?event=merge_group&status=success&head_sha=abc --jq .total_count",
+            "api repos/o/r/actions/workflows/ci.yml/runs?event=merge_group&status=success&head_sha=abc --jq .workflow_runs[0].html_url // empty",
             self.commands(),
         )
 

@@ -180,6 +180,59 @@ class NarrowedCiTest(unittest.TestCase):
         self.assertIn("merge_group", loop_ci[True])
         self.assertEqual("mise run ci:narrowed", next(s for s in loop_ci["jobs"]["narrowed"]["steps"] if s.get("id") == "mode")["run"])
 
+    def push_step(self, **answers: object) -> dict:
+        jobs = loop_workflow("software/python", **answers)[0]["jobs"]
+        return next(s for s in jobs["affected"]["steps"] if s.get("name") == "Affected tests (push to the default branch)")
+
+    def test_a_queue_repo_skips_the_affected_tests_on_a_push_the_queue_tested(self) -> None:
+        # #321: without a merge queue the step is the pack's command alone, as before.
+        self.assertEqual(f'uv run {AFFECTED} --base "$BEFORE"', self.push_step(merge_queue=False)["run"])
+        queue = self.push_step(merge_queue=True)
+        self.assertIn("mise run -q ci:queued", queue["run"])
+        self.assertIn(f'uv run {AFFECTED} --base "$BEFORE"', queue["run"])
+        self.assertEqual("${{ github.token }}", queue["env"]["GH_TOKEN"])
+        jobs = loop_workflow("software/python", merge_queue=True)[0]["jobs"]
+        self.assertEqual("read", jobs["affected"]["permissions"]["actions"])
+
+        # The step's script, run against a fake `mise` that stands for ci:queued: a found run skips the tests and
+        # writes the summary line; no run or a failed lookup (exit 1) runs them.
+        for found, skips in (("https://github.com/o/r/actions/runs/7", True), (None, False)):
+            with self.subTest(found=found), tempfile.TemporaryDirectory() as tmp:
+                bin_dir = Path(tmp, "bin")
+                bin_dir.mkdir()
+                for name, body in (("mise", f'echo {found}\n' if found else "exit 1\n"), ("uv", 'echo "uv $*" >> "$LOG"\n')):
+                    (bin_dir / name).write_text("#!/bin/sh\n" + body)
+                    (bin_dir / name).chmod(0o755)
+                summary, log = Path(tmp, "summary"), Path(tmp, "log")
+                result = sh(queue["run"], Path(tmp), PATH=f"{bin_dir}:/usr/bin:/bin", BEFORE="abc",
+                            GITHUB_STEP_SUMMARY=str(summary), LOG=str(log))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(not skips, log.exists())
+                if skips:
+                    self.assertEqual(f"- affected tests: skipped, the merge queue tested this commit: {found}\n", summary.read_text())
+                else:
+                    self.assertFalse(summary.exists())
+                    self.assertIn(f"uv run {AFFECTED} --base abc", log.read_text())
+
+    def test_ci_queued_prints_only_a_found_merge_group_run_and_fails_open(self) -> None:
+        run = task(render("software/python"), "ci:queued")
+        url = "https://github.com/o/r/actions/runs/7"
+        for name, gh, found in (("a run", f"echo {url}", True), ("no run", "echo", False), ("a failed lookup", "exit 1", False),
+                                ("an error text", "echo 'HTTP 403: rate limited'", False), ("no gh", None, False)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                bin_dir = Path(tmp, "bin")
+                bin_dir.mkdir()
+                if gh:
+                    (bin_dir / "gh").write_text(f'#!/bin/sh\necho "$*" >> "$LOG"\n{gh}\n')
+                    (bin_dir / "gh").chmod(0o755)
+                log = Path(tmp, "log")
+                result = sh(run, Path(tmp), PATH=f"{bin_dir}:/usr/bin:/bin", LOG=str(log), GITHUB_REPOSITORY="o/r", GITHUB_SHA="abc",
+                            GITHUB_WORKFLOW_REF="o/r/.github/workflows/ci.yml@refs/heads/main")
+                self.assertEqual(0 if found else 1, result.returncode, result.stderr)
+                self.assertEqual(f"{url}\n" if found else "", result.stdout)
+                if gh:
+                    self.assertIn("repos/o/r/actions/workflows/ci.yml/runs?event=merge_group&status=success&head_sha=abc", log.read_text())
+
     # What reaches the restore and so needs `actions: read`: the script's restore and run, the tasks that run it
     # (test:changed, test:affected, any testmon: task but key and record, which never download) and the pack's selection.
     RESTORES = re.compile(
@@ -220,7 +273,7 @@ class NarrowedCiTest(unittest.TestCase):
                 self.assertRegex(text, r"actions: read # to list and download")  # with its reason
                 self.assertNotIn("actions", loop_ci["permissions"])  # per job, never the workflow
                 # the check bites: without the line it names the job
-                without = yaml.safe_load(text.replace("      actions: read # to list and download the default branch's testmon data (scripts/testmon_data.py restore)\n", ""))
+                without = yaml.safe_load(re.sub(r"      actions: read #[^\n]*\n", "", text))
                 self.assertEqual(["affected"], self.restoring_jobs_without_actions_read(without["jobs"]))
 
     def test_only_the_restoring_steps_of_a_python_project_get_the_github_token_and_the_grant(self) -> None:
