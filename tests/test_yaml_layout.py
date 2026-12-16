@@ -119,6 +119,23 @@ class YamlLayoutTest(unittest.TestCase):
                     self.assertIsNone(yaml.safe_load((project / ".agents/loop.yml").read_text()))
                     self.assertNotRegex((project / ".agents/loop.yml").read_text(), r"(?i)claude-(opus|sonnet|haiku|fable)|gpt-\d|gemini-\d")
 
+    def test_the_seed_ships_verified_bot_lanes_and_never_exempts_a_third_party_bot(self) -> None:
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                project = render(project_type, **answers)
+                text = (project / ".gatekeeper.yml").read_text()
+                bot = yaml.safe_load(text)["bot"]
+                self.assertEqual("tag-pin", bot["pack-bump"]["verifier"])
+                self.assertEqual("claude/ready-pack-bump-", bot["pack-bump"]["branch"])
+                self.assertEqual(["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"], bot["pack-bump"]["paths"])
+                self.assertEqual("required", bot["renovate"]["verifier"])
+                self.assertEqual("renovate/", bot["renovate"]["branch"])
+                self.assertEqual(["issue", "evidence"], bot["renovate"]["waive"])
+                self.assertIn("uv.lock", bot["renovate"]["paths"])
+                self.assertNotRegex(text, r"(?m)^\s*verifier:\s*exempt")
+                checked = loop_config(project, "check")
+                self.assertEqual(0, checked.returncode, checked.stdout + checked.stderr)
+
     def test_lint_loop_config_runs_on_commit_and_in_check_lint(self) -> None:
         project = render()
         hooks = {hook["id"]: hook for repo in yaml.safe_load((project / ".pre-commit-config.yaml").read_text())["repos"]

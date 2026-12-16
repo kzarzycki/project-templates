@@ -335,7 +335,7 @@ the update adds `loop-ci.yml` and `.mise/conf.d/loop.toml`, and the
 ruleset gains `loop-check` (run `mise run setup:github` to apply it). The loop can be turned on only in
 a project made from this template. The loop reads this project's
 facts from four seeds, each the project's own once written (`_skip_if_exists`), and needs the engineering pack at
-`engineering-v0.37.68-dev` or later, the template's floor (below):
+`engineering-v0.37.75-dev` or later, the template's floor (below):
 
 - `.gatekeeper.yml`: the policy, pure YAML, which the pack's gatekeeper reads from the base branch: the spec
   policy, `checks` (the merge check `checks.gate`, `mise run check:all`, and in the Python, Node, Java and MCP
@@ -834,7 +834,7 @@ text: it prints one list of the files that still name an old `docs/agents/` file
 sections it carried into `.agents/loop.md` that name a dropped key or an old setting line, for you to reword. The
 update stops, changing nothing, where a value can't be converted, an old file and its new destination both hold the
 project's own content, or both old setup names hold the project's edits, and says which and why: fix that file,
-commit, and update again. It also raises a pack pin below the floor, `engineering-v0.37.68-dev`, to it, in one line: the new files work with no older pack. Then run
+commit, and update again. It also raises a pack pin below the floor, `engineering-v0.37.75-dev`, to it, in one line: the new files work with no older pack. Then run
 `mise run agent:sync` and commit what it changes; until you do, `lint:pack-lock` (in `mise run check:lint`, so CI's
 required lint job and the local-ci gate) fails. Read the converted `.gatekeeper.yml` before merging this update:
 until the update's PR merges, the pack's default policy, not the converted file, decides how that PR merges. The
@@ -975,7 +975,7 @@ Mend's hosted Renovate does not fit: its free tier runs no scripts and no
 
 ### The pack's version and release line (agent layer)
 
-The template states one version of the engineering pack, its floor: `engineering-v0.37.68-dev`
+The template states one version of the engineering pack, its floor: `engineering-v0.37.75-dev`
 (`FLOOR` in `_pack_pin.sh`), the oldest release that ships `gatekeeper`'s stdlib pre-push guards and reads the files it renders (`.gatekeeper.yml`,
 `.agents/loop.yml`). Above the floor, both choices are the project's:
 

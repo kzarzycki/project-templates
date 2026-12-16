@@ -34,7 +34,7 @@ from tests.test_agent_layer_generation import (
 STABLE, DEV, OLDEST = "v0.20.0", "v0.20.0-dev.2", "v0.14.2"
 # The tag the tree under test is given: above both, so copier runs its migrations.
 NEW = "v0.21.0"
-FLOOR = "engineering-v0.37.68-dev"
+FLOOR = "engineering-v0.37.75-dev"
 OLD_PIN = "engineering-v0.37.19-dev"
 
 # What the pack's gatekeeper reads from a .gatekeeper.yml (its own loader, strict), as JSON.
@@ -548,24 +548,24 @@ class YamlLayoutMigrationTest(unittest.TestCase):
         self.assertEqual(0, updated.returncode, output)
         manifest = (project / "apm.yml").read_text()
         self.assertIn(f"    - git: kzarzycki/agent-skills/engineering\n      ref: {FLOOR}\n", manifest)
-        self.assertIn("    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.37.68-dev\n", manifest)
+        self.assertIn("    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.37.75-dev\n", manifest)
         self.assertNotIn("^0.7.0", manifest)
         self.assertIn(f"kzarzycki/agent-skills/engineering pin ^0.7.0 (apm.lock.yaml: engineering-v0.7.0) is below {FLOOR}",
                       output)
         self.assertIn("kzarzycki/agent-skills/gatekeeper pin gatekeeper-v0.1.30-next is below", output)
-        self.assertIn("raised to gatekeeper-v0.37.68-dev", output)
+        self.assertIn("raised to gatekeeper-v0.37.75-dev", output)
 
         commit_project(project, "update")
         env = isolated_agent_env(project)
         lint = run_mise_task(project, env, "lint:pack-lock")
         self.assertEqual(1, lint.returncode, lint.stdout + lint.stderr)
         self.assertIn(f"apm.yml pins kzarzycki/agent-skills/engineering {FLOOR} (apm.lock.yaml: engineering-v0.7.0)", lint.stderr)
-        self.assertIn("apm.yml pins kzarzycki/agent-skills/gatekeeper gatekeeper-v0.37.68-dev "
+        self.assertIn("apm.yml pins kzarzycki/agent-skills/gatekeeper gatekeeper-v0.37.75-dev "
                       "(apm.lock.yaml: gatekeeper-v0.1.30-next)", lint.stderr)
         # re-vendored, the lock holds both pins and it passes
         lock = project / "apm.lock.yaml"
         lock.write_text(lock.read_text().replace("engineering-v0.7.0", FLOOR)
-                        .replace("gatekeeper-v0.1.30-next", "gatekeeper-v0.37.68-dev"))
+                        .replace("gatekeeper-v0.1.30-next", "gatekeeper-v0.37.75-dev"))
         passed = run_mise_task(project, env, "lint:pack-lock")
         self.assertEqual(0, passed.returncode, passed.stdout + passed.stderr)
 

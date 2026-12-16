@@ -49,7 +49,7 @@ set -euo pipefail
 # The oldest engineering pack release the rendered files work with: ships gatekeeper's stdlib pre-push guards
 # (.agents/skills/gatekeeper/scripts/{push_merge_guard,hold_guard}.py) and gatekeeper-hooks (kzarzycki/agent-skills#4238).
 # The template's one statement of it; README.md names it too.
-FLOOR=engineering-v0.37.68-dev
+FLOOR=engineering-v0.37.75-dev
 
 mode="${1:?first|floor|preset|strip|restore}"
 
