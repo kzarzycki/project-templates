@@ -2430,6 +2430,10 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(0, ignored.returncode)
 
 
+NON_MAJOR_GROUPS = ["other dependencies (non-major)", "github-actions (non-major)", "mise dev tools (non-major)",
+                    "npm (non-major)", "python (non-major)"]
+
+
 class RenovateGenerationTest(unittest.TestCase):
     def test_mise_projects_get_renovate_and_no_dependabot(self) -> None:
         project = render(include_mise=True, include_agent_layer=True)
@@ -2443,9 +2447,8 @@ class RenovateGenerationTest(unittest.TestCase):
             self.assertEqual((managers, ["verify"], True, False),
                              (rule["matchManagers"], rule["addLabels"], rule["draftPR"], rule["automerge"]))
             self.assertEqual(["mise run agent:sync -- --refresh"], rule["postUpgradeTasks"]["commands"])
-        self.assertTrue(rules["tools and libraries"]["automerge"])
         maintenance = config["lockFileMaintenance"]
-        self.assertEqual((True, rules["tools and libraries"]["schedule"], True),
+        self.assertEqual((True, rules["python (non-major)"]["schedule"], False),
                          (maintenance["enabled"], maintenance["schedule"], maintenance["automerge"]))
         tasks = mise_config(project)["tasks"]
         self.assertIn("deps:renovate", tasks)
@@ -2481,9 +2484,39 @@ class RenovateGenerationTest(unittest.TestCase):
         self.assertEqual(["mise"], rule["matchManagers"])
         for key in ("groupName", "schedule", "addLabels", "draftPR", "automerge", "postUpgradeTasks"):
             self.assertEqual(pack[key], rule[key], key)
-        # It follows the tools group's rule, so its settings win for the apm pin.
+        # It follows every non-major rule, so its settings win for the apm pin.
         rules = config["packageRules"]
-        self.assertGreater(rules.index(rule), rules.index(next(r for r in rules if r.get("groupName") == "tools and libraries")))
+        for name in NON_MAJOR_GROUPS:
+            self.assertGreater(rules.index(rule), rules.index(next(r for r in rules if r.get("groupName") == name)))
+
+    def test_non_major_updates_group_weekly_by_ecosystem_and_never_automerge(self) -> None:
+        for agent_layer in (True, False):
+            config = json.loads((render(include_mise=True, include_agent_layer=agent_layer) / "renovate.json").read_text())
+            rules = config["packageRules"]
+            by_name = {r["groupName"]: r for r in rules if r.get("groupName") in NON_MAJOR_GROUPS}
+            self.assertEqual(sorted(NON_MAJOR_GROUPS), sorted(by_name))
+            managers = {"github-actions (non-major)": ["github-actions"], "mise dev tools (non-major)": ["mise"],
+                        "npm (non-major)": ["npm"]}
+            for name, rule in by_name.items():
+                self.assertEqual(["minor", "patch", "pin", "digest"], rule["matchUpdateTypes"], name)
+                self.assertEqual((["* 0-5 * * 1"], "3 days", False), (rule["schedule"], rule["minimumReleaseAge"], rule["automerge"]), name)
+                if name in managers:
+                    self.assertEqual(managers[name], rule["matchManagers"], name)
+            self.assertIn("uv", by_name["python (non-major)"]["matchManagers"])
+            self.assertNotIn("matchManagers", by_name["other dependencies (non-major)"])
+            fallback = rules.index(by_name["other dependencies (non-major)"])
+            for name in NON_MAJOR_GROUPS[1:]:
+                self.assertGreater(rules.index(by_name[name]), fallback)
+            [major] = [r for r in rules if r.get("matchUpdateTypes") == ["major"]]
+            self.assertNotIn("groupName", major)
+            self.assertEqual((["verify"], True, False), (major["addLabels"], major["draftPR"], major["automerge"]))
+            self.assertIs(False, config["lockFileMaintenance"]["automerge"])
+            # The template and conda/copier overrides keep precedence over the non-major rules.
+            last_group = max(rules.index(r) for r in by_name.values())
+            for rule in rules:
+                if rule.get("groupName") == "template" or "overridePackageName" in rule:
+                    self.assertGreater(rules.index(rule), last_group)
+            self.assertTrue(all(r.get("automerge") is not True for r in rules))
 
     def test_the_weekly_renovate_workflow_exists_only_with_the_agent_layer(self) -> None:
         workflow = ".github/workflows/renovate.yml"
