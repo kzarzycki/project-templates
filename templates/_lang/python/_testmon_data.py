@@ -81,11 +81,25 @@ def is_own(p: dict) -> bool:
     return src.get("editable") == "." or src.get("virtual") == "."
 
 
+def unreadable() -> tuple[type[Exception], ...]:
+    """What a read of a TOML file or a git blob can raise. A call and not a constant, so a `tomllib` stand-in is read
+    only when something raises, and `except unreadable():` is no tuple literal for the formatter to rewrite as
+    `except A, B:` for the project's Python version."""
+    return (subprocess.CalledProcessError, OSError, ValueError, tomllib.TOMLDecodeError)
+
+
+def config_errors() -> tuple[type[Exception], ...]:
+    """What a read of pyproject's testmon setting can raise: see unreadable()."""
+    return (OSError, KeyError, TypeError, tomllib.TOMLDecodeError)
+
+
 def without_release(path: str, text: str) -> dict:
     """The file's table without what a release bump changes: pyproject's own version, uv.lock's own entry."""
     data = tomllib.loads(text)
     if path == "uv.lock":
-        data["package"] = [p for p in tables(data.get("package", []), "uv.lock package") if not is_own(p)]
+        data["package"] = [
+            p for p in tables(data.get("package", []), "uv.lock package") if not is_own(p)
+        ]
     else:
         table(data.get("project", {}), "pyproject project").pop("version", None)
     return data
@@ -96,7 +110,7 @@ def release_only(path: str, base: str) -> bool:
     try:
         old = run("git", "show", f"{base}:{path}")
         return without_release(path, old) == without_release(path, Path(path).read_text())
-    except (subprocess.CalledProcessError, OSError, ValueError, tomllib.TOMLDecodeError):
+    except unreadable():
         return False
 
 
@@ -220,7 +234,7 @@ def ignored_dependencies() -> list[str] | None:
         names = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]["ini_options"][
             "testmon_ignore_dependencies"
         ]
-    except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError):
+    except config_errors():
         return None
     return shlex.split(names) if isinstance(names, str) else [str(n) for n in names] or None
 

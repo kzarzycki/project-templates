@@ -50,7 +50,10 @@ def tasks_env() -> dict[str, str]:
     for tool in ("mise", "pre-commit"):
         (fake / tool).write_text("#!/bin/sh\nexit 1\n")
         (fake / tool).chmod(0o755)
-    return {**ENV, "PATH": f"{fake}:{os.environ['PATH']}", "UV_OFFLINE": "1"}
+    # No other mise either: a mise shim or binary further down PATH would load the project's own mise.toml and, where a
+    # test breaks it on purpose, print its own parse error ahead of the one the update's scripts name.
+    path = os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep) if "mise" not in Path(p).parts)
+    return {**ENV, "PATH": f"{fake}:{path}", "UV_OFFLINE": "1", "MISE_NO_CONFIG": "1"}
 
 
 TASKS_ENV = tasks_env()
