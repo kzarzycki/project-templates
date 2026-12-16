@@ -815,6 +815,11 @@ git checkout --theirs -- CLAUDE.md
 The `grep` keeps each line of your old `CLAUDE.md` that `AGENTS.md` doesn't already have: your own lines, and a
 template line the release reworded, which you delete. Read the end of `AGENTS.md`, then `git add -A` and commit.
 
+`claude-cloud:setup` now runs `.agents/skills/omnigent-agents/scripts/claude_cloud.py` (the old
+`orchestrating-agents` path is only a fallback for a pack from before the split). The pack's environment registry key
+`fnox` was renamed `secret` in `.claude/claude-cloud-environment.json`; migrate with
+`sed -i 's/"fnox"/"secret"/' .claude/claude-cloud-environment.json`.
+
 Updating to the next release after v0.20.0 moves the loop to the files the engineering pack reads from
 `engineering-v0.37.45-dev` on (#252): `docs/agents/` becomes `.gatekeeper.yml` (the policy, its check commands under
 `checks:` and the tracker under `tracker:`), `.agents/loop.yml` (the operational config), `.agents/loop.md` (the

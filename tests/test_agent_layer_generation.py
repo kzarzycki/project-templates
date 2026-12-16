@@ -1819,6 +1819,15 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(0, missing.returncode, missing.stderr)
         self.assertIn("no commits to compare against", missing.stdout)
 
+    def test_claude_cloud_setup_runs_the_omnigent_agents_script(self) -> None:
+        run = mise_config(render())["tasks"]["claude-cloud:setup"]["run"]
+        new = ".agents/skills/omnigent-agents/scripts/claude_cloud.py"
+        old = ".agents/skills/orchestrating-agents/scripts/claude_cloud.py"
+        self.assertIn(f"script={new}\n", run)
+        # the deprecated forwarder is only the fallback for a pack from before the split
+        self.assertLess(run.index(new), run.index(old))
+        self.assertIn("is missing; run 'mise run agent:sync'", run)
+
     def test_without_the_example_an_adopted_repo_gets_no_starter_code(self) -> None:
         project = render(include_example=False)
         self.assertFalse((project / "src").exists())
