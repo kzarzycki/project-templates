@@ -17,13 +17,17 @@ issue_lint:
   since: "2026-12-14"
 
 levels:
-  # every merge is the owner's, at any risk level
+  # low risk merges on machine-checked gates (checks, paths, cross-family verifier risk evaluation); high and critical
+  # stay the owner's
   low:
-    merge: approval
+    merge: gates
   high:
     merge: approval
   critical:
     merge: approval
+
+verifier:
+  cross_family: preferred
 
 loop:
   session_field_id: 50381584   # the `Session` issue field's REST id
