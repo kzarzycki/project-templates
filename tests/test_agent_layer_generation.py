@@ -2484,7 +2484,7 @@ class RenovateGenerationTest(unittest.TestCase):
             (tree / "mise.toml").write_text("[tools]\n")
 
             def run() -> subprocess.CompletedProcess:
-                return subprocess.run(check, shell=True, cwd=tree, capture_output=True, text=True)
+                return subprocess.run(check, shell=True, cwd=tree, capture_output=True, text=True, check=False)
 
             self.assertEqual(0, run().returncode)
             (tree / "mise.toml").write_text("<<<<<<< before updating\n[tools]\n=======\n[tasks]\n>>>>>>> after updating\n")
