@@ -644,6 +644,70 @@ class AgentLayerGenerationTest(unittest.TestCase):
         ):
             self.assertEqual(expected_skill, (project / installed).read_bytes())
 
+    def test_sync_reconciles_a_stale_engineering_hooks_entry_and_then_freezes(self) -> None:
+        # An install keeps the hook entries of a script a package renamed away; sync must run the gatekeeper's
+        # hook_sync.py after the install, so no entry names the old path and --frozen holds straight after (#330).
+        fixture = Path(tempfile.mkdtemp(prefix="engineering-fixture-"))
+        shutil.copytree(ROOT / "tests/fixtures/engineering", fixture, dirs_exist_ok=True)
+        scripts = fixture / "skills/gatekeeper/scripts"
+        scripts.mkdir(parents=True)
+        (fixture / "skills/gatekeeper/SKILL.md").write_text(
+            "---\nname: gatekeeper\ndescription: Stand-in for the pack's gatekeeper skill.\n---\n\n# Gatekeeper\n"
+        )
+        # A stand-in with the real script's contract: drop each entry naming a missing pack path.
+        (scripts / "hook_sync.py").write_text(
+            "import json, re\n"
+            "from pathlib import Path\n"
+            "for name in ('.claude/settings.json', '.claude/apm-hooks.json'):\n"
+            "    path = Path(name)\n"
+            "    if path.is_file():\n"
+            "        text = path.read_text()\n"
+            "        data = json.loads(text)\n"
+            "        for entries in data.get('hooks', {}).values():\n"
+            "            entries[:] = [e for e in entries if 'engineering-hooks' not in json.dumps(e)]\n"
+            "        path.write_text(json.dumps(data, indent=2) + '\\n')\n"
+        )
+        subprocess.run(["git", "init", "-q"], cwd=fixture, check=True)
+        commit_project(fixture, "engineering 0.2.0")
+        subprocess.run(["git", "tag", "engineering-v0.2.0"], cwd=fixture, check=True)
+        project = render(
+            include_mise=True,
+            include_agent_layer=True,
+            include_engineering_workflow=True,
+            engineering_capability_source="https://fixture.invalid/test/engineering.git",
+            engineering_capability_ref="^0.2.0",
+            include_fnox=False,
+        )
+        stale = {
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 .claude/hooks/engineering-hooks/hooks/guard.py"}]}
+                ]
+            }
+        }
+        (project / ".claude").mkdir(exist_ok=True)
+        (project / ".claude/settings.json").write_text(json.dumps(stale, indent=2) + "\n")
+        env = isolated_agent_env(project)
+        git_config = Path(env["HOME"]) / "gitconfig"
+        git_config.write_text(
+            f'[url "file://{fixture}"]\n  insteadOf = https://fixture.invalid/test/engineering.git\n'
+        )
+        env["GIT_CONFIG_GLOBAL"] = str(git_config)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        commit_project(project, "render")
+
+        synced = run_agent_sync(project, env)
+
+        self.assertEqual(0, synced.returncode, synced.stdout + synced.stderr)
+        for name in (".claude/settings.json", ".claude/apm-hooks.json"):
+            path = project / name
+            self.assertNotIn("engineering-hooks", path.read_text() if path.is_file() else "")
+
+        commit_project(project, "converge")
+        frozen = run_agent_sync(project, env, "--frozen")
+
+        self.assertEqual(0, frozen.returncode, frozen.stdout + frozen.stderr)
+
     def test_engineering_workflow_converges_offline_for_claude_and_codex(self) -> None:
         fixture = Path(tempfile.mkdtemp(prefix="engineering-fixture-"))
         shutil.copytree(

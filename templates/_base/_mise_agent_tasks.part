@@ -82,6 +82,18 @@ case "$mode" in
     ;;
 esac
 apm prune
+# An install deletes a hook script a package moved or stopped shipping but keeps the entries that run it in
+# .claude/settings.json and .claude/apm-hooks.json, and a missing PreToolUse script refuses every Bash call: the
+# gatekeeper's hook_sync.py rewrites or drops them in this one pass, before the audit and the frozen check read them.
+hook_sync=""
+for skill in .agents/skills/gatekeeper .claude/skills/gatekeeper; do
+  if [ -f "$skill/scripts/hook_sync.py" ]; then hook_sync="$skill/scripts/hook_sync.py"; break; fi
+done
+if [ -n "$hook_sync" ]; then
+  python3 "$hook_sync"
+else
+  echo "warning: no gatekeeper skill is installed, so stale hook entries were not reconciled" >&2
+fi
 # The audit's drift check replays the install into a scratch dir and diffs it against the working
 # tree. Only frozen mode needs that (a committed tree against the lock); after an install this task
 # just ran, it would compare the install with itself and cost about half the audit.
