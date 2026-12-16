@@ -1473,6 +1473,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         # owner's. The alternatives are documented, not switched on.
         policy = yaml.safe_load(approvals_seed)
         tracker = policy.pop("tracker")
+        bot = policy.pop("bot")
         self.assertEqual(
             {
                 "spec": {"auto": ["bug", "follow-up", "sub-issue"]},
@@ -1485,13 +1486,23 @@ class AgentLayerGenerationTest(unittest.TestCase):
             policy,
         )
         self.assertNotRegex(approvals_seed, re.compile(r"^[ \t]*[-*] +(?:spec|plan|merge|risk|bot|signoff):", re.MULTILINE))
-        # Uncommented, the seed's bot entry is the pack's updater named by its branch, over the routine group's files.
-        bot = re.search(r"^# bot:\n(?:#  .*\n)+", approvals_seed, re.MULTILINE)
+        # The seed ships both bot lanes live and verified: the pack's own bumps are tag-pinned, and Renovate's third-party
+        # PRs keep the cross-family verifier (never `exempt`).
         self.assertEqual(
-            {"bot": {"renovate": {"branch": "renovate/", "paths": [
-                "uv.lock", "package-lock.json", "pyproject.toml", "package.json", "mise.toml", ".github/workflows/*.yml",
-            ]}}},
-            yaml.safe_load(re.sub(r"^# ?", "", bot[0], flags=re.MULTILINE)),
+            {
+                "pack-bump": {
+                    "branch": "claude/ready-pack-bump-",
+                    "verifier": "tag-pin",
+                    "paths": ["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"],
+                },
+                "renovate": {
+                    "branch": "renovate/",
+                    "verifier": "required",
+                    "waive": ["issue", "evidence"],
+                    "paths": ["uv.lock", "package-lock.json", "pyproject.toml", "package.json", "mise.toml", ".github/workflows/*.yml"],
+                },
+            },
+            bot,
         )
         # the one demo path, so an agent whose upload is refused stops rather than posting another way
         self.assertIn("\n\nKeep this line: a demo goes on the PR through the `demo` skill's script; when it refuses, stop and report.\n", loop_seed)
@@ -2745,7 +2756,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
             ("engineering-v0.36.0", PACK_REF),
             ("engineering-v0.37.67", PACK_REF),
             (PACK_REF, PACK_REF),
-            ("engineering-v0.37.68", "engineering-v0.37.68"),  # the stable release of the floor's version is newer
+            ("engineering-v0.37.75", "engineering-v0.37.75"),  # the stable release of the floor's version is newer
             ("engineering-v0.38.0-next", "engineering-v0.38.0-next"),
             ("main", "main"),  # a branch or a commit is the project's choice
             ("'^0.5.0'", PACK_REF),  # with no lock entry, a range is judged by its own version
@@ -2798,7 +2809,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertEqual(before.replace("    - kzarzycki/agent-skills/engineering\n", pinned), manifest.read_text())
         self.assertEqual(1, len(result.stdout.splitlines()), result.stdout)
         self.assertRegex(result.stdout, r"kzarzycki/agent-skills/engineering .*engineering-v0\.7\.0.* is below "
-                                        r"engineering-v0\.37\.68-dev.*raised to engineering-v0\.37\.68-dev; run mise run agent:sync")
+                                        r"engineering-v0\.37\.75-dev.*raised to engineering-v0\.37\.75-dev; run mise run agent:sync")
 
         # the `- git:` form with no ref gains one under it, its other keys kept
         manifest.write_text(before.replace("    - kzarzycki/agent-skills/engineering\n",
