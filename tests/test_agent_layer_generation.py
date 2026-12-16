@@ -2457,13 +2457,42 @@ class RenovateGenerationTest(unittest.TestCase):
             rule = rules[group]
             self.assertEqual((managers, ["verify"], True, False),
                              (rule["matchManagers"], rule["addLabels"], rule["draftPR"], rule["automerge"]))
-            self.assertEqual(["mise run agent:sync -- --refresh"], rule["postUpgradeTasks"]["commands"])
+            self.assertEqual("mise run agent:sync -- --refresh", rule["postUpgradeTasks"]["commands"][-1])  # the template group's check is tested apart
         maintenance = config["lockFileMaintenance"]
         self.assertEqual((True, rules["python (non-major)"]["schedule"], False),
                          (maintenance["enabled"], maintenance["schedule"], maintenance["automerge"]))
         tasks = mise_config(project)["tasks"]
         self.assertIn("deps:renovate", tasks)
         self.assertIn("^mise run agent:sync -- --refresh$", tasks["deps:renovate"]["run"])
+
+    def test_template_group_checks_for_conflict_markers_before_agent_sync(self) -> None:
+        config = json.loads((render(include_mise=True, include_agent_layer=True) / "renovate.json").read_text())
+        rules = {rule.get("groupName"): rule for rule in reversed(config["packageRules"])}
+        commands = rules["template"]["postUpgradeTasks"]["commands"]
+        self.assertEqual(2, len(commands))
+        self.assertIn("<<<<<<< ", commands[0])
+        self.assertEqual("mise run agent:sync -- --refresh", commands[1])
+        self.assertEqual(["mise run agent:sync -- --refresh"], rules["agent packages"]["postUpgradeTasks"]["commands"])
+
+    def test_conflict_marker_check_names_conflicted_files_and_passes_a_clean_tree(self) -> None:
+        config = json.loads((render(include_mise=True, include_agent_layer=True) / "renovate.json").read_text())
+        rules = {rule.get("groupName"): rule for rule in reversed(config["packageRules"])}
+        check = rules["template"]["postUpgradeTasks"]["commands"][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "sub").mkdir()
+            (tree / "mise.toml").write_text("[tools]\n")
+
+            def run() -> subprocess.CompletedProcess:
+                return subprocess.run(check, shell=True, cwd=tree, capture_output=True, text=True)
+
+            self.assertEqual(0, run().returncode)
+            (tree / "mise.toml").write_text("<<<<<<< before updating\n[tools]\n=======\n[tasks]\n>>>>>>> after updating\n")
+            (tree / "sub" / "a.yml").write_text("x: 1\n<<<<<<< before updating\n")
+            result = run()
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("./mise.toml", result.stderr)
+            self.assertIn("./sub/a.yml", result.stderr)
 
     def test_conda_tools_are_looked_up_in_conda_forge(self) -> None:
         config = json.loads((render(include_mise=True) / "renovate.json").read_text())

@@ -80,7 +80,12 @@
       "automerge": false,
       "ignoreScripts": false{% if include_agent_layer %},
       "postUpgradeTasks": {
-        "commands": ["mise run agent:sync -- --refresh"],
+        "commands": [
+          {%- if manager == 'copier' %}
+          "sh -c 'files=$(grep -rIl --exclude-dir=.git --exclude-dir=node_modules \"^<<<<<<< \" .); [ -z \"$files\" ] || { echo \"copier left conflict markers in:\" >&2; echo \"$files\" >&2; exit 1; }'",
+          {%- endif %}
+          "mise run agent:sync -- --refresh"
+        ],
         "executionMode": "branch"
       }{% endif %}
     },
