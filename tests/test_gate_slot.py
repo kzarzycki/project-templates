@@ -143,6 +143,17 @@ class GateSlotTest(unittest.TestCase):
                     self.host("10", form.format(load))
                     self.assertEqual(self.jobs(), jobs)
 
+    def test_a_caller_set_gate_jobs_is_kept_and_an_empty_one_is_sized(self) -> None:
+        self.host("10", "load averages: 9.99 1.00 0.50")
+        self.env["GATE_JOBS"] = "3"
+        self.assertEqual(self.jobs(), "3")
+        self.env["GATE_JOBS"] = ""
+        self.assertEqual(self.jobs(), "1")
+        del self.env["GATE_JOBS"]
+        self.assertEqual(self.jobs(), "1")
+        self.host("10", "load averages: 0.00 1.00 0.50")
+        self.assertEqual(self.jobs(), "10")
+
     def test_unreadable_cores_or_load_fall_back_to_one_core_and_no_load(self) -> None:
         self.host("", "no load here")
         self.assertEqual(self.jobs(), "1")

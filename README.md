@@ -82,7 +82,7 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   `.github/check-paths.yml`. Cost: about 1 minute (0.5 to 2) per push.
 - `check:unit` runs the tests through `scripts/gate-slot`, which holds one of the
   host's `GATE_SLOTS` (default 1) so parallel agents' gates queue instead of
-  overloading one machine, and exports `GATE_JOBS` (the free cores) for a
+  overloading one machine, and exports `GATE_JOBS` (the free cores, unless the caller set it, as CI does) for a
   parallel runner (`pytest -n "$GATE_JOBS"`). Under a run that already holds a
   slot and names it in `LOOP_GATE_SLOT_HELD`, as the loop's `local-ci` and
   `land` do and `gate-slot` itself does, it takes none, so a gate never waits on

@@ -1443,6 +1443,10 @@ class AgentLayerGenerationTest(unittest.TestCase):
         loop_jobs = yaml.safe_load((project / ".github/workflows/loop-ci.yml").read_text())["jobs"]
         self.assertEqual(["narrowed", "affected", "testmon-data", "nightly", "nightly-red", "loop-check"], list(loop_jobs))
         self.assertNotIn("pytest", workflow)
+        part_steps = yaml.safe_load(workflow)["jobs"]["part"]["steps"]
+        gate_jobs = [i for i, step in enumerate(part_steps) if "GATE_JOBS=" in step.get("run", "")]
+        self.assertEqual(1, len(gate_jobs))  # a runner runs one job: gate-slot keeps this instead of sizing from load
+        self.assertLess(gate_jobs[0], len(part_steps) - 1)  # before the step that runs the part
         approvals_run = tasks["loop:approvals"]["run"]
         self.assertEqual("gate", tasks["loop:approvals"]["alias"])
         self.assertIn("mise run agent:sync", approvals_run[0])
