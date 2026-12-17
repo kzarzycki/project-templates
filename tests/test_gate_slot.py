@@ -22,6 +22,8 @@ class GateSlotTest(unittest.TestCase):
         self.env = {**os.environ, "XDG_CACHE_HOME": self.cache}
         self.env.pop("GATE_SLOTS", None)
         self.env.pop("LOOP_GATE_SLOT_HELD", None)
+        self.env.pop("GATE_JOBS", None)  # a caller's value, or the gatekeeper heavy slot's, would decide the sizing under test
+        self.env.pop("CI", None)  # GitHub Actions sets CI=true, which sizes to every core
         self.env.pop("LC_ALL", None)  # the fake uptime keys on it: a runner's own LC_ALL=C would hide the override
 
     def start(self, *command: str) -> subprocess.Popen[str]:
