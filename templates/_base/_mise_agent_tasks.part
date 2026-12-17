@@ -78,7 +78,9 @@ case "$mode" in
   frozen)
     # apm writes no lock for a manifest that installs nothing, and --frozen refuses without one. A plain install
     # proves there is nothing: the check below refuses the lock or any file it writes.
-    if [ -f apm.lock.yaml ]; then apm install --frozen --target "$agent_targets"; else apm install --target "$agent_targets"; fi
+    # apm_modules/ is gitignored cache that survives a pack bump; --frozen reads its stale apm.yml instead of the
+    # lock's pinned commit and fails with "incompatible immutable requirements", so drop it and refetch from the lock.
+    if [ -f apm.lock.yaml ]; then rm -rf apm_modules; apm install --frozen --target "$agent_targets"; else apm install --target "$agent_targets"; fi
     ;;
 esac
 apm prune

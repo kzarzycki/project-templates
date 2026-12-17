@@ -314,6 +314,23 @@ class AgentMiseTasksTest(unittest.TestCase):
             self.commands(),
         )
 
+    def test_sync_frozen_clears_a_stale_apm_modules_before_installing(self) -> None:
+        # A gitignored apm_modules/ left by an older pack makes apm --frozen read its stale apm.yml (#334).
+        (self.project / "apm.lock.yaml").touch()
+        stale = self.project / "apm_modules/owner/pack/apm.yml"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("version: 0.0.1\n")
+        self.initialize_git()
+
+        result = self.run_task("agent:sync", "--frozen")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertFalse(stale.exists())
+        self.assertEqual(
+            f"{self.bin}/apm install --frozen --target claude,codex,antigravity", self.commands()[0]
+        )
+        self.assertIn(f"{self.bin}/apm audit --ci --no-policy", self.commands())
+
     def test_sync_frozen_without_a_lock_passes_only_when_apm_has_nothing_to_install(self) -> None:
         # apm writes no lock for a manifest that installs nothing, and its --frozen refuses without one.
         self.initialize_git()
