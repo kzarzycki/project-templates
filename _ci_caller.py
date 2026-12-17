@@ -52,6 +52,8 @@ REWRITTEN = {
     "if mise tasks ls --no-header | grep -q '^ci:narrowed '; then":
         "if grep -q '^ci:narrowed ' < <(mise tasks ls --no-header); then",
 }
+# The step the template's part job gained for #98 (the runner's cores as GATE_JOBS): a block without it is still the template's.
+GATE_STEP = re.compile(r'^\s*- run: echo "GATE_JOBS=\$\(getconf _NPROCESSORS_ONLN\)" >> "\$GITHUB_ENV"$')
 # `pre-commit run` in a step, and the same run through mise (mise exec / mise x), which installs its tools
 PRE_COMMIT_RUN = re.compile(r"(?<![\w-])pre-commit\s+run(?![\w-])")
 THROUGH_MISE = re.compile(r"(?<![\w-])mise\s+(?:exec|x)(?![\w-]).*?(?<![\w-])pre-commit\s+run(?![\w-])")
@@ -68,7 +70,7 @@ def code(lines: list[str]) -> list[str]:
         line = re.sub(r"(uses: [^@\s]+)@\S+", r"\1", line)
         for old, new in REWRITTEN.items():
             line = line.replace(old, new)
-        if line.strip():
+        if line.strip() and not GATE_STEP.match(line):
             found.append(line)
     indent = lambda line: len(line) - len(line.lstrip())
     kept, i = [], 0
