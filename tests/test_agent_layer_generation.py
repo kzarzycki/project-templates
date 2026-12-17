@@ -1443,10 +1443,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
         loop_jobs = yaml.safe_load((project / ".github/workflows/loop-ci.yml").read_text())["jobs"]
         self.assertEqual(["narrowed", "affected", "testmon-data", "nightly", "nightly-red", "loop-check"], list(loop_jobs))
         self.assertNotIn("pytest", workflow)
-        part_steps = yaml.safe_load(workflow)["jobs"]["part"]["steps"]
-        gate_jobs = [i for i, step in enumerate(part_steps) if "GATE_JOBS=" in step.get("run", "")]
-        self.assertEqual(1, len(gate_jobs))  # a runner runs one job: gate-slot keeps this instead of sizing from load
-        self.assertLess(gate_jobs[0], len(part_steps) - 1)  # before the step that runs the part
         approvals_run = tasks["loop:approvals"]["run"]
         self.assertEqual("gate", tasks["loop:approvals"]["alias"])
         self.assertIn("mise run agent:sync", approvals_run[0])
@@ -1697,7 +1693,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                             if "run" in step and job_name != "loop-check":  # loop-check only reads the results of the jobs it needs
                                 # The exceptions: the pack's own scripts, which the loop's narrowed and nightly steps call,
                                 # and CI's optional ci:narrowed hook, which runs the task only when the project has one.
-                                self.assertRegex(step["run"], r"^(mise run \S+|echo .GATE_JOBS=\$\(getconf _NPROCESSORS_ONLN\). >> .\$GITHUB_ENV.|uv run \.agents/skills/(gatekeeper/scripts/\S+|engineering-loop/scripts/nightly)\.py [^\n]+|if grep -q '\^ci:narrowed ' < <\(mise tasks ls --no-header\); then mise run ci:narrowed; else [^\n]+; fi\n)$", f"{workflow.name} {job_name}")
+                                self.assertRegex(step["run"], r"^(mise run \S+|uv run \.agents/skills/(gatekeeper/scripts/\S+|engineering-loop/scripts/nightly)\.py [^\n]+|if grep -q '\^ci:narrowed ' < <\(mise tasks ls --no-header\); then mise run ci:narrowed; else [^\n]+; fi\n)$", f"{workflow.name} {job_name}")
 
                 # The ruleset's names: CI's aggregate and lint as GitHub names a called job's check (`<caller job> / <job>`),
                 # the loop's own check and the status the approvals step posts.

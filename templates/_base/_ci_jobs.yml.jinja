@@ -63,8 +63,6 @@
       # mise installs the pinned tools; each part is the same task agents run.
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
       - run: mise run setup:dev
-      # A runner runs one job, so every core is free: gate-slot keeps this instead of sizing from the load.
-      - run: echo "GATE_JOBS=$(getconf _NPROCESSORS_ONLN)" >> "$GITHUB_ENV"
       - env:
           PART: {% raw %}${{ matrix.part }}{% endraw %}
           BASE_REF: {{ base_ref }}

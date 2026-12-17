@@ -154,6 +154,16 @@ class GateSlotTest(unittest.TestCase):
         self.host("10", "load averages: 0.00 1.00 0.50")
         self.assertEqual(self.jobs(), "10")
 
+    def test_ci_true_uses_every_core_whatever_the_load_and_a_set_value_still_wins(self) -> None:
+        self.host("2", "load averages: 1.50 1.00 0.50")
+        self.env["CI"] = "true"
+        self.assertEqual(self.jobs(), "2")
+        self.env["GATE_JOBS"] = "1"
+        self.assertEqual(self.jobs(), "1")
+        del self.env["GATE_JOBS"]
+        self.env["CI"] = "false"
+        self.assertEqual(self.jobs(), "1")
+
     def test_unreadable_cores_or_load_fall_back_to_one_core_and_no_load(self) -> None:
         self.host("", "no load here")
         self.assertEqual(self.jobs(), "1")
