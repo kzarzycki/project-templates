@@ -72,6 +72,11 @@ def fake_executable(directory: Path, name: str) -> None:
             '  rm -f "$FAKE_APM_PRUNE_REMOVES"\n'
             "fi\n"
             'if [ "${1:-}" = "install" ] && '
+            '[ -n "${FAKE_APM_INSTALL_REFUSES_IF_PRESENT:-}" ] && '
+            '[ -e "$FAKE_APM_INSTALL_REFUSES_IF_PRESENT" ]; then\n'
+            '  echo "stale path present at install" >&2; exit 9\n'
+            "fi\n"
+            'if [ "${1:-}" = "install" ] && '
             '[ -n "${FAKE_APM_INSTALL_WRITES:-}" ]; then\n'
             '  printf "written by install\\n" > "$FAKE_APM_INSTALL_WRITES"\n'
             "fi\n"
@@ -321,6 +326,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         stale.parent.mkdir(parents=True)
         stale.write_text("version: 0.0.1\n")
         self.initialize_git()
+        self.env["FAKE_APM_INSTALL_REFUSES_IF_PRESENT"] = str(stale)  # the install must already find it gone
 
         result = self.run_task("agent:sync", "--frozen")
 
