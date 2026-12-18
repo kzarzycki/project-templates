@@ -26,8 +26,8 @@ levels:
   critical:
     merge: approval
 
-verifier:
-  cross_family: preferred
+# Cross-family verification: personal best-effort setup goes in ~/.agents/loop.yml; keep `verifier.cross_family: required` here
+# for hard team gates only. See https://github.com/kzarzycki/agent-skills/blob/main/docs/guides/cross-family.md
 
 loop:
   session_field_id: 50381584   # the `Session` issue field's REST id
