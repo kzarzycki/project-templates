@@ -64,7 +64,7 @@ class Project(contextlib.AbstractContextManager):
         self.sha = git("rev-parse", "HEAD")
         self.env = mock.patch.dict(os.environ, {}, clear=False)
         self.env.start()
-        for name in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "TESTMON_BASE"):
+        for name in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "GITHUB_BASE_REF", "TESTMON_BASE"):
             os.environ.pop(name, None)
         return self
 
