@@ -30,7 +30,7 @@ LOOP_PATHS = (
 )
 # Files every project has whose content the loop sets: its issue forms add a kind label and a component dropdown (#237),
 # and pre-commit checks .gatekeeper.yml and .agents/loop.yml on commit (lint:loop-config, #252).
-LOOP_SHAPED = {".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/enhancement.yml", ".pre-commit-config.yaml"}
+LOOP_SHAPED = {"renovate.json", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/enhancement.yml", ".pre-commit-config.yaml"}
 # The shared files the loop edits (#227): its line under AGENTS.md's title, and README.md's Engineering loop section,
 # which the update's _loop_docs.py migration adds or removes since README.md is a seed no merge reaches.
 LINE_FILE = "AGENTS.md"

@@ -14,7 +14,7 @@ from unittest.mock import patch
 import yaml
 
 from tests.test_agent_layer_generation import ROOT, gatekeeper_scripts, render
-from tests.test_pack_declared_lines import PackDeclaredLinesTest
+from tests import test_pack_declared_lines
 from tests.test_yaml_layout import PROBE
 
 
@@ -111,9 +111,9 @@ class LoopDefaultsTest(unittest.TestCase):
         self.assertTrue(ignored("installed"))
         self.assertNotIn("!/.claude/skills", (rendered() / ".gitignore").read_text())
 
-    def synced(self) -> PackDeclaredLinesTest:
+    def synced(self) -> test_pack_declared_lines.PackDeclaredLinesTest:
         """The pack-lines harness (fake apm, real mise task) on a project that ships own_skills."""
-        harness = PackDeclaredLinesTest("test_mise_lists_a_task_a_pack_ships")
+        harness = test_pack_declared_lines.PackDeclaredLinesTest("test_mise_lists_a_task_a_pack_ships")
         with patch(
             "tests.test_pack_declared_lines.render",
             return_value=rendered(own_skills="['review']", include_fnox=False),
