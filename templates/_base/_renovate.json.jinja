@@ -1,3 +1,4 @@
+{% set verified = include_agent_layer and loop -%}
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
@@ -17,12 +18,12 @@
   },
   "packageRules": [
     {
-      "description": "Routine: patch and minor updates of the other ecosystems, one group a week; Renovate automerges it once its checks and the verifier pass.",
+      "description": "Routine: patch and minor updates of the other ecosystems, one group a week; Renovate automerges it once its checks and the verifier pass (where the project has no verifier gate, it only opens the PR).",
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
       "groupName": "other dependencies (non-major)",
       "schedule": ["* 0-5 * * 1"],
       "minimumReleaseAge": "3 days",
-      "automerge": true
+      "automerge": {{ "true" if verified else "false" }}
     },
     {
       "description": "Routine: patch and minor updates of github-actions, one group a week; it automerges once its checks and the verifier pass.",
@@ -31,7 +32,7 @@
       "groupName": "github-actions (non-major)",
       "schedule": ["* 0-5 * * 1"],
       "minimumReleaseAge": "3 days",
-      "automerge": true
+      "automerge": {{ "true" if verified else "false" }}
     },
     {
       "description": "Routine: patch and minor updates of npm, one group a week; it automerges once its checks and the verifier pass.",
@@ -40,7 +41,7 @@
       "groupName": "npm (non-major)",
       "schedule": ["* 0-5 * * 1"],
       "minimumReleaseAge": "3 days",
-      "automerge": true
+      "automerge": {{ "true" if verified else "false" }}
     },
     {
       "description": "Routine: patch and minor updates of python, one group a week; it automerges once its checks and the verifier pass.",
@@ -49,7 +50,7 @@
       "groupName": "python (non-major)",
       "schedule": ["* 0-5 * * 1"],
       "minimumReleaseAge": "3 days",
-      "automerge": true
+      "automerge": {{ "true" if verified else "false" }}
     },
     {
       "description": "Verify: a major update gets its own draft PR, which an agent reviews before it lands.",
@@ -70,6 +71,15 @@
     {
       "description": "Critical: core runtime updates (python, uv, node, mise tools, base images) are never automerged and are rated critical.",
       "matchManagers": ["mise", "dockerfile", "docker-compose", "pyenv", "nvm", "asdf"],
+      "groupName": "core runtime",
+      "schedule": ["* 0-5 * * 1"],
+      "addLabels": ["verify", "risk:critical"],
+      "draftPR": true,
+      "automerge": false
+    },
+    {
+      "description": "Critical: a base image (Dockerfile FROM, compose, dev container, Kubernetes, Helm) is core runtime wherever it is declared: the docker datasource, not one manager.",
+      "matchDatasources": ["docker"],
       "groupName": "core runtime",
       "schedule": ["* 0-5 * * 1"],
       "addLabels": ["verify", "risk:critical"],

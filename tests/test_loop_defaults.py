@@ -8,12 +8,13 @@ import re
 import subprocess
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
-from tests.test_agent_layer_generation import ROOT, render
+from tests.test_agent_layer_generation import ROOT, gatekeeper_scripts, render
+from tests.test_pack_declared_lines import PackDeclaredLinesTest
 from tests.test_yaml_layout import PROBE
-from tests.test_agent_layer_generation import gatekeeper_scripts
 
 
 def rendered(project_type: str = "software/python", **answers: object) -> Path:
@@ -29,10 +30,19 @@ class LoopDefaultsTest(unittest.TestCase):
         for project_type in ("software/python", "software/node", "authoring/content"):
             with self.subTest(project_type):
                 rules = policy(rendered(project_type))
-                self.assertEqual({"spec": "approval", "merge": "gates"}, rules["levels"]["high"])
-                self.assertEqual([".github/**", ".gatekeeper.yml", ".agents/loop.*"], rules["risk"]["critical_paths"])
-                listed = rules["risk"].get("paths", []) + rules["risk"]["critical_paths"]
-                self.assertFalse([path for path in listed if path.startswith("apm.")], listed)
+                self.assertEqual(
+                    {"spec": "approval", "merge": "gates"}, rules["levels"]["high"]
+                )
+                self.assertEqual(
+                    [".github/**", ".gatekeeper.yml", ".agents/loop.*"],
+                    rules["risk"]["critical_paths"],
+                )
+                listed = (
+                    rules["risk"].get("paths", []) + rules["risk"]["critical_paths"]
+                )
+                self.assertFalse(
+                    [path for path in listed if path.startswith("apm.")], listed
+                )
                 self.assertEqual("required", rules["bot"]["pack-bump"]["verifier"])
                 self.assertEqual("required", rules["bot"]["renovate"]["verifier"])
 
@@ -45,14 +55,34 @@ class LoopDefaultsTest(unittest.TestCase):
         self.assertIn("docs/**", paths)
         self.assertIn("tests/**", paths)
         self.assertEqual({"required": True, "cap": 3}, rules["loop"])
-        self.assertEqual({"project/*": {"loop": {"required": False, "spec_required": False}}}, rules["targets"])
-        self.assertEqual({"loop": {"ignore_branches": ["spike/*", "project/*"]}}, yaml.safe_load((project / ".agents/loop.yml").read_text()))
+        self.assertEqual(
+            {"project/*": {"loop": {"required": False, "spec_required": False}}},
+            rules["targets"],
+        )
+        self.assertEqual(
+            {"loop": {"ignore_branches": ["spike/*", "project/*"]}},
+            yaml.safe_load((project / ".agents/loop.yml").read_text()),
+        )
         done = subprocess.run(
-            ["uv", "run", "-q", "--with", "PyYAML==6.0.3", "python", "-c", PROBE, str(gatekeeper_scripts()), str(project / ".gatekeeper.yml")],
-            capture_output=True, text=True,
+            [
+                "uv",
+                "run",
+                "-q",
+                "--with",
+                "PyYAML==6.0.3",
+                "python",
+                "-c",
+                PROBE,
+                str(gatekeeper_scripts()),
+                str(project / ".gatekeeper.yml"),
+            ],
+            capture_output=True,
+            text=True,
         )
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
-        self.assertEqual({"required": True, "cap": 3}, json.loads(done.stdout)["loop"] | {})
+        self.assertEqual(
+            {"required": True, "cap": 3}, json.loads(done.stdout)["loop"] | {}
+        )
 
     def test_own_skills_stay_tracked_through_gitignore_negations(self) -> None:
         text = (rendered(own_skills="['review', 'deploy']") / ".gitignore").read_text()
@@ -60,18 +90,93 @@ class LoopDefaultsTest(unittest.TestCase):
         # agent:sync fills the pack block between the markers the template renders, so the negations stay last and win
         project = rendered(own_skills="['review', 'deploy']")
         ignore = project / ".gitignore"
-        ignore.write_text(ignore.read_text().replace("# <<< pack-declared", ".claude/skills/*\n# <<< pack-declared", 1))
+        ignore.write_text(
+            ignore.read_text().replace(
+                "# <<< pack-declared", ".claude/skills/*\n# <<< pack-declared", 1
+            )
+        )
         subprocess.run(["git", "init", "-q"], cwd=project, check=True)
         for name in ("review", "deploy", "installed"):
             (project / ".claude/skills" / name).mkdir(parents=True)
             (project / ".claude/skills" / name / "SKILL.md").write_text("x")
-        ignored = lambda name: subprocess.run(["git", "check-ignore", "-q", f".claude/skills/{name}/SKILL.md"], cwd=project).returncode == 0
+        ignored = lambda name: (
+            subprocess.run(
+                ["git", "check-ignore", "-q", f".claude/skills/{name}/SKILL.md"],
+                cwd=project,
+            ).returncode
+            == 0
+        )
         self.assertFalse(ignored("review") or ignored("deploy"))
         self.assertTrue(ignored("installed"))
         self.assertNotIn("!/.claude/skills", (rendered() / ".gitignore").read_text())
 
+    def synced(self) -> PackDeclaredLinesTest:
+        """The pack-lines harness (fake apm, real mise task) on a project that ships own_skills."""
+        harness = PackDeclaredLinesTest("test_mise_lists_a_task_a_pack_ships")
+        with patch(
+            "tests.test_pack_declared_lines.render",
+            return_value=rendered(own_skills="['review']", include_fnox=False),
+        ):
+            harness.setUp()
+        (harness.pack / "gitignore.lines").unlink()
+        return harness
+
+    def test_own_skills_survive_agent_sync_through_the_markers(self) -> None:
+        harness = self.synced()
+        harness.sync()  # no pack ships lines: the markers the template rendered must stay, or the next sync appends the block after the negations
+        text = (harness.project / ".gitignore").read_text()
+        self.assertLess(
+            text.index("# >>> pack-declared"), text.index("!/.claude/skills/review")
+        )
+        (harness.pack / "gitignore.lines").write_text(".claude/skills/*\n")
+        harness.sync()
+        for name in ("review", "installed"):
+            (harness.project / ".claude/skills" / name).mkdir(
+                parents=True, exist_ok=True
+            )
+            (harness.project / ".claude/skills" / name / "SKILL.md").write_text("x")
+        self.assertFalse(harness.ignored(".claude/skills/review/SKILL.md"))
+        self.assertTrue(harness.ignored(".claude/skills/installed/SKILL.md"))
+
+    def test_frozen_sync_does_not_tell_a_contributor_to_commit_installed_skills(
+        self,
+    ) -> None:
+        harness = self.synced()
+        installed = harness.project / ".claude/skills/installed/SKILL.md"
+        installed.parent.mkdir(parents=True)
+        installed.write_text("installed")
+        done = harness.mise("run", "--skip-tools", "agent:sync", "--", "--frozen")
+        self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+        self.assertIn("frozen agent configuration changed", done.stderr)
+        self.assertNotRegex(
+            done.stderr, r"(?i)commit the resulting|commit the installed"
+        )
+
+    def test_own_skills_must_be_a_list_of_literal_names(self) -> None:
+        for bad in (
+            "review",
+            "['*']",
+            "['a/b']",
+            "['..']",
+            "['!x']",
+            '["a\\n!.env"]',
+            "[null]",
+            "[1]",
+            "[[]]",
+            "['']",
+        ):
+            with self.subTest(bad):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    rendered(own_skills=bad)
+        for good in ("[]", "['review', 'deploy-2', 'a.b_c']"):
+            with self.subTest(good):
+                rendered(own_skills=good)
+
     def test_no_message_tells_a_contributor_to_commit_installed_skills(self) -> None:
-        pattern = re.compile(r"commit (its|the) output|commit the installed", re.IGNORECASE)
+        pattern = re.compile(
+            r"commit (its|the) output|commit the installed|commit the resulting",
+            re.IGNORECASE,
+        )
         for path in [*(ROOT / "templates").rglob("*"), ROOT / "_pack_pin.sh"]:
             if path.is_file():
                 self.assertIsNone(pattern.search(path.read_text(errors="ignore")), path)
@@ -84,7 +189,12 @@ class RenovateTiersTest(unittest.TestCase):
 
     def test_renovate_tiers(self) -> None:
         rules = self.config()
-        routine = [r for r in rules if r.get("description", "").startswith("Routine:") and "patch" in r.get("matchUpdateTypes", [])]
+        routine = [
+            r
+            for r in rules
+            if r.get("description", "").startswith("Routine:")
+            and "patch" in r.get("matchUpdateTypes", [])
+        ]
         self.assertTrue(routine)
         for rule in routine:
             self.assertIs(True, rule["automerge"], rule["description"])
@@ -93,7 +203,14 @@ class RenovateTiersTest(unittest.TestCase):
         critical = [r for r in rules if "risk:critical" in r.get("addLabels", [])]
         for rule in critical:
             self.assertIs(False, rule["automerge"], rule["description"])
-        by_kind = {kind: [r for r in critical if r["description"].startswith(f"{kind}") or kind in r["description"]] for kind in ("major", "0.x", "core runtime", "security-sensitive")}
+        by_kind = {
+            kind: [
+                r
+                for r in critical
+                if r["description"].startswith(f"{kind}") or kind in r["description"]
+            ]
+            for kind in ("major", "0.x", "core runtime", "security-sensitive")
+        }
         for kind, found in by_kind.items():
             self.assertTrue(found, kind)
         major = [r for r in critical if r.get("matchUpdateTypes") == ["major"]]
@@ -104,7 +221,12 @@ class RenovateTiersTest(unittest.TestCase):
         self.assertFalse(re.match(zero[0]["matchCurrentVersion"].strip("/"), "1.4.1"))
         runtime = [r for r in critical if "mise" in r.get("matchManagers", [])]
         self.assertIn("dockerfile", runtime[0]["matchManagers"])
-        self.assertTrue(any({"python", "uv", "node"} <= set(r.get("matchPackageNames", [])) for r in critical))
+        self.assertTrue(
+            any(
+                {"python", "uv", "node"} <= set(r.get("matchPackageNames", []))
+                for r in critical
+            )
+        )
         # Renovate lets a later rule override an earlier one, so every critical rule follows every routine automerge rule
         last_routine = max(rules.index(r) for r in routine)
         for rule in critical:
@@ -112,6 +234,90 @@ class RenovateTiersTest(unittest.TestCase):
         sensitive = [r for r in critical if r.get("groupName") == "security-sensitive"]
         self.assertEqual(1, len(sensitive))  # one named list, edited in one place
         self.assertIn("cryptography", sensitive[0]["matchPackageNames"])
+
+    @staticmethod
+    def decide(
+        rules: list[dict],
+        manager: str,
+        datasource: str,
+        name: str,
+        update: str,
+        current: str = "1.2.3",
+    ) -> dict:
+        """What Renovate decides for one update: every matching rule applies in order, a later one overriding an earlier."""
+
+        def matches(rule: dict) -> bool:
+            for field, value in (
+                ("matchManagers", manager),
+                ("matchDatasources", datasource),
+                ("matchUpdateTypes", update),
+            ):
+                if field in rule and value not in rule[field]:
+                    return False
+            if "matchPackageNames" in rule and name not in rule["matchPackageNames"]:
+                return False
+            if "matchCurrentVersion" in rule and not re.match(
+                rule["matchCurrentVersion"].strip("/"), current
+            ):
+                return False
+            return True
+
+        decision: dict = {"automerge": False, "labels": []}
+        for rule in rules:
+            if "overridePackageName" in rule or not matches(rule):
+                continue
+            decision["automerge"] = rule.get("automerge", decision["automerge"])
+            decision["labels"] += rule.get("addLabels", [])
+        return decision
+
+    def test_decisions_per_dependency(self) -> None:
+        rules = self.config()
+        critical = lambda d: "risk:critical" in d["labels"] and d["automerge"] is False
+        for manager, datasource, name in (
+            ("dockerfile", "docker", "alpine"),
+            ("docker-compose", "docker", "postgres"),
+            ("devcontainer", "docker", "alpine"),
+            ("kubernetes", "docker", "nginx"),
+            ("helm-values", "docker", "redis"),
+        ):
+            with self.subTest(manager):
+                self.assertTrue(
+                    critical(self.decide(rules, manager, datasource, name, "patch"))
+                )
+        self.assertTrue(
+            critical(self.decide(rules, "mise", "github-releases", "uv", "patch"))
+        )
+        self.assertTrue(
+            critical(self.decide(rules, "npm", "npm", "jsonwebtoken", "patch"))
+        )
+        self.assertTrue(critical(self.decide(rules, "npm", "npm", "left-pad", "major")))
+        self.assertTrue(
+            critical(self.decide(rules, "npm", "npm", "left-pad", "minor", "0.4.1"))
+        )
+        for update in ("patch", "minor"):
+            self.assertEqual(
+                {"automerge": True, "labels": []},
+                self.decide(rules, "npm", "npm", "left-pad", update),
+            )
+            self.assertEqual(
+                {"automerge": True, "labels": []},
+                self.decide(rules, "pep621", "pypi", "requests", update),
+            )
+
+    def test_no_automerge_without_a_verifier_gate(self) -> None:
+        for answers in ({"loop": False}, {"include_agent_layer": False}):
+            with self.subTest(answers):
+                project = render("software/python", **answers)
+                self.assertFalse((project / ".gatekeeper.yml").exists())
+                rules = json.loads((project / "renovate.json").read_text())[
+                    "packageRules"
+                ]
+                self.assertFalse(
+                    [r for r in rules if r.get("automerge") is True], answers
+                )
+                self.assertFalse(
+                    self.decide(rules, "npm", "npm", "left-pad", "patch")["automerge"]
+                )
 
     def test_renovate_tiers_hold_with_the_agent_layer_off(self) -> None:
         json.loads((rendered(include_agent_layer=False) / "renovate.json").read_text())

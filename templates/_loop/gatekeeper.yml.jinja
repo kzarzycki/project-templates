@@ -15,11 +15,14 @@ spec:
     - sub-issue
     - paths:   # a spec labelled spec:paths whose PR stays inside these globs: docs and tests only
         - docs/**
-        - "**/*.md"
+        - "*.md"
         - tests/**
-        - "**/test_*.py"
-        - "**/*.test.*"
-        - "**/*.spec.*"
+        - test_*.py
+        - "*/test_*.py"
+        - "*.test.[jt]s"
+        - "*.test.[jt]sx"
+        - "*.spec.[jt]s"
+        - "*.spec.[jt]sx"
 
 loop:
   # the default (or integration) branch keeps the full loop: a trail on every PR, and at most `cap` verifier rounds
@@ -64,7 +67,8 @@ risk:
   paths:
     - CODEOWNERS
   # critical: a PR touching one also needs a person's go on its head. A `risk:critical` label (Renovate's core and
-  # security-sensitive tiers, renovate.json) rates a PR critical as well.
+  # security-sensitive tiers, renovate.json) rates a PR critical as well, but only on a pack that holds agent-skills#4674
+  # (the gatekeeper then reads the label); an older pack checks the paths alone.
   critical_paths:
     - .github/**
     - .gatekeeper.yml

@@ -68,7 +68,7 @@ if [ "$mode" = frozen ]; then
   if [ -n "$frozen_changes" ]; then
     echo "error: frozen agent configuration changed:" >&2
     echo "$frozen_changes" >&2
-    echo "run 'mise run agent:sync' and commit the resulting agent configuration" >&2
+    echo "run 'mise run agent:sync'; commit only apm.yml and apm.lock.yaml and the files you own, never an installed skill" >&2
     exit 1
   fi
 fi
@@ -154,7 +154,7 @@ if [ "$mode" = frozen ]; then
   if [ -n "$frozen_changes" ]; then
     echo "error: frozen agent configuration changed:" >&2
     echo "$frozen_changes" >&2
-    echo "run 'mise run agent:sync' and commit the resulting agent configuration" >&2
+    echo "run 'mise run agent:sync'; commit only apm.yml and apm.lock.yaml and the files you own, never an installed skill" >&2
     exit 1
   fi
 fi
