@@ -332,11 +332,8 @@ class NarrowedCiTest(unittest.TestCase):
                 self.assertEqual("read" if python else None, part["permissions"].get("actions"))
                 run = next(s for s in part["steps"] if s.get("run") == 'mise run "$PART"')
                 self.assertEqual("${{ github.token }}" if python else None, run["env"].get("GH_TOKEN"))
-        # without the loop there is no test:affected, so no grant
-        part = workflow("software/python", "loop-checks", loop=False)[0]["jobs"]["part"]
-        self.assertNotIn("actions", part["permissions"])
-        # the check sees the matrix's `mise run "$PART"` as a restore only through the part job's own test above
-        # (a literal command scan cannot know which part runs), so it is asserted here, not by RESTORES.
+        # the same file with the loop off or on: turning the loop on or off never rewrites loop-checks.yml
+        self.assertEqual(workflow("software/python", "loop-checks", loop=False)[1], workflow("software/python", "loop-checks")[1])
 
     def test_only_the_restoring_steps_of_a_python_project_get_the_github_token_and_the_grant(self) -> None:
         for project_type, answers in LEAVES:

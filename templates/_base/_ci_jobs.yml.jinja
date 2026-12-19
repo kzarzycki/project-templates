@@ -51,7 +51,7 @@
 {%- set python = project_type == 'software/python' or (project_type == 'ai/mcp' and (language | default('')) == 'python') %}
     permissions:
       contents: read
-{% if loop and python %}      actions: read # test:affected (a narrowed PR's test part) downloads the default branch's testmon data
+{% if python %}      actions: read # a narrowed PR's test part, test:affected, downloads the default branch's testmon data
 {% endif %}    env:
       UV_LOCKED: "1" # a uv sync fails on a stale uv.lock instead of rewriting it
     strategy:
@@ -69,7 +69,7 @@
       - env:
           PART: {% raw %}${{ matrix.part }}{% endraw %}
           BASE_REF: {{ base_ref }}
-{% if loop and python %}          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh lists the testmon data for test:affected
+{% if python %}          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh lists the testmon data for test:affected
 {% endif %}        run: mise run "$PART"
   # The floor of every PR push: lint on the changed files, no tests and no build, whatever gates the rest
   # (a project that gates only in the merge queue still lints each push). It has no path filter. A draft
