@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -121,6 +122,50 @@ class LoopDefaultsTest(unittest.TestCase):
         (harness.pack / "gitignore.lines").unlink()
         return harness
 
+    def test_spec_paths_approve_tests_and_docs_only(self) -> None:
+        sys.path.insert(0, str(gatekeeper_scripts()))
+        import gatekeeper as g
+
+        rules = g.Policy((rendered() / ".gatekeeper.yml").read_text())
+        issue = {
+            "number": 1,
+            "author": {"login": "writer"},
+            "labels": {"nodes": [{"name": "spec:paths"}]},
+        }
+
+        def verdict(path: str) -> object:
+            with (
+                patch.object(g, "writer", return_value=True),
+                patch.object(g, "touched", return_value=[path]),
+            ):
+                return g.scoped({"labels": {"nodes": []}}, issue, rules)
+
+        # one path per glob that no other glob matches, so removing any single glob fails here
+        for path in (
+            "docs/a.txt",
+            "src/notes.md",
+            "tests/a.py",
+            "test/a.py",
+            "pkg/tests/a.py",
+            "pkg/test/a.py",
+            "src/a.test.js",
+            "src/a.test.tsx",
+            "src/a.spec.ts",
+            "src/a.spec.jsx",
+        ):
+            with self.subTest(path):
+                self.assertFalse(verdict(path), path)
+        # `*` crosses `/` in the matcher: a directory or file name that merely starts with test_ is production code
+        for path in (
+            "test_service/production.py",
+            "src/test_files/production.py",
+            "src/app.py",
+            "src/openapi.spec.yaml",
+            "src/contest/app.py",
+        ):
+            with self.subTest(path):
+                self.assertTrue(verdict(path), path)
+
     def test_own_skills_survive_agent_sync_through_the_markers(self) -> None:
         harness = self.synced()
         harness.sync()  # no pack ships lines: the markers the template rendered must stay, or the next sync appends the block after the negations
@@ -163,6 +208,7 @@ class LoopDefaultsTest(unittest.TestCase):
             "[null]",
             "[1]",
             "[[]]",
+            "{review: false}",
             "['']",
         ):
             with self.subTest(bad):
@@ -294,6 +340,19 @@ class RenovateTiersTest(unittest.TestCase):
         self.assertTrue(
             critical(self.decide(rules, "npm", "npm", "left-pad", "minor", "0.4.1"))
         )
+        for manager, datasource, name in (
+            ("npm", "npm", "left-pad"),
+            ("github-actions", "github-tags", "actions/checkout"),
+            ("pep621", "pypi", "requests"),
+            ("cargo", "crate", "serde"),
+        ):
+            for update in ("pin", "digest"):
+                with self.subTest((name, update)):
+                    self.assertFalse(
+                        self.decide(rules, manager, datasource, name, update)[
+                            "automerge"
+                        ]
+                    )
         for update in ("patch", "minor"):
             self.assertEqual(
                 {"automerge": True, "labels": []},

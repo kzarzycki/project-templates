@@ -13,12 +13,16 @@ spec:
     - bug
     - follow-up
     - sub-issue
-    - paths:   # a spec labelled spec:paths whose PR stays inside these globs: docs and tests only
+    # a spec labelled spec:paths whose PR stays inside these globs: docs and tests only. The matcher's `*` also crosses
+    # `/`, so a file-name glob such as `test_*.py` would approve production code under `test_service/`: tests are
+    # named by directory.
+    - paths:
         - docs/**
         - "*.md"
         - tests/**
-        - test_*.py
-        - "*/test_*.py"
+        - test/**
+        - "*/tests/**"
+        - "*/test/**"
         - "*.test.[jt]s"
         - "*.test.[jt]sx"
         - "*.spec.[jt]s"

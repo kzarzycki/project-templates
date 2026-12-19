@@ -19,7 +19,7 @@
   "packageRules": [
     {
       "description": "Routine: patch and minor updates of the other ecosystems, one group a week; Renovate automerges it once its checks and the verifier pass (where the project has no verifier gate, it only opens the PR).",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchUpdateTypes": ["minor", "patch"],
       "groupName": "other dependencies (non-major)",
       "schedule": ["* 0-5 * * 1"],
       "minimumReleaseAge": "3 days",
@@ -27,7 +27,7 @@
     },
     {
       "description": "Routine: patch and minor updates of github-actions, one group a week; it automerges once its checks and the verifier pass.",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchUpdateTypes": ["minor", "patch"],
       "matchManagers": ["github-actions"],
       "groupName": "github-actions (non-major)",
       "schedule": ["* 0-5 * * 1"],
@@ -36,7 +36,7 @@
     },
     {
       "description": "Routine: patch and minor updates of npm, one group a week; it automerges once its checks and the verifier pass.",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchUpdateTypes": ["minor", "patch"],
       "matchManagers": ["npm"],
       "groupName": "npm (non-major)",
       "schedule": ["* 0-5 * * 1"],
@@ -45,7 +45,7 @@
     },
     {
       "description": "Routine: patch and minor updates of python, one group a week; it automerges once its checks and the verifier pass.",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchUpdateTypes": ["minor", "patch"],
       "matchManagers": ["pep621", "pip_requirements", "pip_setup", "poetry", "pdm", "pyenv", "uv"],
       "groupName": "python (non-major)",
       "schedule": ["* 0-5 * * 1"],

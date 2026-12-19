@@ -86,7 +86,7 @@ own_skills:
   type: yaml
   default: []
   when: "{{ include_mise and include_agent_layer }}"
-  validator: "{% set bad = namespace(any=own_skills is not sequence or own_skills is string) %}{% if not bad.any %}{% for name in own_skills %}{% if name is not string or not (name | regex_search('^[A-Za-z0-9][A-Za-z0-9._-]*\\Z')) %}{% set bad.any = true %}{% endif %}{% endfor %}{% endif %}{% if bad.any %}a list of skill names: letters, digits, '.', '_' and '-' only, no path or pattern characters{% endif %}"
+  validator: "{% set bad = namespace(any=own_skills is not sequence or own_skills is string or own_skills is mapping) %}{% if not bad.any %}{% for name in own_skills %}{% if name is not string or not (name | regex_search('^[A-Za-z0-9][A-Za-z0-9._-]*\\Z')) %}{% set bad.any = true %}{% endif %}{% endfor %}{% endif %}{% if bad.any %}a list of skill names: letters, digits, '.', '_' and '-' only, no path or pattern characters{% endif %}"
   help: "Names of this project's own shipped skills, each a tracked symlink at .claude/skills/<name>? The .gitignore then keeps each tracked beside the installed skills it ignores. Leave empty for none."
 
 include_fnox:
