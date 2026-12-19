@@ -45,10 +45,7 @@ risk:
     - .gatekeeper.yml
     - .agents/loop.yml
     - .agents/loop.md
-{% if include_agent_layer and skills == 'installed' %}    # nothing of the packs is committed, so a PR could point the lock at other gate code and the diff would show a hash
-    - apm.yml
-    - apm.lock.yaml
-{% endif %}
+
 bot:
   # Bot lanes: a bot's PRs land under the paths and verifier mode set here, on your token (see .agents/loop.md § Approvals).
   pack-bump:   # the pack's own bump PRs, which `apm.lock.yaml` pins to a release tag

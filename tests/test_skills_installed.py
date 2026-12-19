@@ -136,11 +136,6 @@ class SkillsInstalledTest(unittest.TestCase):
                 first_use = min(i for i, step in enumerate(steps) if ".agents/skills" in step or step.startswith("mise run"))
                 self.assertLess(next(i for i, step in enumerate(steps) if INSTALL in step), first_use, f"{name}:{job} installs after its first pack call")
 
-    def test_the_lock_and_manifest_are_risk_paths(self) -> None:
-        for answer, expected in (("installed", True), ("committed", False)):
-            paths = yaml.safe_load((render(skills=answer) / ".gatekeeper.yml").read_text())["risk"]["paths"]
-            self.assertEqual(expected, {"apm.yml", "apm.lock.yaml"} <= set(paths), answer)
-
     def test_committed_renders_none_of_it(self) -> None:
         project = render()
         self.assertFalse((project / HOOK).exists())

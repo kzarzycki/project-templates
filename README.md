@@ -264,9 +264,9 @@ hundreds of vendored files.
 - `loop-ci.yml`, `loop-checks.yml`, `approvals.yml` and `issue-lint.yml` install
   the packs before each job that runs a pack script. The pack repo is public,
   so no token is needed.
-- `apm.yml` and `apm.lock.yaml` join `risk.paths` in `.gatekeeper.yml`: with
-  nothing of the packs committed, a PR could point the lock at other gate code
-  and the diff would show only a hash.
+- `apm.yml` and `apm.lock.yaml` stay out of `risk.paths`, as in every project:
+  a pin change runs through the `pack-bump` lane, whose verifier reviews what
+  the new lock pulls in.
 - `agent:sync` no longer refuses on an edited skill file (there is no committed
   copy to protect), and `agent:sync -- --frozen` with `apm audit --ci` is the
   drift check. Switch an existing project with `copier update`, then
