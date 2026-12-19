@@ -153,7 +153,7 @@ SLOW: dict[str, float] = {
     "tests.test_narrowed_ci.NarrowedCiTest.test_loop_check_fails_when_the_narrowed_run_or_the_nightly_failed_or_was_cancelled": 3.9,
     "tests.test_narrowed_ci.NarrowedCiTest.test_the_policy_narrows_ci_and_seeds_a_selector_per_language": 3.4,
     "tests.test_narrowed_ci.NarrowedCiTest.test_narrowing_is_the_packs_reading_of_the_policy_in_every_spelling": 2.8,
-    "tests.test_narrowed_ci.NarrowedCiTest.test_the_narrowed_run_replaces_the_parts_and_the_check_waits_for_it": 13.3,
+    "tests.test_narrowed_ci.NarrowedCiTest.test_the_narrowed_run_runs_beside_the_plans_parts_and_the_check_waits_for_it": 13.3,
     "tests.test_narrowed_ci.NarrowedCiTest.test_without_the_loop_ci_is_unchanged": 3.4,
     "tests.test_next_tag.CopierFollowsDevTagsTest.test_a_project_pins_a_dev_tag_with_vcs_ref_and_a_plain_update_stays_on_stable": 3.8,
     "tests.test_python_selector.Issue3224Test.test_a_change_in_a_symlinked_directorys_target_selects_the_tests_pytest_reaches_through_the_link": 2.4,
