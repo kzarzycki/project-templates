@@ -95,7 +95,9 @@ class Rules(NamedTuple):
     norecurse: list[str]
     in_venv: bool
     ignores: list[str]  # `--ignore` paths, in git's path space
-    ignore_globs: list[str]  # `--ignore-glob` patterns, matched against the absolute path as pytest does
+    ignore_globs: list[
+        str
+    ]  # `--ignore-glob` patterns, matched against the absolute path as pytest does
 
 
 def say(line: str) -> None:
@@ -215,7 +217,9 @@ def rules() -> Rules:
     roots = strings(own, "test_roots", "pyproject.toml [tool.affected_tests]")
     addopts = [*ini_args(config.get("addopts")), *shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))]
     # the options the fast tier runs with: addopts (PYTEST_ADDOPTS after it), then the task's own
-    ignores, ignore_globs = ignore_options([*addopts, *shlex.split(os.environ.get("TESTMON_PYTEST_OPTS", ""))])
+    ignores, ignore_globs = ignore_options(
+        [*addopts, *shlex.split(os.environ.get("TESTMON_PYTEST_OPTS", ""))]
+    )
     build_inputs = strings(select, "build_inputs", where)
     in_queue = select.get("build_inputs_in_queue", "floor")
     if in_queue not in ("floor", "full"):
@@ -271,7 +275,10 @@ def ignored(path: Path, r: Rules) -> bool:
     if any(under(here, ignore) for ignore in r.ignores):
         return True
     absolute = path.absolute()
-    below = [absolute, *(p for p in absolute.parents if p != Path.cwd() and Path.cwd() in p.parents)]
+    below = [
+        absolute,
+        *(p for p in absolute.parents if p != Path.cwd() and Path.cwd() in p.parents),
+    ]
     # pytest makes each pattern absolute first (`*/slow/*` is `<cwd>/*/slow/*`, `./tests/slow` is `<cwd>/tests/slow`)
     patterns = [os.path.abspath(pattern) for pattern in r.ignore_globs]
     return any(fnmatch.fnmatch(str(p), pattern) for p in below for pattern in patterns)
@@ -524,7 +531,9 @@ def targets(files: list[str], base: str, r: Rules) -> list[str]:
         return []
     picked.update(sweep_files(r.sweeps))
     if skipped := sorted(t for t in picked if ignored(Path(t), r)):
-        say(f"{len(skipped)} selected test files left out: the fast tier ignores them ({skipped[0]}...)")
+        say(
+            f"{len(skipped)} selected test files left out: the fast tier ignores them ({skipped[0]}...)"
+        )
         picked.difference_update(skipped)
     return sorted(picked)
 

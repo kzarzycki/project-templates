@@ -150,7 +150,7 @@ def default_branch_ref() -> str:
     try:
         head = run("git", "ls-remote", "--symref", "origin", "HEAD")
         names += re.findall(r"^ref: refs/heads/(\S+)\tHEAD$", head, re.MULTILINE)
-    except (subprocess.CalledProcessError, OSError):
+    except Exception:  # best effort: a missing remote or git leaves the names found so far
         pass
     for name in filter(None, names):
         try:
