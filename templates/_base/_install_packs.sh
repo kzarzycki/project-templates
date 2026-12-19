@@ -7,7 +7,11 @@ cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}" || exit 1
 [ -f apm.lock.yaml ] || exit 0 # nothing pinned yet: there is nothing to install
 stamp=apm_modules/.installed-lock
 now=$(cksum < apm.lock.yaml)
-[ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && exit 0
+# The stamp says the lock was installed, not that the checkout still holds it: a branch switch can leave a skill folder with only
+# its __pycache__, so each folder must hold the SKILL.md the install writes (no folder at all counts as missing).
+whole=1
+for skill in .agents/skills/*/; do [ -f "${skill}SKILL.md" ] || whole=0; done
+[ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && [ "$whole" = 1 ] && [ -d .agents/skills ] && exit 0
 if [ -n "${APM:-}" ]; then run=$APM; elif command -v apm >/dev/null; then run=apm; else run="mise exec -- apm"; fi
 log=$(mktemp)
 # apm_modules/ is cache that survives a pack bump; --frozen reads its stale apm.yml instead of the lock's commit and refuses it

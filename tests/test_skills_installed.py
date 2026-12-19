@@ -20,9 +20,10 @@ TREES = (".agents/skills", ".claude/skills", ".claude/hooks", ".codex")
 
 
 def fake_apm(directory: Path, exit_code: int) -> Path:
-    """An apm that counts its calls in `calls` and exits with exit_code."""
+    """An apm that counts its calls in `calls`, deploys one skill when it succeeds, and exits with exit_code."""
     script = directory / "apm"
-    script.write_text(f'#!/bin/sh\necho "$@" >> "{directory}/calls"\necho apm said no >&2\nexit {exit_code}\n')
+    deploy = "mkdir -p .agents/skills/demo && touch .agents/skills/demo/SKILL.md" if exit_code == 0 else "true"
+    script.write_text(f'#!/bin/sh\necho "$@" >> "{directory}/calls"\n{deploy}\necho apm said no >&2\nexit {exit_code}\n')
     script.chmod(0o755)
     return script
 
@@ -95,6 +96,27 @@ class SkillsInstalledTest(unittest.TestCase):
         self.assertIn("apm said no", failed.stderr)
         self.assertIn("apm said no", failed.stdout, "the session reads the hook's stdout")
         self.assertEqual(1, run_hook(project, fake_apm(project, 1)).returncode, "a failure is not remembered as an install")
+
+    def test_a_skill_folder_holding_only_pycache_is_not_an_install(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-stale-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        ok = fake_apm(project, 0)
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        run_hook(project, ok)
+        self.assertEqual(1, len((project / "calls").read_text().splitlines()), "a whole install is left alone")
+        # a branch switch leaves the folder with bytecode only, while the stamp (in the ignored apm_modules) still matches
+        skill = project / ".agents/skills/demo"
+        (skill / "SKILL.md").unlink()
+        (skill / "__pycache__").mkdir()
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(2, len((project / "calls").read_text().splitlines()), "the install ran again")
+        self.assertTrue((skill / "SKILL.md").is_file())
+        shutil.rmtree(project / ".agents/skills")
+        run_hook(project, ok)
+        self.assertEqual(3, len((project / "calls").read_text().splitlines()), "no skills folder installs too")
 
     def test_claude_settings_run_the_hook_at_session_start(self) -> None:
         settings = yaml.safe_load((render(skills="installed") / ".claude/settings.json").read_text())
