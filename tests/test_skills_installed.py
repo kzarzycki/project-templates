@@ -111,9 +111,11 @@ class SkillsInstalledTest(unittest.TestCase):
         skill = project / ".agents/skills/demo"
         (skill / "SKILL.md").unlink()
         (skill / "__pycache__").mkdir()
+        (project / "apm_modules/old-pack").mkdir()  # --frozen reads a stale cache instead of the lock's commit
         self.assertEqual(0, run_hook(project, ok).returncode)
         self.assertEqual(2, len((project / "calls").read_text().splitlines()), "the install ran again")
         self.assertTrue((skill / "SKILL.md").is_file())
+        self.assertFalse((project / "apm_modules/old-pack").exists(), "the install starts from an empty cache")
         shutil.rmtree(project / ".agents/skills")
         run_hook(project, ok)
         self.assertEqual(3, len((project / "calls").read_text().splitlines()), "no skills folder installs too")
