@@ -196,7 +196,7 @@ class NarrowedCiTest(unittest.TestCase):
         pr = dict(NARROWED="true", GITHUB_EVENT_NAME="pull_request")
         self.assertEqual(["check:lint", "check:secrets", "test:affected", "check:unit"], self.ci_parts(project, TEST_PART="check:slow", **pr))
         self.assertEqual(["check:lint", "check:secrets", "check:slow", "check:unit"], self.ci_parts(project, **{**pr, "NARROWED": "false"}, TEST_PART="check:slow"))
-        self.assertEqual(["check:lint", "check:secrets", "check:slow", "check:unit"], self.ci_parts(project, **pr))  # check:unit stays
+        self.assertEqual(["check:lint", "check:secrets", "check:slow", "test:affected"], self.ci_parts(project, **pr))  # the default name is swapped
         self.assertEqual(["check:lint", "check:secrets", "check:slow", "check:unit"], self.ci_parts(project, TEST_PART="check:other", **pr))
 
     def test_a_project_s_own_env_sets_the_test_part_for_ci_parts(self) -> None:
