@@ -298,6 +298,18 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({"tests/test_unit.py"}, set(done.stdout.splitlines()), done.stderr)
                 self.assertIn("left out: the fast tier ignores", done.stderr)
 
+    def test_ignore_glob_matches_as_pytest_matches_it(self) -> None:
+        files = {"app.py": "", "tests/test_unit.py": TEST, "tests/slow/test_s.py": TEST, "tests/slow/deep/test_d.py": TEST}
+        for opts in ("--ignore-glob=*/slow/*", "--ignore-glob=tests/slow/*", "--ignore-glob=./tests/slow/*",
+                     "--ignore-glob=tests/slow", "--ignore-glob=tests/*/test_s.py", "--ignore tests/slow/test_s.py"):
+            with self.subTest(opts=opts):
+                root = repo(files)
+                base = change(root, *(n for n in files if n != "app.py"))
+                skipped = collected(root) - collected(root, *opts.split())
+                self.assertTrue(skipped)
+                self.assertEqual(set(), skipped & selected(root, base, TESTMON_PYTEST_OPTS=opts))
+                self.assertIn("tests/test_unit.py", selected(root, base, TESTMON_PYTEST_OPTS=opts))
+
     def test_a_change_only_to_ignored_tests_selects_nothing(self) -> None:
         root = repo({"app.py": "", "tests/containers/test_db.py": TEST})
         done = select(root, change(root, "tests/containers/test_db.py"), TESTMON_PYTEST_OPTS="--ignore=tests/containers")

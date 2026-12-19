@@ -272,7 +272,9 @@ def ignored(path: Path, r: Rules) -> bool:
         return True
     absolute = path.absolute()
     below = [absolute, *(p for p in absolute.parents if p != Path.cwd() and Path.cwd() in p.parents)]
-    return any(fnmatch.fnmatch(str(p), pattern) for p in below for pattern in r.ignore_globs)
+    # pytest makes each pattern absolute first (`*/slow/*` is `<cwd>/*/slow/*`, `./tests/slow` is `<cwd>/tests/slow`)
+    patterns = [os.path.abspath(pattern) for pattern in r.ignore_globs]
+    return any(fnmatch.fnmatch(str(p), pattern) for p in below for pattern in patterns)
 
 
 def fnmatch_ex(pattern: str, path: Path) -> bool:
