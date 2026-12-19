@@ -151,9 +151,9 @@ case "$mode" in
         target = bound; sub(/^.*-v/, "", target); target = pkg "-v" target
         new_ref[p] = target; exact[p] = 1
         if (p in new_src) {
-          raised[p] = "'"'"'s " pin_src[p] " pin " desc " is below " bound ", " why ": renamed to " src " and raised to " target "; run mise run agent:sync and commit its output"
+          raised[p] = "'"'"'s " pin_src[p] " pin " desc " is below " bound ", " why ": renamed to " src " and raised to " target "; run mise run agent:sync"
         } else {
-          raised[p] = "'"'"'s " pin_src[p] " pin " desc " is below " bound ", " why ": raised to " target "; run mise run agent:sync and commit its output"
+          raised[p] = "'"'"'s " pin_src[p] " pin " desc " is below " bound ", " why ": raised to " target "; run mise run agent:sync"
         }
       }
       NR == FNR {
@@ -210,7 +210,7 @@ case "$mode" in
           }
           else if (p in left) say(left[p])
         }
-        if (conflict) say(" has merge conflict markers: each side'"'"'s pins were judged on their own; resolve the conflict, then run mise run agent:sync and commit its output")
+        if (conflict) say(" has merge conflict markers: each side'"'"'s pins were judged on their own; resolve the conflict, then run mise run agent:sync")
         if (!changed) exit
       }
       {
