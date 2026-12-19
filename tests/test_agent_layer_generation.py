@@ -1540,23 +1540,27 @@ class AgentLayerGenerationTest(unittest.TestCase):
         bot = policy.pop("bot")
         self.assertEqual(
             {
-                "spec": {"auto": ["bug", "follow-up", "sub-issue"]},
+                "spec": {"auto": ["bug", "follow-up", "sub-issue", {"paths": [
+                    "docs/**", "**/*.md", "tests/**", "**/test_*.py", "**/*.test.*", "**/*.spec.*"]}]},
+                "loop": {"required": True, "cap": 3},  # the default branch keeps the full loop (#344)
+                "targets": {"project/*": {"loop": {"required": False, "spec_required": False}}},
                 "checks": {"gate": "mise run check:all", "affected": "mise run test:affected"},
                 "issue_lint": {"mode": "enforce"},  # #280: new projects enforce the Issue & Spec Standard by default
-                "risk": {"verifier": True, "paths": [".github/**", "CODEOWNERS", ".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md"]},
+                "levels": {"high": {"spec": "approval", "merge": "gates"}},
+                "risk": {"verifier": True, "paths": ["CODEOWNERS"], "critical_paths": [".github/**", ".gatekeeper.yml", ".agents/loop.*"]},
                 "land": None,  # no merge queue: the batch keys stay at their defaults
                 "select": {"unkeyed": []},
             },
             policy,
         )
         self.assertNotRegex(approvals_seed, re.compile(r"^[ \t]*[-*] +(?:spec|plan|merge|risk|bot|signoff):", re.MULTILINE))
-        # The seed ships both bot lanes live and verified: the pack's own bumps are tag-pinned, and Renovate's third-party
+        # The seed ships both bot lanes live and verified: both the pack's own bumps and Renovate's third-party
         # PRs keep the cross-family verifier (never `exempt`).
         self.assertEqual(
             {
                 "pack-bump": {
                     "branch": "claude/ready-pack-bump-",
-                    "verifier": "tag-pin",
+                    "verifier": "required",
                     "paths": ["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"],
                 },
                 "renovate": {
@@ -1576,7 +1580,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         loop_columns = ["Intent", "Needs owner", "Ready", "Build", "Verify", "Sign-off", "Done"]
         self.assertEqual({column: column for column in loop_columns}, tracker["board"])
         self.assertEqual(["components", "board"], list(tracker))  # categories, labels and renames are commented out
-        self.assertIsNone(yaml.safe_load((project / ".agents/loop.yml").read_text()))  # every operational key commented
+        self.assertEqual({"loop": {"ignore_branches": ["spike/*", "project/*"]}}, yaml.safe_load((project / ".agents/loop.yml").read_text()))  # only the branch globs are set
         for name, headings in (
             (
                 ".agents/loop.md",
@@ -3001,7 +3005,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": PACK_REF}], self.pins(project))
         self.assertEqual([f"  → apm.yml's kzarzycki/agent-skills/engineering pin ~0.5.0 (apm.lock.yaml: engineering-v0.5.2) is "
                           f"below {PACK_REF}, the oldest release that reads this template's files: raised to {PACK_REF}; run "
-                          "mise run agent:sync and commit its output"], result.stdout.splitlines())
+                          "mise run agent:sync"], result.stdout.splitlines())
 
     def test_the_floor_leaves_apm_yml_alone_beside_a_stale_apm_yml_new(self) -> None:
         # a run that stopped between writing apm.yml.new and moving it left the file behind; the next floor, with no pin
@@ -3083,7 +3087,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
                           {"git": "kzarzycki/agent-skills/loop", "ref": "loop-v0.39.0"}], self.pins(project))
         self.assertEqual(["  → apm.yml's kzarzycki/agent-skills/gatekeeper pin gatekeeper-v0.1.30-next is below "
                           "engineering-v0.38.0, the engineering pack's release: raised to gatekeeper-v0.38.0; run mise run "
-                          "agent:sync and commit its output"], result.stdout.splitlines())
+                          "agent:sync"], result.stdout.splitlines())
         siblings("engineering-v0.38.0", gatekeeper="gatekeeper-v0.39.0")
         pinned = manifest.read_text()
         self.assertEqual("", self.run_floor(project).stdout)

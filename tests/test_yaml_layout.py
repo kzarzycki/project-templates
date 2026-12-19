@@ -103,20 +103,20 @@ class YamlLayoutTest(unittest.TestCase):
                     narrowed = project_type in NARROWED and extra.get("include_ci", True)
                     self.assertEqual("mise run test:affected" if narrowed else None, read["affected"])
                     self.assertEqual(
-                        {"verifier": True, "paths": [".github/**", "CODEOWNERS", ".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md"]},
+                        {"verifier": True, "paths": ["CODEOWNERS"], "critical_paths": [".github/**", ".gatekeeper.yml", ".agents/loop.*"]},
                         read["risk"],
                     )
                     self.assertEqual({"queue": "github"} if extra.get("merge_queue") else None, read["land"] or None)
                     # no project gets a `loop.ci` (#242), with CI or without
-                    self.assertEqual({}, read["loop"])
+                    self.assertEqual({"cap": 3, "required": True}, read["loop"])  # the default branch keeps the full loop (#344)
                     self.assertNotRegex((project / ".gatekeeper.yml").read_text(), r"(?m)^\s*ci:")
                     self.assertEqual([*COMPONENTS[project_type], "area:tooling", "area:docs"], read["components"])
                     checked = loop_config(project, "check")
                     self.assertEqual(0, checked.returncode, checked.stdout + checked.stderr)
                     self.assertIn(".agents/loop.yml", checked.stdout)
                     self.assertIn(".gatekeeper.yml", checked.stdout)
-                    # .agents/loop.yml names no model id: its keys are commented examples, so the pack's defaults apply
-                    self.assertIsNone(yaml.safe_load((project / ".agents/loop.yml").read_text()))
+                    # .agents/loop.yml names no model id: its keys are commented examples but the branch globs, so the pack's defaults apply
+                    self.assertEqual({"loop": {"ignore_branches": ["spike/*", "project/*"]}}, yaml.safe_load((project / ".agents/loop.yml").read_text()))
                     self.assertNotRegex((project / ".agents/loop.yml").read_text(), r"(?i)claude-(opus|sonnet|haiku|fable)|gpt-\d|gemini-\d")
 
     def test_the_seed_ships_verified_bot_lanes_and_never_exempts_a_third_party_bot(self) -> None:
@@ -125,7 +125,7 @@ class YamlLayoutTest(unittest.TestCase):
                 project = render(project_type, **answers)
                 text = (project / ".gatekeeper.yml").read_text()
                 bot = yaml.safe_load(text)["bot"]
-                self.assertEqual("tag-pin", bot["pack-bump"]["verifier"])
+                self.assertEqual("required", bot["pack-bump"]["verifier"])
                 self.assertEqual("claude/ready-pack-bump-", bot["pack-bump"]["branch"])
                 self.assertEqual(["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"], bot["pack-bump"]["paths"])
                 self.assertEqual("required", bot["renovate"]["verifier"])

@@ -125,7 +125,7 @@ rm -rf .agent-intake
 """
 
 [tasks."lint:pack-lock"]
-description = "Fails while apm.yml pins a pack release that apm.lock.yaml, and so the vendored skills, doesn't hold: run mise run agent:sync and commit its output."
+description = "Fails while apm.yml pins a pack release that apm.lock.yaml, and so the vendored skills, doesn't hold: run mise run agent:sync."
 # copier update can raise the pack pin in apm.yml (the floor its files need), and a project that merged that without
 # re-vendoring would run the old pack against the new files. A lint: task, so check:lint runs it: CI's always-on lint
 # job, the local-ci gate and test:affected. It takes no file list and reads the two files only, with no network. No
@@ -187,7 +187,7 @@ stale = [f"{source} {ref} (apm.lock.yaml: {locked[source]['resolved_ref'] if sou
 for line in stale:
     print(f"lint:pack-lock: apm.yml pins {line}", file=sys.stderr)
 if stale:
-    sys.exit("lint:pack-lock: the vendored pack is not the pinned release; run mise run agent:sync and commit its output")
+    sys.exit("lint:pack-lock: the vendored pack is not the pinned release; run mise run agent:sync")
 print(f"lint:pack-lock: apm.lock.yaml holds every pin ({len(pins)})")
 PY
 '''

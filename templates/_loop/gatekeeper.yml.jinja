@@ -13,6 +13,23 @@ spec:
     - bug
     - follow-up
     - sub-issue
+    - paths:   # a spec labelled spec:paths whose PR stays inside these globs: docs and tests only
+        - docs/**
+        - "**/*.md"
+        - tests/**
+        - "**/test_*.py"
+        - "**/*.test.*"
+        - "**/*.spec.*"
+
+loop:
+  # the default (or integration) branch keeps the full loop: a trail on every PR, and at most `cap` verifier rounds
+  required: true
+  cap: 3
+
+targets:
+  # a team's long-lived project branch: people merge their own PRs, and the loop does not hold them
+  "project/*":
+    loop: {required: false, spec_required: false}
 
 checks:
   # the merge check `local-ci` runs on a clean checkout of the head
@@ -36,21 +53,28 @@ issue_lint:
 #   the skill that fills a stage this project changes, one key each, such as
 #   spec: brainstorming; a stage left out runs its default
 
+levels:
+  # a person approves a high-risk spec, then the PR merges on its gates; critical (the defaults) asks a person's go on the head
+  high: {spec: approval, merge: gates}
+
 risk:
   verifier: true
-  # each decides what the gates require and who approves, so a change to one waits for the owner
+  # high: the project's own risk paths, which a person approves the spec for. Add its paths here; the pack pins
+  # (apm.yml, apm.lock.yaml) are in neither list, so a pin change outside a lane is an ordinary change.
   paths:
-    - .github/**
     - CODEOWNERS
+  # critical: a PR touching one also needs a person's go on its head. A `risk:critical` label (Renovate's core and
+  # security-sensitive tiers, renovate.json) rates a PR critical as well.
+  critical_paths:
+    - .github/**
     - .gatekeeper.yml
-    - .agents/loop.yml
-    - .agents/loop.md
+    - .agents/loop.*
 
 bot:
   # Bot lanes: a bot's PRs land under the paths and verifier mode set here, on your token (see .agents/loop.md § Approvals).
-  pack-bump:   # the pack's own bump PRs, which `apm.lock.yaml` pins to a release tag
+  pack-bump:   # the pack's own bump PRs, which `apm.lock.yaml` pins to a release tag; the verifier reviews each
     branch: claude/ready-pack-bump-
-    verifier: tag-pin
+    verifier: required
     paths:
       - apm.yml
       - apm.lock.yaml

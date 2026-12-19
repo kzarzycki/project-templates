@@ -185,7 +185,7 @@ class AgentMiseTasksTest(unittest.TestCase):
                 if not passes:
                     self.assertIn(f"lint:pack-lock: apm.yml pins kzarzycki/agent-skills/engineering {ref} "
                                   f"(apm.lock.yaml: {locked})", result.stderr)
-                    self.assertIn("run mise run agent:sync and commit its output", result.stderr)
+                    self.assertIn("run mise run agent:sync", result.stderr)
 
     def pack_lock(self, ref: str, locked: str) -> subprocess.CompletedProcess[str]:
         """lint:pack-lock on the engineering pin `ref:` (as written) against a lock at `locked`."""

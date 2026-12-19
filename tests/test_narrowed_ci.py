@@ -513,7 +513,7 @@ class NarrowedCiTest(unittest.TestCase):
         self.assertEqual({"gate": "mise run check:all"}, policy["checks"])
         self.assertNotIn("`checks.affected`", loop)
         # No CI is no key: the gatekeeper's local-ci record is the merge proof without one (#252).
-        self.assertNotIn("loop", policy)
+        self.assertNotIn("ci", policy.get("loop", {}))
         for name in (".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md"):
             self.assertIsNone(re.search(r"^\s*(loop\.)?ci:\s*false", (project / name).read_text(), re.M), name)
 

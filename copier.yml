@@ -82,6 +82,12 @@ merge_queue:
   when: "{{ include_mise and include_agent_layer and include_engineering_workflow and loop }}"
   help: "Render GitHub's merge queue on the default branch? The engineering pack's `loop:land` then enqueues each landable PR, pinned to its head, and the queue's CI run gates it; without a queue, `land` gates each batch itself. GitHub offers a queue only on organization-owned repos."
 
+own_skills:
+  type: yaml
+  default: []
+  when: "{{ include_mise and include_agent_layer }}"
+  help: "Names of this project's own shipped skills, each a tracked symlink at .claude/skills/<name>? The .gitignore then keeps each tracked beside the installed skills it ignores. Leave empty for none."
+
 include_fnox:
   type: bool
   default: true

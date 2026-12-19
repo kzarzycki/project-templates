@@ -20,3 +20,8 @@
 #   setup_script: .agents/scripts/cloud-setup.sh
 # ledger:
 #   path: docs/ledger.md       # the file that lists known limitations, one line each
+
+# Branches the loop's guards leave alone: a spike is throwaway, and a project branch holds a team's own work, whose
+# PRs into it follow `targets: "project/*"` in .gatekeeper.yml.
+loop:
+  ignore_branches: [spike/*, project/*]
