@@ -8,9 +8,9 @@ cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}" || exit 1
 stamp=apm_modules/.installed-lock
 now=$(cksum < apm.lock.yaml)
 # The stamp says the lock was installed, not that the checkout still holds it: a branch switch can leave a skill folder with only
-# its __pycache__, so each folder must hold the SKILL.md the install writes (no folder at all counts as missing).
+# its __pycache__, so each folder, in the agents tree and the Claude one, must hold the SKILL.md the install writes (no agents folder at all counts as missing).
 whole=1
-for skill in .agents/skills/*/; do [ -f "${skill}SKILL.md" ] || whole=0; done
+for skill in .agents/skills/*/ .claude/skills/*/; do [ -f "${skill}SKILL.md" ] || whole=0; done
 [ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && [ "$whole" = 1 ] && [ -d .agents/skills ] && exit 0
 if [ -n "${APM:-}" ]; then run=$APM; elif command -v apm >/dev/null; then run=apm; else run="mise exec -- apm"; fi
 log=$(mktemp)

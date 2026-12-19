@@ -265,12 +265,14 @@ hundreds of vendored files.
   the packs before each job that runs a pack script. The pack repo is public,
   so no token is needed.
 - `apm.yml` and `apm.lock.yaml` stay out of `risk.paths`, as in every project:
-  a pin change runs through the `pack-bump` lane, whose verifier reviews what
-  the new lock pulls in.
+  a pin change runs through the `pack-bump` lane. That lane's rules, not this
+  list, decide how a bump is reviewed.
 - `agent:sync` no longer refuses on an edited skill file (there is no committed
-  copy to protect), and `agent:sync -- --frozen` with `apm audit --ci` is the
+  copy to protect; it still refuses while `.agent-intake` holds a pending edit), and `agent:sync -- --frozen` with `apm audit --ci` is the
   drift check. Switch an existing project with `copier update`, then
   `git rm -r --cached` the trees.
+
+#### Committed skills (`skills: committed`)
 
 Anyone may edit a synced skill file and commit it. A plain `apm install` would
 silently put the pack's copy back, so `mise run agent:sync` refuses (exit 1)
