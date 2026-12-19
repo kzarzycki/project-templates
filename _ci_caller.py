@@ -47,10 +47,18 @@ PRE_COMMIT = ("ci.yml's {jobs} pre-commit outside mise: the hooks now run mise t
               "not found\" until {each} installs mise (jdx/mise-action) or the job `loop`, whose lint job runs the same "
               "hooks, replaces {them}")
 # Text the template's jobs once wrote, and the text that replaced it: code() reads the old one as the new one, since
-# the change was the template's, not the repo's (#299: grep -q read from a pipe fails under pipefail, SC2337).
+# the change was the template's, not the repo's (#299: grep -q read from a pipe fails under pipefail, SC2337); a replacement
+# of "" drops the line.
 REWRITTEN = {
     "if mise tasks ls --no-header | grep -q '^ci:narrowed '; then":
         "if grep -q '^ci:narrowed ' < <(mise tasks ls --no-header); then",
+    # #343: the parts step always runs and reads the mode from NARROWED; both lines read as absent
+    "if: ${{ steps.mode.outputs.narrowed != 'true' }}": "",
+    "NARROWED: ${{ steps.mode.outputs.narrowed }}": "",
+    # #343: the part job of a python project gained test:affected's grant and token
+    # (keyed with their comments, which code() reads before it drops comments: the plan job's own lines stay compared)
+    "actions: read # a narrowed PR's test part, test:affected, downloads the default branch's testmon data": "",
+    "GH_TOKEN: ${{ github.token }} # gh lists the testmon data for test:affected": "",
 }
 # `pre-commit run` in a step, and the same run through mise (mise exec / mise x), which installs its tools
 PRE_COMMIT_RUN = re.compile(r"(?<![\w-])pre-commit\s+run(?![\w-])")
@@ -64,10 +72,11 @@ def code(lines: list[str]) -> list[str]:
     Text the template once wrote reads as the text that replaced it (REWRITTEN)."""
     found = []
     for line in lines:
-        line = re.sub(r"(^|\s+)#( .*)?$", "", line.rstrip("\n"))
-        line = re.sub(r"(uses: [^@\s]+)@\S+", r"\1", line)
+        line = line.rstrip("\n")
         for old, new in REWRITTEN.items():
             line = line.replace(old, new)
+        line = re.sub(r"(^|\s+)#( .*)?$", "", line)
+        line = re.sub(r"(uses: [^@\s]+)@\S+", r"\1", line)
         if line.strip():
             found.append(line)
     indent = lambda line: len(line) - len(line.lstrip())

@@ -283,6 +283,45 @@ class SelectionTest(unittest.TestCase):
                 self.assertNotIn(changed, picked)
                 self.assertLessEqual(picked, collected(root))
 
+    def test_a_changed_test_the_fast_tier_ignores_is_not_a_target(self) -> None:
+        # pytest runs an explicit target despite --ignore, so a test the tier skips must not be named
+        files = {"app.py": "", "tests/test_unit.py": TEST, "tests/containers/test_db.py": TEST, "tests/slow/test_s.py": TEST}
+        for where, project, env in (
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "-n 2 --ignore=tests/containers --ignore tests/slow"}),
+            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore=./tests/containers/ --ignore-glob=*/slow/*"}),
+            ("addopts", {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = "--ignore=tests/containers --ignore-glob \'*/slow/*\'"\n'}, {}),
+        ):
+            with self.subTest(where=where):
+                root = repo({**files, **project})
+                base = change(root, "tests/test_unit.py", "tests/containers/test_db.py", "tests/slow/test_s.py")
+                done = select(root, base, **env)
+                self.assertEqual({"tests/test_unit.py"}, set(done.stdout.splitlines()), done.stderr)
+                self.assertIn("left out: the fast tier ignores", done.stderr)
+
+    def test_ignore_glob_matches_as_pytest_matches_it(self) -> None:
+        files = {"app.py": "", "tests/test_unit.py": TEST, "tests/slow/test_s.py": TEST, "tests/slow/deep/test_d.py": TEST}
+        for opts in ("--ignore-glob=*/slow/*", "--ignore-glob=tests/slow/*", "--ignore-glob=./tests/slow/*",
+                     "--ignore-glob=tests/slow", "--ignore-glob=tests/*/test_s.py", "--ignore tests/slow/test_s.py"):
+            with self.subTest(opts=opts):
+                root = repo(files)
+                base = change(root, *(n for n in files if n != "app.py"))
+                skipped = collected(root) - collected(root, *opts.split())
+                self.assertTrue(skipped)
+                self.assertEqual(set(), skipped & selected(root, base, TESTMON_PYTEST_OPTS=opts))
+                self.assertIn("tests/test_unit.py", selected(root, base, TESTMON_PYTEST_OPTS=opts))
+
+    def test_a_change_only_to_ignored_tests_selects_nothing(self) -> None:
+        root = repo({"app.py": "", "tests/containers/test_db.py": TEST})
+        done = select(root, change(root, "tests/containers/test_db.py"), TESTMON_PYTEST_OPTS="--ignore=tests/containers")
+        self.assertEqual((0, ""), (done.returncode, done.stdout), done.stderr)
+
+    def test_a_product_change_does_not_select_the_ignored_tests_that_name_it(self) -> None:
+        root = repo({"app.py": "", "tests/test_a.py": "def test_x():\n    import app\n",
+                     "tests/containers/test_db.py": "def test_x():\n    import app\n"})
+        base = change(root, "app.py")
+        self.assertEqual({"tests/containers/test_db.py", "tests/test_a.py"}, selected(root, base))
+        self.assertEqual({"tests/test_a.py"}, selected(root, base, TESTMON_PYTEST_OPTS="--ignore=tests/containers"))
+
     def test_uncommitted_and_untracked_changes_are_selected_as_committed_ones_are(self) -> None:
         # pytest runs the working tree, so a change not yet committed selects its tests too
         root = repo(self.SUITE)

@@ -31,6 +31,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -138,11 +139,26 @@ def run(*cmd: str) -> str:
 
 
 def default_branch_ref() -> str:
-    """`origin/<the default branch>`: origin's HEAD when the clone knows it, else origin/main."""
+    """`origin/<the default branch>`: origin's HEAD when the clone knows it. actions/checkout sets none, so then the
+    pull request's base (GITHUB_BASE_REF), else the remote's own answer (`git ls-remote --symref`), each used only when
+    this clone has that branch; else origin/main."""
     try:
         return run("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
     except subprocess.CalledProcessError:
-        return "origin/main"
+        pass
+    names = [os.environ.get("GITHUB_BASE_REF", "")]
+    try:
+        head = run("git", "ls-remote", "--symref", "origin", "HEAD")
+        names += re.findall(r"^ref: refs/heads/(\S+)\tHEAD$", head, re.MULTILINE)
+    except (subprocess.CalledProcessError, OSError):
+        pass
+    for name in filter(None, names):
+        try:
+            run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}")
+            return f"origin/{name}"
+        except subprocess.CalledProcessError:
+            continue
+    return "origin/main"
 
 
 def history() -> list[str]:
@@ -346,7 +362,7 @@ def test(targets: list[str], opts: tuple[str, ...] | list[str]) -> int:
     Exit 3 means testmon could not read its data: only the live database files go, and the whole tier runs again.
     A whole-tier pass over the project's own selection (no targets) records every test, so it stamps the data.
     `opts` are the project's own pytest options (parallelism, say); they are passed on both runs and keep the stamp."""
-    print(restore())
+    print(restore(), flush=True)  # a cancelled CI job's log shows why it ran what it ran
     flag = mode()
     opts = [*shlex.split(os.environ.get("TESTMON_PYTEST_OPTS", "")), *opts]
     rc = pytest(flag, targets, opts)

@@ -64,7 +64,7 @@ class Project(contextlib.AbstractContextManager):
         self.sha = git("rev-parse", "HEAD")
         self.env = mock.patch.dict(os.environ, {}, clear=False)
         self.env.start()
-        for name in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "TESTMON_BASE"):
+        for name in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "GITHUB_BASE_REF", "TESTMON_BASE"):
             os.environ.pop(name, None)
         return self
 
@@ -416,6 +416,21 @@ class RunTest(unittest.TestCase):
         self.assertEqual([".testmondata.backup", ".testmondata.cache", ".testmondata.rev"], sorted(p.name for p in Path().glob(".testmondata*")))
         self.assertEqual(self.project.sha, Path(testmon_data.REV_FILE).read_text().strip())  # the second run passed whole: stamped
 
+    def test_the_restore_line_is_flushed_before_pytest_starts(self) -> None:
+        out = io.StringIO()
+        flushed = []
+        out.flush = lambda: flushed.append(out.getvalue())
+        seen = []
+
+        def fake(flag: str, given: list[str], opts: list[str] = ()) -> int:
+            seen.append(list(flushed))
+            return 0
+
+        with mock.patch.object(testmon_data, "pytest", fake), mock.patch.object(testmon_data, "restore", return_value="testmon: restored"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            testmon_data.test([], [])
+        self.assertEqual([["testmon: restored\n"]], seen)
+
     def test_the_result_of_the_second_run_is_the_result(self) -> None:
         Path(".testmondata").write_text("old\n")
         Path(testmon_data.REV_FILE).write_text(self.project.sha + "\n")
@@ -461,6 +476,35 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.project.sha, Path(testmon_data.REV_FILE).read_text().strip())  # stamped
         subprocess.run(["python3", str(script), "run", "tests/a.py", "--", "-x"], capture_output=True, text=True, env=env, check=True)
         self.assertEqual("['tests/a.py', '-x', '--testmon-noselect']", Path("argv").read_text())
+
+
+class DefaultBranchTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.project = Project().__enter__()
+        self.addCleanup(self.project.__exit__)
+        for name in ("main", "dev"):
+            git("update-ref", f"refs/remotes/origin/{name}", self.project.sha)
+
+    def ref(self, **env: str) -> str:
+        with mock.patch.dict(os.environ, env):
+            return testmon_data.default_branch_ref()
+
+    def test_a_clone_with_no_origin_head_uses_the_pull_requests_base_branch(self) -> None:
+        self.assertEqual("origin/dev", self.ref(GITHUB_BASE_REF="dev"))
+
+    def test_a_clone_with_no_origin_head_asks_the_remote_for_its_default_branch(self) -> None:
+        remote = Path(self.project.path, "remote.git")
+        git("clone", "-q", "--bare", ".", str(remote))
+        git("-C", str(remote), "branch", "dev", self.project.sha)
+        git("-C", str(remote), "symbolic-ref", "HEAD", "refs/heads/dev")
+        git("remote", "add", "origin", str(remote))
+        self.assertEqual("origin/dev", self.ref())
+
+    def test_origin_head_wins_and_a_base_this_clone_lacks_falls_back_to_main(self) -> None:
+        self.assertEqual("origin/main", self.ref())
+        self.assertEqual("origin/main", self.ref(GITHUB_BASE_REF="gone"))
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev")
+        self.assertEqual("origin/dev", self.ref(GITHUB_BASE_REF="main"))
 
 
 class ModeTest(unittest.TestCase):

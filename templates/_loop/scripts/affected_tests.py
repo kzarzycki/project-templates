@@ -22,6 +22,9 @@ change touches, it selects the narrowest set it can still name, never nothing fo
 - Every product change also selects the sweeps.
 - A change whose every path is non-product, and read by no test, selects nothing: the output is empty and stderr
   says `0 selected: non-product`. The task then runs no test, since pytest with no target runs the whole suite.
+- A test file the fast tier skips with `--ignore` or `--ignore-glob` (read from TESTMON_PYTEST_OPTS, PYTEST_ADDOPTS and
+  `addopts`) is left out of the selection: pytest runs an explicit target despite them, so a test needing a setup the
+  job lacks (a container) would hang it.
 - A selection over half the test files runs as picked: only the nightly runs the whole suite.
 
 In a merge queue's check (`GATE_IN_QUEUE=1`), under .gatekeeper.yml's `select.build_inputs_in_queue: floor` (the
@@ -91,6 +94,8 @@ class Rules(NamedTuple):
     python_files: list[str]
     norecurse: list[str]
     in_venv: bool
+    ignores: list[str]  # `--ignore` paths, in git's path space
+    ignore_globs: list[str]  # `--ignore-glob` patterns, matched against the absolute path as pytest does
 
 
 def say(line: str) -> None:
@@ -209,6 +214,8 @@ def rules() -> Rules:
     where = ".gatekeeper.yml select:"
     roots = strings(own, "test_roots", "pyproject.toml [tool.affected_tests]")
     addopts = [*ini_args(config.get("addopts")), *shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))]
+    # the options the fast tier runs with: addopts (PYTEST_ADDOPTS after it), then the task's own
+    ignores, ignore_globs = ignore_options([*addopts, *shlex.split(os.environ.get("TESTMON_PYTEST_OPTS", ""))])
     build_inputs = strings(select, "build_inputs", where)
     in_queue = select.get("build_inputs_in_queue", "floor")
     if in_queue not in ("floor", "full"):
@@ -234,7 +241,40 @@ def rules() -> Rules:
         # ponytail: of addopts only this flag is read; another that widens collection (`-o python_files=…`,
         # `--doctest-modules`) is not, so add it here the first time a project sets one
         in_venv="--collect-in-virtualenv" in addopts,
+        ignores=ignores,
+        ignore_globs=ignore_globs,
     )
+
+
+def ignore_options(opts: list[str]) -> tuple[list[str], list[str]]:
+    """The `--ignore` paths (in git's path space; one outside the project is dropped) and `--ignore-glob` patterns of
+    pytest options, in either `--ignore=X` or `--ignore X` form."""
+    paths: list[str] = []
+    globs: list[str] = []
+    for i, opt in enumerate(opts):
+        name, eq, value = opt.partition("=")
+        if name not in ("--ignore", "--ignore-glob"):
+            continue
+        if not eq:
+            value = opts[i + 1] if i + 1 < len(opts) else ""
+        if name == "--ignore-glob":
+            globs.append(value)
+        elif (path := repo_path(value)) is not None:
+            paths.append(path)
+    return paths, globs
+
+
+def ignored(path: Path, r: Rules) -> bool:
+    """Whether pytest's pytest_ignore_collect skips `path` (a test file) or a directory above it, by `--ignore` or
+    `--ignore-glob`."""
+    here = path.as_posix()
+    if any(under(here, ignore) for ignore in r.ignores):
+        return True
+    absolute = path.absolute()
+    below = [absolute, *(p for p in absolute.parents if p != Path.cwd() and Path.cwd() in p.parents)]
+    # pytest makes each pattern absolute first (`*/slow/*` is `<cwd>/*/slow/*`, `./tests/slow` is `<cwd>/tests/slow`)
+    patterns = [os.path.abspath(pattern) for pattern in r.ignore_globs]
+    return any(fnmatch.fnmatch(str(p), pattern) for p in below for pattern in patterns)
 
 
 def fnmatch_ex(pattern: str, path: Path) -> bool:
@@ -483,6 +523,9 @@ def targets(files: list[str], base: str, r: Rules) -> list[str]:
         say("0 selected: non-product")
         return []
     picked.update(sweep_files(r.sweeps))
+    if skipped := sorted(t for t in picked if ignored(Path(t), r)):
+        say(f"{len(skipped)} selected test files left out: the fast tier ignores them ({skipped[0]}...)")
+        picked.difference_update(skipped)
     return sorted(picked)
 
 

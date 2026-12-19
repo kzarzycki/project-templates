@@ -144,7 +144,7 @@ class NarrowedCiTest(unittest.TestCase):
                 self.assertIn(f'uv run {NIGHTLY} --last-green "$LAST_GREEN" --red "$RED" --run "$RUN_URL"', script)
                 self.assertEqual(0, nightly["steps"][0]["with"]["fetch-depth"])
 
-    def test_the_narrowed_run_replaces_the_parts_and_the_check_waits_for_it(self) -> None:
+    def test_the_narrowed_run_runs_beside_the_plans_parts_and_the_check_waits_for_it(self) -> None:
         for project_type, answers in LEAVES:
             with self.subTest(project_type=project_type, **answers):
                 jobs = workflow(project_type, "loop-checks", **answers)[0]["jobs"]
@@ -159,9 +159,10 @@ class NarrowedCiTest(unittest.TestCase):
                 # ci:narrowed runs the pack under uv.
                 self.assertTrue([step for step in steps[:mode] if step.get("uses", "").startswith("astral-sh/setup-uv@")])
                 self.assertLess(mode, parts)
-                # A narrowed run lists no part: the step is skipped, and the output falls back to an empty
-                # list, since part's fromJSON('') would fail on the unset output.
-                self.assertEqual("${{ steps.mode.outputs.narrowed != 'true' }}", steps[parts]["if"])
+                # The parts step always runs and learns the mode: ci:parts swaps the test part. The output still falls
+                # back to an empty list, since part's fromJSON('') would fail on the unset output.
+                self.assertNotIn("if", steps[parts])
+                self.assertEqual("${{ steps.mode.outputs.narrowed }}", steps[parts]["env"]["NARROWED"])
                 self.assertEqual("${{ steps.parts.outputs.parts || '[]' }}", plan["outputs"]["parts"])
                 self.assertIn("needs.plan.outputs.parts != '[]'", jobs["part"]["if"])
                 self.assertNotIn("affected", jobs)  # the base knows no narrowed job
@@ -172,6 +173,52 @@ class NarrowedCiTest(unittest.TestCase):
                 self.assertIn("affected", loop_jobs["loop-check"]["needs"])
                 env = loop_jobs["loop-check"]["steps"][0]["env"]
                 self.assertEqual("${{ needs.affected.result }}", env["AFFECTED"])
+
+    def ci_parts(self, project: Path | None = None, **env: str) -> list[str]:
+        """`mise run -q ci:parts` (CI's own call, so the project's [env] applies) in a rendered python project."""
+        project = project or render("software/python")
+        env = {"MISE_TRUSTED_CONFIG_PATHS": str(project), "MISE_TASK_RUN_AUTO_INSTALL": "false", **env}
+        result = subprocess.run(["mise", "run", "-q", "ci:parts"], cwd=project, capture_output=True, text=True,
+                                env={**{k: v for k, v in os.environ.items() if k in KEEP or k.startswith("UV_")}, **env})
+        self.assertEqual(0, result.returncode, result.stderr)
+        return json.loads(result.stdout.splitlines()[0])
+
+    def test_narrowed_keeps_non_test_parts(self) -> None:
+        plan = self.ci_parts(NARROWED="true", GITHUB_EVENT_NAME="pull_request")
+        self.assertEqual(["check:lint", "check:secrets", "test:affected"], plan)
+        self.assertNotIn("check:unit", plan)
+
+    def test_a_project_with_another_test_part_name_says_which(self) -> None:
+        # TEST_PART names a part the project has: it is the one swapped; a name it lacks swaps nothing.
+        project = render("software/python")
+        with (project / "mise.toml").open("a") as file:
+            file.write('\n[tasks."check:slow"]\nrun = "true"\n')
+        pr = dict(NARROWED="true", GITHUB_EVENT_NAME="pull_request")
+        self.assertEqual(["check:lint", "check:secrets", "test:affected", "check:unit"], self.ci_parts(project, TEST_PART="check:slow", **pr))
+        self.assertEqual(["check:lint", "check:secrets", "check:slow", "check:unit"], self.ci_parts(project, **{**pr, "NARROWED": "false"}, TEST_PART="check:slow"))
+        self.assertEqual(["check:lint", "check:secrets", "check:slow", "test:affected"], self.ci_parts(project, **pr))  # the default name is swapped
+        self.assertEqual(["check:lint", "check:secrets", "check:slow", "check:unit"], self.ci_parts(project, TEST_PART="check:other", **pr))
+
+    def test_a_project_s_own_env_sets_the_test_part_for_ci_parts(self) -> None:
+        project = render("software/python")
+        (project / ".mise/conf.d/test-part.toml").write_text('[env]\nTEST_PART = "check:lint"\n')
+        self.assertEqual(["test:affected", "check:secrets", "check:unit"],
+                         self.ci_parts(project, NARROWED="true", GITHUB_EVENT_NAME="pull_request"))
+
+    def test_narrowed_push_and_queue_entry_list_no_part(self) -> None:
+        for event in ("push", "merge_group"):
+            with self.subTest(event=event):
+                self.assertEqual([], self.ci_parts(NARROWED="true", GITHUB_EVENT_NAME=event))
+
+    def test_a_project_without_test_affected_keeps_its_test_part(self) -> None:
+        self.assertEqual(["check:lint", "check:secrets", "check:unit"],
+                         self.ci_parts(render("software/python", loop=False), NARROWED="true", GITHUB_EVENT_NAME="pull_request"))
+
+    def test_narrowed_false_unchanged(self) -> None:
+        for narrowed in ("false", ""):
+            with self.subTest(narrowed=narrowed):
+                self.assertEqual(["check:lint", "check:secrets", "check:unit"],
+                                 self.ci_parts(NARROWED=narrowed, GITHUB_EVENT_NAME="pull_request"))
 
     def test_a_queue_entry_keeps_the_full_parts(self) -> None:
         ci, _ = workflow("software/python", merge_queue=True)
@@ -275,6 +322,18 @@ class NarrowedCiTest(unittest.TestCase):
                 # the check bites: without the line it names the job
                 without = yaml.safe_load(re.sub(r"      actions: read #[^\n]*\n", "", text))
                 self.assertEqual(["affected"], self.restoring_jobs_without_actions_read(without["jobs"]))
+
+    def test_the_part_job_that_can_run_test_affected_has_the_grant_and_the_token(self) -> None:
+        # A narrowed PR's test part is test:affected, which restores testmon data: gh needs actions: read and a token.
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                python = project_type == "software/python" or answers.get("language") == "python"
+                part = workflow(project_type, "loop-checks", **answers)[0]["jobs"]["part"]
+                self.assertEqual("read" if python else None, part["permissions"].get("actions"))
+                run = next(s for s in part["steps"] if s.get("run") == 'mise run "$PART"')
+                self.assertEqual("${{ github.token }}" if python else None, run["env"].get("GH_TOKEN"))
+        # the same file with the loop off or on: turning the loop on or off never rewrites loop-checks.yml
+        self.assertEqual(workflow("software/python", "loop-checks", loop=False)[1], workflow("software/python", "loop-checks")[1])
 
     def test_only_the_restoring_steps_of_a_python_project_get_the_github_token_and_the_grant(self) -> None:
         for project_type, answers in LEAVES:
