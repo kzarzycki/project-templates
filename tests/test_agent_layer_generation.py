@@ -1541,7 +1541,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
         self.assertEqual(
             {
                 "spec": {"auto": ["bug", "follow-up", "sub-issue", {"paths": [
-                    "docs/**", "**/*.md", "tests/**", "**/test_*.py", "**/*.test.*", "**/*.spec.*"]}]},
+                    "docs/**", "*.md", "tests/**", "test/**", "*/tests/**", "*/test/**",
+                    "*.test.[jt]s", "*.test.[jt]sx", "*.spec.[jt]s", "*.spec.[jt]sx"]}]},
                 "loop": {"required": True, "cap": 3},  # the default branch keeps the full loop (#344)
                 "targets": {"project/*": {"loop": {"required": False, "spec_required": False}}},
                 "checks": {"gate": "mise run check:all", "affected": "mise run test:affected"},
@@ -2618,15 +2619,16 @@ class RenovateGenerationTest(unittest.TestCase):
 
     def test_non_major_updates_group_weekly_by_ecosystem_and_automerge_on_checks_and_the_verifier(self) -> None:
         for agent_layer in (True, False):
-            config = json.loads((render(include_mise=True, include_agent_layer=agent_layer) / "renovate.json").read_text())
+            # a group automerges only where the loop's verifier gate is on, which needs the agent layer
+            config = json.loads((render(include_mise=True, include_agent_layer=agent_layer, loop=agent_layer) / "renovate.json").read_text())
             rules = config["packageRules"]
             by_name = {r["groupName"]: r for r in rules if r.get("groupName") in NON_MAJOR_GROUPS}
             self.assertEqual(sorted(NON_MAJOR_GROUPS), sorted(by_name))
             managers = {"github-actions (non-major)": ["github-actions"],
                         "npm (non-major)": ["npm"]}
             for name, rule in by_name.items():
-                self.assertEqual(["minor", "patch", "pin", "digest"], rule["matchUpdateTypes"], name)
-                self.assertEqual((["* 0-5 * * 1"], "3 days", True), (rule["schedule"], rule["minimumReleaseAge"], rule["automerge"]), name)
+                self.assertEqual(["minor", "patch"], rule["matchUpdateTypes"], name)  # a pin or a digest never automerges
+                self.assertEqual((["* 0-5 * * 1"], "3 days", agent_layer), (rule["schedule"], rule["minimumReleaseAge"], rule["automerge"]), name)
                 if name in managers:
                     self.assertEqual(managers[name], rule["matchManagers"], name)
             self.assertIn("uv", by_name["python (non-major)"]["matchManagers"])
@@ -2644,7 +2646,7 @@ class RenovateGenerationTest(unittest.TestCase):
                 if rule.get("groupName") == "template" or "overridePackageName" in rule:
                     self.assertGreater(rules.index(rule), last_group)
             # only the routine non-major groups automerge: every other rule holds its updates for a person
-            self.assertEqual(sorted(NON_MAJOR_GROUPS), sorted(r["groupName"] for r in rules if r.get("automerge") is True))
+            self.assertEqual(sorted(NON_MAJOR_GROUPS) if agent_layer else [], sorted(r["groupName"] for r in rules if r.get("automerge") is True))
 
     def test_the_weekly_renovate_workflow_exists_only_with_the_agent_layer(self) -> None:
         workflow = ".github/workflows/renovate.yml"
