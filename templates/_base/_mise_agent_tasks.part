@@ -13,6 +13,10 @@ fnox = "1.30.0"
 {% endif -%}
 {% if include_agent_layer %}
 
+# A pack ships its own tasks as mise-tasks.toml (mise's task-file format) in a skill folder; no template copy.
+[task_config]
+includes = [".agents/skills/*/mise-tasks.toml"]
+
 [tasks."agent:sync"]
 alias = "agent-sync"
 description = "Converge project-owned coding agent configuration."
@@ -84,6 +88,40 @@ case "$mode" in
     ;;
 esac
 apm prune
+# A pack lists what it deploys that git should ignore in gitignore.lines inside its skill folder. One marked block of
+# .gitignore is rewritten from every installed pack's file, so the block is the same on every sync (a pack shipping
+# none leaves .gitignore alone) and an out-of-date one shows as a diff.
+python3 - <<'PY'
+from pathlib import Path
+
+begin = "# >>> pack-declared ignore lines (written by agent:sync) >>>"
+end = "# <<< pack-declared ignore lines <<<"
+lines = []
+for source in sorted(Path(".agents/skills").glob("*/gitignore.lines")):
+    for line in source.read_text().splitlines():
+        line = line.rstrip()
+        if line and line not in lines:
+            lines.append(line)
+target = Path(".gitignore")
+text = target.read_text() if target.is_file() else ""
+start = text.find(begin)
+stop = text.find(end, start) if start != -1 else -1
+if start != -1 and stop != -1:
+    head, tail = text[:start], text[stop + len(end):].lstrip("\\n")
+else:
+    head, tail = text, ""
+head = head.rstrip("\\n")
+parts = [head] if head else []
+if lines:
+    parts.append("\\n".join([begin, *lines, end]))
+if tail.strip():
+    parts.append(tail.strip("\\n"))
+result = "\\n\\n".join(parts) + "\\n" if parts else ""
+if start == -1 and not lines:
+    result = text
+if result != text:
+    target.write_text(result)
+PY
 # An install deletes a hook script a package moved or stopped shipping but keeps the entries that run it in
 # .claude/settings.json and .claude/apm-hooks.json, and a missing PreToolUse script refuses every Bash call: the
 # gatekeeper's hook_sync.py rewrites or drops them in this one pass, before the audit and the frozen check read them.
