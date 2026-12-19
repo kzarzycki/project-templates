@@ -188,7 +188,8 @@ class SkillsInstalledTest(unittest.TestCase):
     def test_installed_keeps_both_pins_out_of_both_risk_lists_and_committed_is_unchanged(self) -> None:
         policy = yaml.safe_load((render(skills="installed") / ".gatekeeper.yml").read_text())
         pins = {"apm.yml", "apm.lock.yaml"}
-        self.assertFalse(pins & set(policy["risk"]["paths"]), "a pin change waits for the owner")
+        for key in ("paths", "critical_paths"):
+            self.assertFalse(pins & set(policy["risk"].get(key, [])), f"risk.{key}: a pin change waits for the owner")
         self.assertEqual(pins, pins & set(policy["bot"]["pack-bump"]["paths"]), "the pack-bump lane owns the pins")
         default, explicit = render(), render(skills="committed")
         for project in (default, explicit):
