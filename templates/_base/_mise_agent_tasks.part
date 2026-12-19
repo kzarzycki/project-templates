@@ -112,7 +112,7 @@ else:
     head, tail = text, ""
 head = head.rstrip("\\n")
 parts = [head] if head else []
-if lines:
+if lines or (start != -1 and stop != -1):  # markers a template rendered stay, empty, so the block keeps its place
     parts.append("\\n".join([begin, *lines, end]))
 if tail.strip():
     parts.append(tail.strip("\\n"))

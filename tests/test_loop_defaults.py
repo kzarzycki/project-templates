@@ -57,6 +57,17 @@ class LoopDefaultsTest(unittest.TestCase):
     def test_own_skills_stay_tracked_through_gitignore_negations(self) -> None:
         text = (rendered(own_skills="['review', 'deploy']") / ".gitignore").read_text()
         self.assertIn("\n!/.claude/skills/review\n!/.claude/skills/deploy\n", text)
+        # agent:sync fills the pack block between the markers the template renders, so the negations stay last and win
+        project = rendered(own_skills="['review', 'deploy']")
+        ignore = project / ".gitignore"
+        ignore.write_text(ignore.read_text().replace("# <<< pack-declared", ".claude/skills/*\n# <<< pack-declared", 1))
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        for name in ("review", "deploy", "installed"):
+            (project / ".claude/skills" / name).mkdir(parents=True)
+            (project / ".claude/skills" / name / "SKILL.md").write_text("x")
+        ignored = lambda name: subprocess.run(["git", "check-ignore", "-q", f".claude/skills/{name}/SKILL.md"], cwd=project).returncode == 0
+        self.assertFalse(ignored("review") or ignored("deploy"))
+        self.assertTrue(ignored("installed"))
         self.assertNotIn("!/.claude/skills", (rendered() / ".gitignore").read_text())
 
     def test_no_message_tells_a_contributor_to_commit_installed_skills(self) -> None:
@@ -94,6 +105,10 @@ class RenovateTiersTest(unittest.TestCase):
         runtime = [r for r in critical if "mise" in r.get("matchManagers", [])]
         self.assertIn("dockerfile", runtime[0]["matchManagers"])
         self.assertTrue(any({"python", "uv", "node"} <= set(r.get("matchPackageNames", [])) for r in critical))
+        # Renovate lets a later rule override an earlier one, so every critical rule follows every routine automerge rule
+        last_routine = max(rules.index(r) for r in routine)
+        for rule in critical:
+            self.assertGreater(rules.index(rule), last_routine, rule["description"])
         sensitive = [r for r in critical if r.get("groupName") == "security-sensitive"]
         self.assertEqual(1, len(sensitive))  # one named list, edited in one place
         self.assertIn("cryptography", sensitive[0]["matchPackageNames"])

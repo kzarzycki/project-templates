@@ -17,6 +17,10 @@ AGENTS.local.md
 
 {%- if include_agent_layer and own_skills %}
 
+# agent:sync writes the packs' ignore lines between these markers, in place; the negations below come last, so they win
+# >>> pack-declared ignore lines (written by agent:sync) >>>
+# <<< pack-declared ignore lines <<<
+
 # This project's own shipped skills, tracked symlinks under .claude/skills/ beside the installed ones
 {%- for name in own_skills %}
 !/.claude/skills/{{ name }}
