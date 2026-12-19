@@ -2794,7 +2794,8 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.assertIn("github>kzarzycki/agent-skills//renovate/next", config["extends"])
         self.assertNotIn("github>kzarzycki/agent-skills//renovate/stable", config["extends"])
         self.assertEqual("Europe/Warsaw", config["timezone"])
-        self.assertNotIn("<<<<<<<", manifest + renovate.read_text())
+        # A conflict marker starts a line; renovate.json's own postUpgradeTask greps for one inside a string.
+        self.assertIsNone(re.search(r"^<<<<<<< ", manifest + renovate.read_text(), re.M))
 
     def test_a_project_generated_from_the_template_that_set_the_ref_keeps_its_ref_through_update(self) -> None:
         scratch = self.scratch()
