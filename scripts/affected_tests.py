@@ -44,7 +44,7 @@ EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_sl
 # Besides EVERY_TYPE, the modules that render one type: by its name, or as render()'s and template_repo()'s default.
 BY_TYPE = {
     "software/python": _tests("adopt_merge", "agent_mise_tasks", "cloud_environment_merge", "cloud_precommit_guards", "compiled_update",
-                              "existing_files", "pack_declared_lines", "python_selector", "seeds", "yaml_layout_e2e", "yaml_layout_migration"),
+                              "existing_files", "pack_declared_lines", "python_selector", "seeds", "skills_installed", "yaml_layout_e2e", "yaml_layout_migration"),
     "software/node": _tests("agent_mise_tasks", "seeds"),
     "software/java": (),
     "data/dbt": _tests("seeds"),

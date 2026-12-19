@@ -69,6 +69,13 @@ include_engineering_workflow:
   when: "{{ include_mise and include_agent_layer }}"
   help: Add the standard engineering capability pack?
 
+skills:
+  type: str
+  default: committed
+  choices: [committed, installed]
+  when: "{{ include_mise and include_agent_layer }}"
+  help: "committed keeps each deployed skill tree in the repo. installed commits only apm.yml and apm.lock.yaml (plus the hook files apm merges into): a SessionStart hook and CI run `apm install --frozen` to deploy the pinned packs."
+
 # Existing projects answered this as engineering_loop; their answer is the default here, so nobody is asked again.
 loop:
   type: bool

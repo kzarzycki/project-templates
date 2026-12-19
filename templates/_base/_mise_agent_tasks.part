@@ -60,9 +60,14 @@ if [ -z "$agent_targets" ]; then
   echo "error: apm.yml must activate at least one coding agent target" >&2
   exit 2
 fi
+{% if skills == 'installed' -%}
+# skills: installed: the deployed trees are ignored cache, not a copy to protect; an install replaces them and the
+# frozen audit below checks them against the lock.
+{% else -%}
 # The deployed skills are committed files anyone may edit: an install would silently revert an
 # edit, so sync refuses until agent:intake has taken each one in.
 mise run --skip-tools agent:intake -- --check
+{% endif -%}
 if [ "$mode" = frozen ]; then
   frozen_changes="$(git status --porcelain=v1 --untracked-files=all -- {{ frozen_paths }})"
   if [ -n "$frozen_changes" ]; then

@@ -38,7 +38,7 @@ concurrency:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
-          install: false # ci:narrowed needs only mise and uv
+          install: false # ci:narrowed needs only mise and uv{% include "templates/_base/_ci_install_packs.part" %}
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
       - id: mode
         env:
@@ -63,7 +63,7 @@ concurrency:
         with:
           fetch-depth: 0 # the diff against the base
           persist-credentials: false
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0{% include "templates/_base/_ci_install_packs.part" %}
       - run: mise run setup:dev
       # The checkout's HEAD is the PR merged into the default branch as it is now, so its first parent is that branch's current
       # tip. github.event.pull_request.base.sha is that branch when the PR opened and selects every test once it moves.
@@ -132,7 +132,7 @@ concurrency:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0{% include "templates/_base/_ci_install_packs.part" %}
       - run: mise run setup:dev
       - run: mise run check:all
 
@@ -155,7 +155,7 @@ concurrency:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
-          install: false # ci:last-green needs only gh and git, which the runner has
+          install: false # ci:last-green needs only gh and git, which the runner has{% include "templates/_base/_ci_install_packs.part" %}
       - id: green
         env:
           GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
