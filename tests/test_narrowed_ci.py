@@ -159,9 +159,10 @@ class NarrowedCiTest(unittest.TestCase):
                 # ci:narrowed runs the pack under uv.
                 self.assertTrue([step for step in steps[:mode] if step.get("uses", "").startswith("astral-sh/setup-uv@")])
                 self.assertLess(mode, parts)
-                # A narrowed run lists no part: the step is skipped, and the output falls back to an empty
-                # list, since part's fromJSON('') would fail on the unset output.
-                self.assertEqual("${{ steps.mode.outputs.narrowed != 'true' }}", steps[parts]["if"])
+                # The parts step always runs and learns the mode: ci:parts swaps the test part. The output still falls
+                # back to an empty list, since part's fromJSON('') would fail on the unset output.
+                self.assertNotIn("if", steps[parts])
+                self.assertEqual("${{ steps.mode.outputs.narrowed }}", steps[parts]["env"]["NARROWED"])
                 self.assertEqual("${{ steps.parts.outputs.parts || '[]' }}", plan["outputs"]["parts"])
                 self.assertIn("needs.plan.outputs.parts != '[]'", jobs["part"]["if"])
                 self.assertNotIn("affected", jobs)  # the base knows no narrowed job
@@ -172,6 +173,31 @@ class NarrowedCiTest(unittest.TestCase):
                 self.assertIn("affected", loop_jobs["loop-check"]["needs"])
                 env = loop_jobs["loop-check"]["steps"][0]["env"]
                 self.assertEqual("${{ needs.affected.result }}", env["AFFECTED"])
+
+    def ci_parts(self, **env: str) -> list[str]:
+        """ci:parts in a rendered python project, with the environment CI's plan step gives it."""
+        project = render("software/python")
+        env = {"MISE_TRUSTED_CONFIG_PATHS": str(project), "MISE_TASK_RUN_AUTO_INSTALL": "false", **env}
+        result = sh(task(project, "ci:parts"), project, **env)
+        self.assertEqual(0, result.returncode, result.stderr)
+        return json.loads(result.stdout.splitlines()[0])
+
+    def test_narrowed_keeps_non_test_parts(self) -> None:
+        plan = self.ci_parts(NARROWED="true", GITHUB_EVENT_NAME="pull_request")
+        self.assertEqual(["check:lint", "check:secrets", "test:affected"], plan)
+        self.assertNotIn("check:unit", plan)
+        # a project whose test part has another name says which
+        self.assertEqual(["check:lint", "check:secrets", "check:unit"],
+                         self.ci_parts(NARROWED="true", GITHUB_EVENT_NAME="pull_request", TEST_PART="check:other"))
+
+    def test_narrowed_push_lists_no_part(self) -> None:
+        self.assertEqual([], self.ci_parts(NARROWED="true", GITHUB_EVENT_NAME="push"))
+
+    def test_narrowed_false_unchanged(self) -> None:
+        for narrowed in ("false", ""):
+            with self.subTest(narrowed=narrowed):
+                self.assertEqual(["check:lint", "check:secrets", "check:unit"],
+                                 self.ci_parts(NARROWED=narrowed, GITHUB_EVENT_NAME="pull_request"))
 
     def test_a_queue_entry_keeps_the_full_parts(self) -> None:
         ci, _ = workflow("software/python", merge_queue=True)
