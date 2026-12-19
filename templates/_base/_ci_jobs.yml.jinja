@@ -48,9 +48,11 @@
     runs-on: {{ part_runner | default('ubuntu-latest') }}
     # ponytail: one timeout for every part, the longest's; a per-part limit would be a second definition of the part.
     timeout-minutes: 45
+{%- set python = project_type == 'software/python' or (project_type == 'ai/mcp' and (language | default('')) == 'python') %}
     permissions:
       contents: read
-    env:
+{% if loop and python %}      actions: read # test:affected (a narrowed PR's test part) downloads the default branch's testmon data
+{% endif %}    env:
       UV_LOCKED: "1" # a uv sync fails on a stale uv.lock instead of rewriting it
     strategy:
       fail-fast: false
@@ -67,7 +69,8 @@
       - env:
           PART: {% raw %}${{ matrix.part }}{% endraw %}
           BASE_REF: {{ base_ref }}
-        run: mise run "$PART"
+{% if loop and python %}          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh lists the testmon data for test:affected
+{% endif %}        run: mise run "$PART"
   # The floor of every PR push: lint on the changed files, no tests and no build, whatever gates the rest
   # (a project that gates only in the merge queue still lints each push). It has no path filter. A draft
   # runs nothing until ready_for_review; `check:lint` in the parts still lints the whole repo.
