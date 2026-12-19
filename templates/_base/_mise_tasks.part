@@ -262,7 +262,7 @@ skipped = [part for part in parts if part not in run]
 # ponytail: one test part, named by TEST_PART; a project with several test parts narrows each by its own task.
 test_part = os.environ.get("TEST_PART") or "check:unit"
 if os.environ.get("NARROWED") == "true" and os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
-    run, skipped = [], []  # a narrowed push keeps its current plan: no part, the loop workflow checks it
+    run, skipped = [], []  # a narrowed push keeps its current plan: no part, the narrowed run checks it
 elif os.environ.get("NARROWED") == "true" and "test:affected" in names:
     run = ["test:affected" if part == test_part else part for part in run]
 queued = os.environ.get("QUEUED", "")

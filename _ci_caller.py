@@ -47,10 +47,14 @@ PRE_COMMIT = ("ci.yml's {jobs} pre-commit outside mise: the hooks now run mise t
               "not found\" until {each} installs mise (jdx/mise-action) or the job `loop`, whose lint job runs the same "
               "hooks, replaces {them}")
 # Text the template's jobs once wrote, and the text that replaced it: code() reads the old one as the new one, since
-# the change was the template's, not the repo's (#299: grep -q read from a pipe fails under pipefail, SC2337).
+# the change was the template's, not the repo's (#299: grep -q read from a pipe fails under pipefail, SC2337); a replacement
+# of "" drops the line.
 REWRITTEN = {
     "if mise tasks ls --no-header | grep -q '^ci:narrowed '; then":
         "if grep -q '^ci:narrowed ' < <(mise tasks ls --no-header); then",
+    # #343: the parts step always runs and reads the mode from NARROWED; both lines read as absent
+    "if: ${{ steps.mode.outputs.narrowed != 'true' }}": "",
+    "NARROWED: ${{ steps.mode.outputs.narrowed }}": "",
 }
 # `pre-commit run` in a step, and the same run through mise (mise exec / mise x), which installs its tools
 PRE_COMMIT_RUN = re.compile(r"(?<![\w-])pre-commit\s+run(?![\w-])")
