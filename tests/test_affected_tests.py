@@ -57,7 +57,7 @@ class SelectTests(unittest.TestCase):
                 self.assertIn("tests.test_compiled_update" if "workflow" not in helper else "tests.test_promote", selected)
         self.assertEqual(sorted(set(ALL) - set(modules(["tests/test_agent_layer_generation.py"]))),
                          ["tests.test_affected_tests", "tests.test_bootstrap_local_source", "tests.test_python_selector",
-                          "tests.test_testmon_data", "tests.test_version_contract"])
+                          "tests.test_template_format", "tests.test_testmon_data", "tests.test_version_contract"])
 
     def test_every_import_of_a_test_module_is_followed(self):
         for module in ALL:
@@ -80,6 +80,12 @@ class SelectTests(unittest.TestCase):
                      "templates/_loop/scripts/affected_tests.py", "templates/new_folder/x"):
             self.assertEqual(modules([path]), RENDERS, path)
         self.assertNotIn("tests.test_promote", RENDERS)
+
+    def test_a_template_python_file_runs_the_format_check(self):
+        for path in ("templates/_loop/scripts/affected_tests.py", "templates/_lang/python/_testmon_data.py",
+                     "templates/software/python/tests/test_smoke.py.jinja"):
+            with self.subTest(path=path):
+                self.assertIn("tests.test_template_format", modules([path]))
 
     def test_a_template_types_file_runs_the_modules_that_render_that_type(self):
         java = modules(["templates/software/java/build.gradle.kts.jinja"])

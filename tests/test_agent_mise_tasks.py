@@ -1665,7 +1665,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual([f"{self.bin}/check-json a.json"], self.commands())
 
     def test_ci_check_passes_only_when_plan_and_parts_passed_and_names_a_failed_part(self) -> None:
-        self.fake_github(failed_jobs=["loop / check:unit", "loop / plan"])  # ci.yml's job `loop` calls them
+        self.fake_github(failed_jobs=["loop / check:unit", "loop / test:affected", "loop / plan"])  # ci.yml's job `loop` calls them
         self.env.update({"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"})
 
         for plan, parts, planned, code in (("success", "success", '["check:unit"]', 0),
@@ -1678,6 +1678,7 @@ class AgentMiseTasksTest(unittest.TestCase):
                 result = self.run_task("ci:check")
                 self.assertEqual(code, result.returncode, result.stdout + result.stderr)
         self.assertIn("::error::check:unit failed; rerun it with: mise run check:unit", result.stdout)
+        self.assertIn("::error::test:affected failed; rerun it with: mise run test:affected", result.stdout)  # a narrowed PR's test part
         self.assertNotIn("plan failed", result.stdout)
 
     def approvals_run(self, code: int, said: bool = True, **env: str) -> tuple[subprocess.CompletedProcess[str], dict]:

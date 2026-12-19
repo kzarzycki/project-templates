@@ -26,15 +26,16 @@
           install: false # listing the parts needs only mise and python3, which the runner has
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
       # A project may add a ci:narrowed task (a mise task, such as one in .mise/conf.d) that prints
-      # narrowed=true to the step output when this run does its own, narrower check in place of the parts.
+      # narrowed=true to the step output when this run narrows its test part: ci:parts then plans test:affected
+      # in place of check:unit and keeps every other part.
       - id: mode
         env:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: |
           if grep -q '^ci:narrowed ' < <(mise tasks ls --no-header); then mise run ci:narrowed; else echo "narrowed=false" >> "$GITHUB_OUTPUT"; fi
       - id: parts
-        if: {% raw %}${{ steps.mode.outputs.narrowed != 'true' }}{% endraw %}
         env:
+          NARROWED: {% raw %}${{ steps.mode.outputs.narrowed }}{% endraw %}
           BASE_REF: {{ base_ref }}
           GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
@@ -47,9 +48,11 @@
     runs-on: {{ part_runner | default('ubuntu-latest') }}
     # ponytail: one timeout for every part, the longest's; a per-part limit would be a second definition of the part.
     timeout-minutes: 45
+{%- set python = project_type == 'software/python' or (project_type == 'ai/mcp' and (language | default('')) == 'python') %}
     permissions:
       contents: read
-    env:
+{% if python %}      actions: read # a narrowed PR's test part, test:affected, downloads the default branch's testmon data
+{% endif %}    env:
       UV_LOCKED: "1" # a uv sync fails on a stale uv.lock instead of rewriting it
     strategy:
       fail-fast: false
@@ -66,7 +69,8 @@
       - env:
           PART: {% raw %}${{ matrix.part }}{% endraw %}
           BASE_REF: {{ base_ref }}
-        run: mise run "$PART"
+{% if python %}          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh lists the testmon data for test:affected
+{% endif %}        run: mise run "$PART"
   # The floor of every PR push: lint on the changed files, no tests and no build, whatever gates the rest
   # (a project that gates only in the merge queue still lints each push). It has no path filter. A draft
   # runs nothing until ready_for_review; `check:lint` in the parts still lints the whole repo.

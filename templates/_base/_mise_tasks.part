@@ -148,7 +148,8 @@ description = "Prints the check: parts this change needs, for CI's matrix."
 # without a usable base (none set, as when run locally, all zeros, or a commit the checkout lacks)
 # every part runs. A push lists no part when a merge_group run of this workflow already passed on its
 # commit (ci:queued): a merge queue lands the commit it tested, so the push would repeat it; any other push, or a
-# failed lookup, goes by the filters. In GitHub Actions it also writes the list to the step's output and summary.
+# failed lookup, goes by the filters. With NARROWED=true (the plan's ci:narrowed answer) the test part (TEST_PART, default
+# check:unit) runs as test:affected on a PR, when the project has that task; every other part is kept. A narrowed push lists no part. In GitHub Actions it also writes the list to the step's output and summary.
 run = '''
 base=""
 if [ -n "${BASE_REF:-}" ]; then
@@ -258,6 +259,12 @@ if changed is not None:
 run = [part for part in parts
        if part not in filters or changed is None or any(matches(path, filters[part]) for path in changed)]
 skipped = [part for part in parts if part not in run]
+# ponytail: one test part, named by TEST_PART; a project with several test parts narrows each by its own task.
+test_part = os.environ.get("TEST_PART") or "check:unit"
+if os.environ.get("NARROWED") == "true" and os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+    run, skipped = [], []  # a narrowed push keeps its current plan: no part, the narrowed run checks it
+elif os.environ.get("NARROWED") == "true" and "test:affected" in names:
+    run = ["test:affected" if part == test_part else part for part in run]
 queued = os.environ.get("QUEUED", "")
 if queued:
     run, skipped = [], []
@@ -293,7 +300,7 @@ echo "::error::plan: ${PLAN:-unknown}, parts: ${PARTS:-unknown}"
 failed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .name')" || failed=""
 # A called job is named `<caller job> / <job>` (`loop / check:unit`): each word is matched on its own.
 for part in $failed; do
-  case "$part" in check:*) echo "::error::$part failed; rerun it with: mise run $part" ;; esac
+  case "$part" in check:*|test:affected) echo "::error::$part failed; rerun it with: mise run $part" ;; esac
 done
 exit 1
 '''
