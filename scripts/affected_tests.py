@@ -40,7 +40,7 @@ def _tests(*names: str) -> tuple[str, ...]:
 
 # The modules that render a project of every template type (they loop over LEAVES), or read every type's files.
 EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_slot", "issue_templates", "loop_switch",
-                    "narrowed_ci", "version_contract", "workflow_policy", "yaml_layout")
+                    "narrowed_ci", "template_format", "version_contract", "workflow_policy", "yaml_layout")
 # Besides EVERY_TYPE, the modules that render one type: by its name, or as render()'s and template_repo()'s default.
 BY_TYPE = {
     "software/python": _tests("adopt_merge", "agent_mise_tasks", "cloud_environment_merge", "cloud_precommit_guards", "compiled_update",
