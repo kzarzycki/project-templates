@@ -1944,7 +1944,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         [checks] = [rule["parameters"] for rule in ruleset["rules"] if rule["type"] == "required_status_checks"]
         self.assertEqual([{"context": "loop:approvals"}], checks["required_status_checks"])
         # No `loop.ci`: the pack has none (#242), and with no CI the merge proof is local-ci's record.
-        self.assertNotIn("loop", yaml.safe_load((project / ".gatekeeper.yml").read_text()))
+        self.assertNotIn("ci", yaml.safe_load((project / ".gatekeeper.yml").read_text()).get("loop", {}))
 
         # The approvals workflow reruns on local-ci's record, a PR comment, instead of on CI's completion.
         text = (project / ".github/workflows/approvals.yml").read_text()
