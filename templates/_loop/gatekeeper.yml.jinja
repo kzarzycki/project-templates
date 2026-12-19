@@ -86,9 +86,12 @@ bot:
     paths:
       - apm.yml
       - apm.lock.yaml
-      - .agents/skills/**
+{% if include_agent_layer and skills == 'installed' %}      # installed: the deployed trees are ignored, only the two committed hook metadata files change with a bump
+      - .claude/settings.json
+      - .claude/apm-hooks.json
+{% else %}      - .agents/skills/**
       - .claude/**
-  renovate:    # deps:renovate's routine group; third-party code, so its PRs keep the cross-family verifier
+{% endif %}  renovate:    # deps:renovate's routine group; third-party code, so its PRs keep the cross-family verifier
     branch: renovate/
     verifier: required
     waive: [issue, evidence]

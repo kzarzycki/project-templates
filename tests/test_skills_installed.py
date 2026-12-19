@@ -193,9 +193,26 @@ class SkillsInstalledTest(unittest.TestCase):
         self.assertEqual(pins, pins & set(policy["bot"]["pack-bump"]["paths"]), "the pack-bump lane owns the pins")
         default, explicit = render(), render(skills="committed")
         for project in (default, explicit):
-            self.assertNotIn("skills:", (project / ".copier-answers.yml").read_text(), "the default is not a new answer")
-        self.assertIn("skills: installed", (render(skills="installed") / ".copier-answers.yml").read_text())
+            answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+            self.assertNotIn("skills", answers, "the default is not a new answer")
+        installed = render(skills="installed")
+        self.assertEqual("installed", yaml.safe_load((installed / ".copier-answers.yml").read_text())["skills"])
+        lane = policy["bot"]["pack-bump"]["paths"]
+        self.assertEqual(["apm.yml", "apm.lock.yaml", ".claude/settings.json", ".claude/apm-hooks.json"], lane)
+        self.assertIn(".claude/**", yaml.safe_load((default / ".gatekeeper.yml").read_text())["bot"]["pack-bump"]["paths"])
         self.assertEqual((default / ".gatekeeper.yml").read_bytes(), (explicit / ".gatekeeper.yml").read_bytes())
+
+    def test_installed_lets_git_add_the_projects_own_skill_symlink_and_ignores_vendor_skills(self) -> None:
+        project = render(skills="installed", own_skills=["review"])
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        skills = project / ".claude/skills"
+        skills.mkdir(parents=True, exist_ok=True)
+        (skills / "review").symlink_to("../../skills/review")
+        (skills / "vendor").mkdir()
+        (skills / "vendor/SKILL.md").write_text("x\n")
+        add = lambda path: subprocess.run(["git", "add", "--dry-run", path], cwd=project, capture_output=True, text=True).returncode
+        self.assertEqual(0, add(".claude/skills/review"), "the own skill's symlink is addable")
+        self.assertNotEqual(0, add(".claude/skills/vendor/SKILL.md"), "a vendor skill stays ignored")
 
     def test_installed_sync_refuses_while_an_intake_edit_is_pending(self) -> None:
         project = render(skills="installed", include_engineering_workflow=False, include_fnox=False)
