@@ -1,0 +1,3 @@
+{% if include_agent_layer and skills == 'installed' %}
+      - name: Install the packs
+        run: mise exec github:microsoft/apm -- apm install --frozen{% endif %}
