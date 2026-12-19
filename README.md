@@ -241,6 +241,39 @@ files.
   `agent:sync` installs from it, and the install removes a skill dropped from
   it. `apm prune` removes a dropped package from `apm_modules/`.
 
+#### Installed skills (`skills: installed`)
+
+The copier question `skills` (`committed` by default, so a project keeps what it
+has) can be `installed`. The repo then commits `apm.yml` and `apm.lock.yaml`
+and none of the deployed trees: `.gitignore` lists `.agents/skills/`,
+`.claude/skills/`, `.claude/hooks/` and `.codex/`, and the lock's
+`resolved_commit` pins each pack. A pack bump shows as a lock diff, not
+hundreds of vendored files.
+
+- `.claude/settings.json` and `.claude/apm-hooks.json` stay committed. apm merges
+  the packs' hooks into the first and tracks them in the second; without both
+  it adds those hooks again on every install. Commit them after the first
+  `mise run agent:sync`.
+- A SessionStart hook in `.claude/settings.json` runs `.agents/scripts/install-packs.sh`,
+  which runs `apm install --frozen` when `apm.lock.yaml` differs from the last
+  install and prints the error into the session when the install fails. It is
+  committed because a pack can't ship it: the pack isn't there before the
+  install. Claude Code on the web runs it too.
+- Codex cloud has no SessionStart hook: add `apm install --frozen` to the
+  environment's setup script in the Codex UI.
+- `loop-ci.yml`, `loop-checks.yml`, `approvals.yml` and `issue-lint.yml` install
+  the packs before each job that runs a pack script. The pack repo is public,
+  so no token is needed.
+- `apm.yml` and `apm.lock.yaml` stay out of `risk.paths`, as in every project:
+  a pin change runs through the `pack-bump` lane. That lane's rules, not this
+  list, decide how a bump is reviewed.
+- `agent:sync` no longer refuses on an edited skill file (there is no committed
+  copy to protect; it still refuses while `.agent-intake` holds a pending edit), and `agent:sync -- --frozen` with `apm audit --ci` is the
+  drift check. Switch an existing project with `copier update`, then
+  `git rm -r --cached` the trees.
+
+#### Committed skills (`skills: committed`)
+
 Anyone may edit a synced skill file and commit it. A plain `apm install` would
 silently put the pack's copy back, so `mise run agent:sync` refuses (exit 1)
 while a deployed file differs from the pack's copy, naming each file and

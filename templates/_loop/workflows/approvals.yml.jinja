@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
-          install_args: uv # approvals.py runs with uv run, which installs its PyYAML; gh is on the runner
+          install_args: uv # approvals.py runs with uv run, which installs its PyYAML; gh is on the runner{% include "templates/_base/_ci_install_packs.part" %}
       - env:
           GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
 {% if merge_queue %}          EVENT: {% raw %}${{ github.event_name == 'workflow_run' && github.event.workflow_run.event || github.event_name }}{% endraw %}

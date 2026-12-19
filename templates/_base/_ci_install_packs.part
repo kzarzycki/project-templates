@@ -1,0 +1,11 @@
+{% if include_agent_layer and skills == 'installed' %}
+      - name: Install the packs
+        run: |
+          # apm writes no lock for a manifest that installs nothing, and --frozen refuses without one: a missing lock is
+          # an error only when a plain install then writes one (a pack is required but unpinned).
+          if [ -f apm.lock.yaml ]; then
+            mise exec github:microsoft/apm -- apm install --frozen
+          else
+            mise exec github:microsoft/apm -- apm install
+            if [ -f apm.lock.yaml ]; then echo "error: apm.lock.yaml is missing: run 'mise run agent:sync' and commit it" >&2; exit 1; fi
+          fi{% endif %}

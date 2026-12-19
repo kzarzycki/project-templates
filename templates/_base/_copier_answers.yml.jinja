@@ -1,3 +1,3 @@
 # Records the answers used to generate this project.
 # Do not edit by hand — `copier update` rewrites it. Edit the template instead.
-{{ _copier_answers | to_nice_yaml | trim }}
+{% if skills == 'committed' %}{{ dict(_copier_answers.items() | rejectattr(0, 'eq', 'skills') | list) | to_nice_yaml | trim }}{% else %}{{ _copier_answers | to_nice_yaml | trim }}{% endif %}

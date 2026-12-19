@@ -1,0 +1,229 @@
+"""copier's `skills: installed` (#336): the repo commits apm.yml and apm.lock.yaml, and the packs are installed at session
+start and in CI. `committed` renders as before (the rest of tests.test_agent_layer_generation covers that render)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+from tests.test_agent_layer_generation import MISE, commit_project, isolated_agent_env, render, run_agent_sync
+
+INSTALL = "apm install --frozen"
+HOOK = ".agents/scripts/install-packs.sh"
+TREES = (".agents/skills", ".claude/skills", ".claude/hooks", ".codex")
+
+
+def fake_apm(directory: Path, exit_code: int) -> Path:
+    """An apm that counts its calls in `calls`, deploys one skill when it succeeds, and exits with exit_code."""
+    script = directory / "apm"
+    deploy = "for t in .agents .claude; do mkdir -p $t/skills/demo && touch $t/skills/demo/SKILL.md; done" if exit_code == 0 else "true"
+    script.write_text(f'#!/bin/sh\necho "$@" >> "{directory}/calls"\n{deploy}\necho apm said no >&2\nexit {exit_code}\n')
+    script.chmod(0o755)
+    return script
+
+
+def run_hook(project: Path, apm: Path) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project), "APM": str(apm)}
+    return subprocess.run(["sh", str(project / HOOK)], env=env, capture_output=True, text=True)
+
+
+class SkillsInstalledTest(unittest.TestCase):
+    def test_installed_ignores_the_deployed_trees_and_commits_no_skill_files(self) -> None:
+        fixture = Path(tempfile.mkdtemp(prefix="skills-installed-fixture-"))
+        self.addCleanup(shutil.rmtree, fixture, True)
+        shutil.copytree(Path(__file__).parent / "fixtures/engineering", fixture, dirs_exist_ok=True)
+        for command in (["init", "-q"], ["add", "."], ["-c", "user.name=T", "-c", "user.email=t@e.x", "commit", "--no-verify", "-qm", "e"], ["tag", "engineering-v0.2.0"]):
+            subprocess.run(["git", *command], cwd=fixture, check=True)
+        project = render(
+            skills="installed",
+            include_fnox=False,
+            engineering_capability_source="https://fixture.invalid/test/engineering.git",
+            engineering_capability_ref="^0.2.0",
+        )
+        env = isolated_agent_env(project)
+        config = Path(env["HOME"]) / "gitconfig"
+        config.write_text(f'[url "file://{fixture}"]\n  insteadOf = https://fixture.invalid/test/engineering.git\n')
+        env["GIT_CONFIG_GLOBAL"] = str(config)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        commit_project(project, "render")
+
+        sync = subprocess.run([MISE, "run", "--skip-tools", "agent:sync"], cwd=project, env=env, capture_output=True, text=True)
+        self.assertEqual(0, sync.returncode, sync.stdout + sync.stderr)
+        self.assertTrue((project / ".claude/skills/wayfinder/SKILL.md").is_file())
+        commit_project(project, "converge")
+        tracked = subprocess.run(["git", "ls-files"], cwd=project, capture_output=True, text=True).stdout.splitlines()
+        self.assertIn("apm.lock.yaml", tracked)
+        self.assertEqual([], [name for name in tracked if name.startswith(TREES)], "a deployed tree is committed")
+
+        # a fresh clone's first session: the hook installs from the lock, and nothing it writes is a change
+        clone = Path(tempfile.mkdtemp(prefix="skills-installed-clone-"))
+        self.addCleanup(shutil.rmtree, clone, True)
+        subprocess.run(["git", "clone", "-q", str(project), str(clone / "p")], check=True)
+        fresh = clone / "p"
+        hook = subprocess.run(["sh", HOOK], cwd=fresh, env={**env, "CLAUDE_PROJECT_DIR": str(fresh)}, capture_output=True, text=True)
+        self.assertEqual(0, hook.returncode, hook.stdout + hook.stderr)
+        self.assertTrue((fresh / ".claude/skills/wayfinder/SKILL.md").is_file())
+        self.assertEqual("", subprocess.run(["git", "status", "--porcelain"], cwd=fresh, capture_output=True, text=True).stdout)
+
+    def test_the_hook_installs_once_per_lock_and_fails_loudly(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-hook-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        rendered = render(skills="installed")
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(rendered / HOOK, project / HOOK)
+        self.assertEqual(0, run_hook(project, fake_apm(project, 0)).returncode, "no lock: nothing to install")
+        self.assertFalse((project / "calls").exists())
+
+        (project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        ok = fake_apm(project, 0)
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(["install --frozen"], (project / "calls").read_text().splitlines(), "the second run saw the same lock")
+        (project / "apm.lock.yaml").write_text("lockfile_version: '2'\n")
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(2, len((project / "calls").read_text().splitlines()), "a changed lock installs again")
+
+        (project / "apm.lock.yaml").write_text("lockfile_version: '3'\n")
+        failed = run_hook(project, fake_apm(project, 1))
+        self.assertEqual(1, failed.returncode)
+        self.assertIn("failed", failed.stderr)
+        self.assertIn("apm said no", failed.stderr)
+        self.assertIn("apm said no", failed.stdout, "the session reads the hook's stdout")
+        self.assertEqual(1, run_hook(project, fake_apm(project, 1)).returncode, "a failure is not remembered as an install")
+
+    def test_a_skill_folder_holding_only_pycache_is_not_an_install(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-stale-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        ok = fake_apm(project, 0)
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        run_hook(project, ok)
+        self.assertEqual(1, len((project / "calls").read_text().splitlines()), "a whole install is left alone")
+        # a branch switch leaves the folder with bytecode only, while the stamp (in the ignored apm_modules) still matches
+        skill = project / ".agents/skills/demo"
+        (skill / "SKILL.md").unlink()
+        (skill / "__pycache__").mkdir()
+        (project / "apm_modules/old-pack").mkdir()  # --frozen reads a stale cache instead of the lock's commit
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(2, len((project / "calls").read_text().splitlines()), "the install ran again")
+        self.assertTrue((skill / "SKILL.md").is_file())
+        self.assertFalse((project / "apm_modules/old-pack").exists(), "the install starts from an empty cache")
+        shutil.rmtree(project / ".agents/skills")
+        run_hook(project, ok)
+        self.assertEqual(3, len((project / "calls").read_text().splitlines()), "no skills folder installs too")
+
+    def test_a_partial_claude_skill_is_not_an_install(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-claude-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        ok = fake_apm(project, 0)
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        skill = project / ".claude/skills/demo"
+        (skill / "SKILL.md").unlink()
+        (skill / "__pycache__").mkdir()
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(2, len((project / "calls").read_text().splitlines()), "the Claude tree alone was incomplete")
+        self.assertTrue((skill / "SKILL.md").is_file())
+
+    def test_claude_settings_run_the_hook_at_session_start(self) -> None:
+        settings = yaml.safe_load((render(skills="installed") / ".claude/settings.json").read_text())
+        (entry,) = settings["hooks"]["SessionStart"]
+        self.assertIn(HOOK, entry["hooks"][0]["command"])
+
+    def test_every_job_that_runs_a_pack_script_installs_the_packs_first(self) -> None:
+        workflows = render(skills="installed") / ".github/workflows"
+        pack_jobs = {"approvals.yml": {"approvals"}, "issue-lint.yml": {"issue-lint"}, "loop-ci.yml": {"narrowed", "affected", "nightly", "nightly-red"},
+                     "loop-checks.yml": {"plan", "part", "lint"}}
+        for name, jobs in pack_jobs.items():
+            text = (workflows / name).read_text()
+            self.assertLess(text.index(INSTALL), text.index(".agents/skills") if ".agents/skills" in text else len(text), name)
+            parsed = yaml.safe_load(text)["jobs"]
+            for job in jobs:
+                steps = [step.get("run", step.get("uses", "")) for step in parsed[job]["steps"]]
+                self.assertTrue(any(INSTALL in step for step in steps), f"{name}:{job} never installs the packs")
+                first_use = min(i for i, step in enumerate(steps) if INSTALL not in step and (".agents/skills" in step or "mise run" in step or "mise tasks" in step))
+                self.assertLess(next(i for i, step in enumerate(steps) if INSTALL in step), first_use, f"{name}:{job} installs after its first pack call")
+
+    def test_ci_installs_nothing_when_the_manifest_has_no_pack(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-ci-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        rendered = render(skills="installed", include_engineering_workflow=False)
+        jobs = yaml.safe_load((rendered / ".github/workflows/loop-checks.yml").read_text())["jobs"]
+        commands = {name: next(s["run"] for s in job["steps"] if INSTALL in s.get("run", "")) for name, job in jobs.items() if any(INSTALL in s.get("run", "") for s in job["steps"])}
+        self.assertEqual({"plan", "part", "lint"}, set(commands) & {"plan", "part", "lint"})
+        bin = project / "bin"
+        bin.mkdir()
+        (bin / "mise").write_text('#!/bin/sh\nshift 3\nexec "$@"\n')  # `mise exec <tool> -- <command>`
+        (bin / "apm").write_text(f'#!/bin/sh\necho "$@" >> "{project}/calls"\n'
+                                 f'if [ "$1 $2" = "install --frozen" ] && [ ! -f apm.lock.yaml ]; then exit 1; fi\n'
+                                 f'if [ -n "$PACK" ] && [ "$1" = install ]; then echo pinned > apm.lock.yaml; fi\n')
+        for name in ("mise", "apm"):
+            (bin / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin}:{os.environ['PATH']}"}
+
+        def run(cwd: str, **extra: str) -> subprocess.CompletedProcess[str]:
+            work = project / cwd
+            work.mkdir(exist_ok=True)
+            return subprocess.run(["bash", "-e", "-c", commands["plan"]], cwd=work, env={**env, **extra}, capture_output=True, text=True)
+
+        self.assertEqual(0, run("empty").returncode, "no pack, no lock: nothing to install")
+        refused = run("unpinned", PACK="1")
+        self.assertEqual(1, refused.returncode, "a pack with no lock is an error")
+        self.assertIn("apm.lock.yaml is missing", refused.stderr)
+        (project / "locked").mkdir()
+        (project / "locked/apm.lock.yaml").write_text("x\n")
+        self.assertEqual(0, run("locked").returncode)
+        self.assertIn("install --frozen", (project / "calls").read_text().splitlines())
+
+    def test_installed_keeps_both_pins_out_of_both_risk_lists_and_committed_is_unchanged(self) -> None:
+        policy = yaml.safe_load((render(skills="installed") / ".gatekeeper.yml").read_text())
+        pins = {"apm.yml", "apm.lock.yaml"}
+        for key in ("paths", "critical_paths"):
+            self.assertFalse(pins & set(policy["risk"].get(key, [])), f"risk.{key}: a pin change waits for the owner")
+        self.assertEqual(pins, pins & set(policy["bot"]["pack-bump"]["paths"]), "the pack-bump lane owns the pins")
+        default, explicit = render(), render(skills="committed")
+        for project in (default, explicit):
+            self.assertNotIn("skills:", (project / ".copier-answers.yml").read_text(), "the default is not a new answer")
+        self.assertIn("skills: installed", (render(skills="installed") / ".copier-answers.yml").read_text())
+        self.assertEqual((default / ".gatekeeper.yml").read_bytes(), (explicit / ".gatekeeper.yml").read_bytes())
+
+    def test_installed_sync_refuses_while_an_intake_edit_is_pending(self) -> None:
+        project = render(skills="installed", include_engineering_workflow=False, include_fnox=False)
+        env = isolated_agent_env(project)
+        for name in ("saved.json", "demo.patch"):
+            pending = project / ".agent-intake" / name
+            pending.parent.mkdir(exist_ok=True)
+            pending.write_text("my only copy\n")
+            sync = run_agent_sync(project, env)
+            self.assertEqual(1, sync.returncode, sync.stdout + sync.stderr)
+            self.assertIn("agent:intake", sync.stderr)
+            self.assertEqual("my only copy\n", pending.read_text(), f"{name} survived the sync")
+            pending.unlink()
+
+    def test_committed_renders_none_of_it(self) -> None:
+        project = render()
+        self.assertFalse((project / HOOK).exists())
+        self.assertFalse((project / ".claude/settings.json").exists())
+        self.assertFalse(any(tree in (project / ".gitignore").read_text() for tree in TREES))
+        for workflow in (project / ".github/workflows").glob("*.yml"):
+            self.assertNotIn(INSTALL, workflow.read_text(), workflow.name)
+
+    def test_installed_sync_leaves_the_edit_check_to_apm(self) -> None:
+        installed = (render(skills="installed") / "mise.toml").read_text()
+        committed = (render() / "mise.toml").read_text()
+        self.assertNotIn("agent:intake -- --check", installed)
+        self.assertIn("agent:intake -- --check", committed)
+
+
+if __name__ == "__main__":
+    unittest.main()

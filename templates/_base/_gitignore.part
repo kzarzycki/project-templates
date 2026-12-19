@@ -5,6 +5,15 @@
 
 # Coding-agent generated/cache state
 apm_modules/
+{% if include_agent_layer and skills == 'installed' -%}
+# The deployed packs (skills: installed): `apm install --frozen` rebuilds them from apm.lock.yaml.
+# .claude/settings.json and .claude/apm-hooks.json stay committed: apm merges the packs' hooks into them and, without
+# both, adds those hooks again on every install.
+.agents/skills/
+.claude/skills/
+.claude/hooks/
+.codex/
+{% endif -%}
 # agent:intake's patches: the maintainer ports or drops each one.
 .agent-intake/
 fnox.local.toml
