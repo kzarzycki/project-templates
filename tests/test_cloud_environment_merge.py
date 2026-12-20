@@ -36,7 +36,7 @@ class CloudEnvironmentMergeTest(unittest.TestCase):
             (project / ENVIRONMENT).write_text(json.dumps(own, indent=2) + "\n")
             commit_project(project, "the project's own cloud environment")
         # the next release adds one host to the template's list
-        retag_template(template, "v1.1.0", {TEMPLATE: ('"mise.run",', '"mise.run", "new-template-host.example.net",')})
+        retag_template(template, "v1.1.0", {TEMPLATE: ('"allowed_hosts": [', '"allowed_hosts": ["new-template-host.example.net", ')})
         return project
 
     def test_an_update_adds_the_template_hosts_and_keeps_the_projects_hosts_and_settings(self) -> None:
