@@ -307,10 +307,13 @@ class SelectionTest(unittest.TestCase):
             ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "-q --ignore=."}, "--ignore=. in PYTEST_ADDOPTS is the repo root"),
             ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore ./"}, "--ignore ./ in PYTEST_ADDOPTS is the repo root"),
             ("addopts", {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = "--ignore=."\n'}, {}, "--ignore=. in addopts is the repo root"),
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore --ignore=tests"}, "--ignore in TESTMON_PYTEST_OPTS has no value"),
+            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore-glob --ignore=tests"}, "--ignore-glob in PYTEST_ADDOPTS has no value"),
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore=alias"}, "--ignore=alias in TESTMON_PYTEST_OPTS is the repo root"),
         )
         for where, project, env, message in cases:
             with self.subTest(where=where, message=message):
-                root = repo({**files, **project})
+                root = repo({**files, **project}, {"alias": "."})
                 done = select(root, change(root, "tests/test_unit.py"), **env)
                 self.assertNotEqual(0, done.returncode, done.stdout)
                 self.assertIn(message, done.stderr)

@@ -270,8 +270,18 @@ def ignore_options(sources: dict[str, list[str]]) -> tuple[list[str], list[str]]
                 continue
             if not eq:
                 value = opts[i + 1] if i + 1 < len(opts) else ""
+                if value.startswith(
+                    "-"
+                ):  # pytest reads a following option as the missing value's place, not a value
+                    value = ""
             path = repo_path(value) if name == "--ignore" and value else None
-            if not value or path == ".":
+            # a symlink or a ../<project> path to the root counts as the root
+            root = (
+                name == "--ignore"
+                and bool(value)
+                and (path == "." or Path(value).resolve() == Path.cwd().resolve())
+            )
+            if not value or root:
                 raise SystemExit(
                     f"affected-tests: {opt}{' ' + value if value and not eq else ''} in {source} "
                     f"{'has no value' if not value else 'is the repo root'}: it would ignore every test"
