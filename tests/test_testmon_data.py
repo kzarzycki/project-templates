@@ -8,6 +8,7 @@ import importlib.util
 import io
 import os
 import re
+import shlex
 import sqlite3
 import stat
 import subprocess
@@ -44,7 +45,7 @@ def lock(own: str = "0.1.0", requests: str = "2.32.0", own_source: str = 'editab
 def workspace(version: str, requests: str = "2.32.0") -> str:
     """A uv.lock of a workspace: the root and three members at one git version, and requests."""
     own = lambda name, path: f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {{ editable = "{path}" }}\n'
-    return lock(own=version, requests=requests) + own("a", "packages/a") + own("b", "packages/b") + own("c", "libs/c")
+    return lock(own=version, requests=requests) + own("a", "packages/a") + own("b", "packages/b") + own("c", "libs/c") + own("v", "libs/v").replace("editable", "virtual")
 
 
 def git(*args: str) -> str:
@@ -106,20 +107,31 @@ class WorkspaceMembersTest(unittest.TestCase):
     def test_every_member_is_ignored_beside_the_projects_setting_and_the_run_is_told(self) -> None:
         with Project():
             Path("uv.lock").write_text(workspace("0.1+gaaa"))
-            self.assertEqual(["a", "b", "c"], testmon_data.workspace_members())
-            self.assertEqual(["pytest-testmon", "a", "b", "c"], testmon_data.ignored_dependencies())
+            self.assertEqual(["a", "b", "c", "demo", "v"], testmon_data.workspace_members())  # the root too
+            self.assertEqual(["pytest-testmon", "a", "b", "c", "demo", "v"], testmon_data.ignored_dependencies())
             Path("pyproject.toml").write_text('[tool.pytest.ini_options]\ntestmon_ignore_dependencies = ["demo", "a"]\n')
-            self.assertEqual(["demo", "a", "b", "c"], testmon_data.ignored_dependencies())
+            self.assertEqual(["demo", "a", "b", "c", "v"], testmon_data.ignored_dependencies())
             with mock.patch.object(subprocess, "run") as run:
                 run.return_value.returncode = 0
                 testmon_data.pytest("--testmon-noselect", ["t"], ["-q"])
-            self.assertEqual(["-o", "testmon_ignore_dependencies=demo a b c"], run.call_args.args[0][-3:-1])
+            self.assertEqual(["-o", "testmon_ignore_dependencies=demo a b c v"], run.call_args.args[0][-3:-1])
+            out = subprocess.run(["python3", str(ROOT / "templates/_lang/python/_testmon_data.py"), "ignore"],
+                                 capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(testmon_data.ignore_option(), out)  # what the CI recording task puts in PYTEST_ADDOPTS
+            self.assertEqual(["-o", "testmon_ignore_dependencies=demo a b c v"], shlex.split(out))
+
+    def test_the_ci_recording_task_passes_the_option(self) -> None:
+        text = (ROOT / "templates/_lang/python/_mise_tasks.part").read_text()
+        task = text.split('[tasks."testmon:record"]')[1].split("[tasks.", 1)[0]
+        self.assertIn("scripts/testmon_data.py ignore", task)
+        self.assertIn("PYTEST_ADDOPTS", task)
 
     def test_a_single_package_adds_nothing(self) -> None:
         with Project(), mock.patch.object(subprocess, "run") as run:
+            Path("pyproject.toml").write_text('[tool.pytest.ini_options]\ntestmon_ignore_dependencies = ["demo", "pytest-testmon"]\n')
             run.return_value.returncode = 0
             self.assertEqual([], testmon_data.workspace_members())
-            self.assertIsNone(testmon_data.ignored_dependencies())
+            self.assertEqual(["demo", "pytest-testmon"], testmon_data.ignored_dependencies())  # the setting alone
             testmon_data.pytest("--testmon-noselect", [])
             self.assertNotIn("-o", run.call_args.args[0])
 

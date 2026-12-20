@@ -31,7 +31,7 @@ run = 'echo "key=$(uv run python scripts/testmon_data.py key)" >> "$GITHUB_OUTPU
 
 [tasks."testmon:record"]
 description = "Runs the whole fast tier with testmon and keeps .testmondata, for the CI job that records the data."
-run = "mise run --skip-tools test:fast -- --testmon-noselect"
+run = 'PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} $(uv run python scripts/testmon_data.py ignore)" mise run --skip-tools test:fast -- --testmon-noselect' # the workspace members' option, as the restore check expects
 
 [tasks."check:unit"]
 description = "Runs test:unit in a host gate slot (gate-slot) with coverage, then fails on any changed line not covered (diff-cover)."
