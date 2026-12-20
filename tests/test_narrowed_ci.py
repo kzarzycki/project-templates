@@ -383,10 +383,9 @@ class NarrowedCiTest(unittest.TestCase):
     def test_the_cloud_environment_allows_github_artifact_storage_and_nothing_broader(self) -> None:
         rendered = (render("software/python") / ".claude/claude-cloud-environment.json").read_text()
         hosts = json.loads(rendered)["network"]["allowed_hosts"]
-        self.assertIn("mise.run", hosts)
-        storage = [h for h in hosts if h != "mise.run"]
-        self.assertTrue(storage)
-        for host in storage:
+        self.assertNotIn("mise.run", hosts)  # the pack adds mise's hosts itself (agent-skills#4013)
+        self.assertTrue(hosts)
+        for host in hosts:
             self.assertRegex(host, r"^productionresultssa\d+\.blob\.core\.windows\.net$")  # no wildcard
         self.assertLess(len(rendered.encode()), 9986)
 
