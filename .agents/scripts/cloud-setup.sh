@@ -7,7 +7,8 @@
 # exit fails the whole cloud session. The repo has no root mise.toml, so there is no `mise install`.
 set -u
 log=${CLOUD_SETUP_LOG:-/tmp/cloud-setup.log}
-export PATH="$HOME/.local/bin:$PATH"
+# the shims directory is where `mise use -g uv` puts uv, so the later `uv run` finds it
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
 step() {  # step <name> <command...>: run it, log its seconds and exit code
   local name=$1 t=$(date +%s) rc; shift
   "$@" >> "$log.out" 2>&1; rc=$?
