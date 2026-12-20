@@ -121,7 +121,7 @@ class WorkspaceMembersTest(unittest.TestCase):
             self.assertEqual(testmon_data.ignore_option(), out)  # what the CI recording task puts in PYTEST_ADDOPTS
             self.assertEqual(["-o", "testmon_ignore_dependencies=demo a b c v"], shlex.split(out))
 
-    def recording_task_options(self, lock_text: str) -> list[str]:
+    def recording_task_options(self, lock_text: str, inherited: str | None = "--junitxml=r.xml") -> list[str]:
         """The PYTEST_ADDOPTS the real testmon:record command hands to mise, with stand-ins for uv and mise."""
         text = (ROOT / "templates/_lang/python/_mise_tasks.part").read_text()
         command = re.search(r"\[tasks\.\"testmon:record\"\].*?\nrun = '(.*?)' #", text, re.S).group(1)
@@ -136,7 +136,10 @@ class WorkspaceMembersTest(unittest.TestCase):
             (bin / "mise").write_text('#!/bin/sh\nprintf "%s" "$PYTEST_ADDOPTS"\n')
             for tool in bin.iterdir():
                 tool.chmod(0o755)
-            env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}", "PYTEST_ADDOPTS": "--junitxml=r.xml"}
+            env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+            env.pop("PYTEST_ADDOPTS", None)  # CI can start with it unset: the assignment must still reach mise
+            if inherited is not None:
+                env["PYTEST_ADDOPTS"] = inherited
             out = subprocess.run(["sh", "-c", command], env=env,
                                  capture_output=True, text=True, check=True).stdout
         return shlex.split(out)
@@ -144,6 +147,10 @@ class WorkspaceMembersTest(unittest.TestCase):
     def test_the_ci_recording_task_hands_pytest_the_option_and_keeps_existing_options(self) -> None:
         self.assertEqual(["--junitxml=r.xml", "-o", "testmon_ignore_dependencies=pytest-testmon a b c demo v"],
                          self.recording_task_options(workspace("0.1+gaaa")))
+
+    def test_the_ci_recording_task_exports_the_option_when_nothing_was_inherited(self) -> None:
+        self.assertEqual(["-o", "testmon_ignore_dependencies=pytest-testmon a b c demo v"],
+                         self.recording_task_options(workspace("0.1+gaaa"), inherited=None))
 
     def test_the_ci_recording_task_adds_nothing_for_a_single_package(self) -> None:
         self.assertEqual(["--junitxml=r.xml"], self.recording_task_options(lock()))
