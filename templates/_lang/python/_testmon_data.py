@@ -77,9 +77,10 @@ def tables(x: object, what: str) -> list[dict]:
 
 
 def is_own(p: dict) -> bool:
-    """The project's own entry of uv.lock: source `.`, editable or virtual."""
+    """An entry of uv.lock that is the project's own: an editable or virtual source, at any path, so every member
+    of a uv workspace (each takes its version from git, which changes at every commit) counts, not only `.`."""
     src = table(p.get("source", {}), "uv.lock source")
-    return src.get("editable") == "." or src.get("virtual") == "."
+    return "editable" in src or "virtual" in src
 
 
 def unreadable() -> tuple[type[Exception], ...]:
@@ -243,16 +244,38 @@ def artifacts() -> dict[str, int]:
     return out
 
 
+def workspace_members() -> list[str]:
+    """Names of the uv workspace members in uv.lock: its own entries except the root (`.`, which pyproject's
+    `testmon_ignore_dependencies` names). [] for a single-package project or a lock this cannot read."""
+    try:
+        packages = tables(
+            tomllib.loads(Path("uv.lock").read_text()).get("package", []), "uv.lock package"
+        )
+        return sorted(
+            p["name"]
+            for p in packages
+            if is_own(p) and "." not in table(p.get("source", {}), "uv.lock source").values()
+        )
+    except unreadable():
+        return []
+
+
 def ignored_dependencies() -> list[str] | None:
-    """pyproject.toml's `testmon_ignore_dependencies`, which testmon leaves out of the packages it records (as a list,
-    or a line of names as pytest reads an `args` option); None where none is set, which is testmon's own default."""
+    """What testmon leaves out of the packages it records: pyproject.toml's `testmon_ignore_dependencies` (a list,
+    or a line of names as pytest reads an `args` option; none set is testmon's own default, None) and the uv
+    workspace members, whose git versions change at every commit. The same list goes to the record run (pytest())
+    and to local_environment(), so recorded and compared data agree."""
     try:
         names = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]["ini_options"][
             "testmon_ignore_dependencies"
         ]
+        names = shlex.split(names) if isinstance(names, str) else [str(n) for n in names]
     except config_errors():
-        return None
-    return shlex.split(names) if isinstance(names, str) else [str(n) for n in names] or None
+        names = []
+    members = workspace_members()
+    if members and not names:
+        names = ["pytest-testmon"]  # testmon's default, which an explicit list replaces
+    return list(dict.fromkeys([*names, *members])) or None
 
 
 def local_environment() -> tuple[str, str]:
@@ -353,7 +376,13 @@ def restore() -> str:
 
 
 def pytest(flag: str, targets: list[str], opts: tuple[str, ...] | list[str] = ()) -> int:
-    return subprocess.run([sys.executable, "-m", "pytest", *targets, *opts, flag]).returncode
+    ignore = (
+        workspace_members() and ignored_dependencies()
+    )  # [] without members: pyproject's own setting applies
+    extra = ["-o", f"testmon_ignore_dependencies={shlex.join(ignore)}"] if ignore else []
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", *targets, *opts, *extra, flag]
+    ).returncode
 
 
 def test(targets: list[str], opts: tuple[str, ...] | list[str]) -> int:

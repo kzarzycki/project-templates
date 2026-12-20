@@ -41,6 +41,12 @@ def lock(own: str = "0.1.0", requests: str = "2.32.0", own_source: str = 'editab
     return LOCK.format(own=own, own_source=own_source).replace("2.32.0", requests)
 
 
+def workspace(version: str, requests: str = "2.32.0") -> str:
+    """A uv.lock of a workspace: the root and three members at one git version, and requests."""
+    own = lambda name, path: f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {{ editable = "{path}" }}\n'
+    return lock(own=version, requests=requests) + own("a", "packages/a") + own("b", "packages/b") + own("c", "libs/c")
+
+
 def git(*args: str) -> str:
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
                           check=True, capture_output=True, text=True).stdout.strip()
@@ -94,6 +100,28 @@ class IgnoredDependenciesTest(unittest.TestCase):
     def test_the_generated_pyproject_has_testmon_ignore_the_project_and_itself(self) -> None:
         text = (ROOT / "templates/_lang/python/_pyproject.toml.jinja").read_text()
         self.assertIn('testmon_ignore_dependencies = ["{{ project_name }}", "pytest-testmon"]', text)
+
+
+class WorkspaceMembersTest(unittest.TestCase):
+    def test_every_member_is_ignored_beside_the_projects_setting_and_the_run_is_told(self) -> None:
+        with Project():
+            Path("uv.lock").write_text(workspace("0.1+gaaa"))
+            self.assertEqual(["a", "b", "c"], testmon_data.workspace_members())
+            self.assertEqual(["pytest-testmon", "a", "b", "c"], testmon_data.ignored_dependencies())
+            Path("pyproject.toml").write_text('[tool.pytest.ini_options]\ntestmon_ignore_dependencies = ["demo", "a"]\n')
+            self.assertEqual(["demo", "a", "b", "c"], testmon_data.ignored_dependencies())
+            with mock.patch.object(subprocess, "run") as run:
+                run.return_value.returncode = 0
+                testmon_data.pytest("--testmon-noselect", ["t"], ["-q"])
+            self.assertEqual(["-o", "testmon_ignore_dependencies=demo a b c"], run.call_args.args[0][-3:-1])
+
+    def test_a_single_package_adds_nothing(self) -> None:
+        with Project(), mock.patch.object(subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual([], testmon_data.workspace_members())
+            self.assertIsNone(testmon_data.ignored_dependencies())
+            testmon_data.pytest("--testmon-noselect", [])
+            self.assertNotIn("-o", run.call_args.args[0])
 
 
 class IgnoredDependenciesEnvironmentTest(unittest.TestCase):
@@ -205,6 +233,11 @@ class KeyTest(unittest.TestCase):
     def test_a_dependency_renamed_at_the_same_version_changes_the_key(self) -> None:
         with Project():
             self.assertNotEqual(self.key(lock()), self.key(lock().replace('name = "requests"', 'name = "requests2"')))
+
+    def test_workspace_members_versions_from_git_do_not_move_the_key(self) -> None:
+        with Project():
+            self.assertEqual(self.key(workspace("0.1+gaaa")), self.key(workspace("0.1+gbbb")))
+            self.assertNotEqual(self.key(workspace("0.1+gaaa")), self.key(workspace("0.1+gaaa", requests="2.33.0")))
 
     def test_the_key_command_prints_the_key(self) -> None:
         with Project():
