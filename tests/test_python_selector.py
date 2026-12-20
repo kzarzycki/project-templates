@@ -298,6 +298,28 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({"tests/test_unit.py"}, set(done.stdout.splitlines()), done.stderr)
                 self.assertIn("left out: the fast tier ignores", done.stderr)
 
+    def test_a_bare_or_root_ignore_is_refused_naming_its_source(self) -> None:
+        # either would drop every target, so test:affected would pass running nothing
+        files = {"app.py": "", "tests/test_unit.py": TEST, "tests/containers/test_db.py": TEST}
+        cases = (
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore"}, "--ignore in TESTMON_PYTEST_OPTS has no value"),
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore-glob="}, "--ignore-glob= in TESTMON_PYTEST_OPTS has no value"),
+            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "-q --ignore=."}, "--ignore=. in PYTEST_ADDOPTS is the repo root"),
+            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore ./"}, "--ignore ./ in PYTEST_ADDOPTS is the repo root"),
+            ("addopts", {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = "--ignore=."\n'}, {}, "--ignore=. in addopts is the repo root"),
+        )
+        for where, project, env, message in cases:
+            with self.subTest(where=where, message=message):
+                root = repo({**files, **project})
+                done = select(root, change(root, "tests/test_unit.py"), **env)
+                self.assertNotEqual(0, done.returncode, done.stdout)
+                self.assertIn(message, done.stderr)
+        # a normal --ignore still drops only its folder
+        root = repo(files)
+        base = change(root, "tests/test_unit.py", "tests/containers/test_db.py")
+        done = select(root, base, TESTMON_PYTEST_OPTS="--ignore=tests/containers")
+        self.assertEqual({"tests/test_unit.py"}, set(done.stdout.splitlines()), done.stderr)
+
     def test_ignore_glob_matches_as_pytest_matches_it(self) -> None:
         files = {"app.py": "", "tests/test_unit.py": TEST, "tests/slow/test_s.py": TEST, "tests/slow/deep/test_d.py": TEST}
         for opts in ("--ignore-glob=*/slow/*", "--ignore-glob=tests/slow/*", "--ignore-glob=./tests/slow/*",
