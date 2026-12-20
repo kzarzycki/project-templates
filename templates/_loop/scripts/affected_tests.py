@@ -258,40 +258,36 @@ def rules() -> Rules:
 
 def ignore_options(sources: dict[str, list[str]]) -> tuple[list[str], list[str]]:
     """The `--ignore` paths (in git's path space; one outside the project is dropped) and `--ignore-glob` patterns of
-    pytest options (by where they come from), in either `--ignore=X` or `--ignore X` form. One with no value, or an
-    `--ignore` that is the repo root, would drop every target and leave `test:affected` green running nothing: it
-    exits naming the option and its source."""
+    pytest options (by where they come from), read with argparse as pytest reads them, so `--ignore X`, `--ignore=X`
+    and what counts as a value (`-1`) follow the running Python. One with no value, or an `--ignore` that is the repo
+    root (a symlink or `../<project>` to it too), would drop every target and leave `test:affected` green running
+    nothing: it exits naming the option and its source."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("--ignore", action="append", default=[])
+    parser.add_argument("--ignore-glob", action="append", default=[])
     paths: list[str] = []
     globs: list[str] = []
     for source, opts in sources.items():
-        for i, opt in enumerate(opts):
-            name, eq, value = opt.partition("=")
-            if name not in ("--ignore", "--ignore-glob"):
-                continue
-            if not eq:
-                value = opts[i + 1] if i + 1 < len(opts) else ""
-                # pytest reads a following option as the missing value's place; `-` and `-1` are values to it
-                if (
-                    value.startswith("-")
-                    and value != "-"
-                    and not re.fullmatch(r"-\d*\.?\d+", value)
-                ):
-                    value = ""
-            path = repo_path(value) if name == "--ignore" and value else None
-            # a symlink or a ../<project> path to the root counts as the root
-            root = (
-                name == "--ignore"
-                and bool(value)
-                and (path == "." or Path(value).resolve() == Path.cwd().resolve())
-            )
-            if not value or root:
+        try:
+            found, _ = parser.parse_known_args(opts)
+        except argparse.ArgumentError as e:
+            raise SystemExit(
+                f"affected-tests: {e.argument_name} has no value in {source}: it would ignore every test"
+            ) from None
+        for value in found.ignore_glob:
+            if not value:
                 raise SystemExit(
-                    f"affected-tests: {opt}{' ' + value if value and not eq else ''} in {source} "
-                    f"{'has no value' if not value else 'is the repo root'}: it would ignore every test"
+                    f"affected-tests: --ignore-glob has no value in {source}: it would ignore every test"
                 )
-            if name == "--ignore-glob":
-                globs.append(value)
-            elif path is not None:
+            globs.append(value)
+        for value in found.ignore:
+            path = repo_path(value) if value else None
+            if not value or path == "." or Path(value).resolve() == Path.cwd().resolve():
+                what = "is the repo root" if value else "has no value"
+                raise SystemExit(
+                    f"affected-tests: --ignore {value} {what} in {source}: it would ignore every test"
+                )
+            if path is not None:
                 paths.append(path)
     return paths, globs
 

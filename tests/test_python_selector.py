@@ -302,16 +302,16 @@ class SelectionTest(unittest.TestCase):
         # either would drop every target, so test:affected would pass running nothing
         files = {"app.py": "", "tests/test_unit.py": TEST, "tests/containers/test_db.py": TEST, "tests/deeper/test_d.py": TEST}
         cases = (
-            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore"}, "--ignore in TESTMON_PYTEST_OPTS has no value"),
-            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore-glob="}, "--ignore-glob= in TESTMON_PYTEST_OPTS has no value"),
-            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "-q --ignore=."}, "--ignore=. in PYTEST_ADDOPTS is the repo root"),
-            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore ./"}, "--ignore ./ in PYTEST_ADDOPTS is the repo root"),
-            ("addopts", {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = "--ignore=."\n'}, {}, "--ignore=. in addopts is the repo root"),
-            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore --ignore=tests"}, "--ignore in TESTMON_PYTEST_OPTS has no value"),
-            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore-glob --ignore=tests"}, "--ignore-glob in PYTEST_ADDOPTS has no value"),
-            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore=alias"}, "--ignore=alias in TESTMON_PYTEST_OPTS is the repo root"),
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore"}, "--ignore has no value in TESTMON_PYTEST_OPTS"),
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore-glob="}, "--ignore-glob has no value in TESTMON_PYTEST_OPTS"),
+            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "-q --ignore=."}, "--ignore . is the repo root in PYTEST_ADDOPTS"),
+            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore ./"}, "--ignore ./ is the repo root in PYTEST_ADDOPTS"),
+            ("addopts", {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = "--ignore=."\n'}, {}, "--ignore . is the repo root in addopts"),
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore --ignore=tests"}, "--ignore has no value in TESTMON_PYTEST_OPTS"),
+            ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore-glob --ignore=tests"}, "--ignore-glob has no value in PYTEST_ADDOPTS"),
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore=alias"}, "--ignore alias is the repo root in TESTMON_PYTEST_OPTS"),
             # nested/.. is tests physically but . lexically: the lexical root check alone would see the root
-            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore=nested/.."}, "--ignore=nested/.. in TESTMON_PYTEST_OPTS is the repo root"),
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore=nested/.."}, "--ignore nested/.. is the repo root in TESTMON_PYTEST_OPTS"),
         )
         for where, project, env, message in cases:
             with self.subTest(where=where, message=message):
