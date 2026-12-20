@@ -300,7 +300,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_a_bare_or_root_ignore_is_refused_naming_its_source(self) -> None:
         # either would drop every target, so test:affected would pass running nothing
-        files = {"app.py": "", "tests/test_unit.py": TEST, "tests/containers/test_db.py": TEST}
+        files = {"app.py": "", "tests/test_unit.py": TEST, "tests/containers/test_db.py": TEST, "tests/deeper/test_d.py": TEST}
         cases = (
             ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore"}, "--ignore in TESTMON_PYTEST_OPTS has no value"),
             ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore-glob="}, "--ignore-glob= in TESTMON_PYTEST_OPTS has no value"),
@@ -310,13 +310,21 @@ class SelectionTest(unittest.TestCase):
             ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore --ignore=tests"}, "--ignore in TESTMON_PYTEST_OPTS has no value"),
             ("PYTEST_ADDOPTS", {}, {"PYTEST_ADDOPTS": "--ignore-glob --ignore=tests"}, "--ignore-glob in PYTEST_ADDOPTS has no value"),
             ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore=alias"}, "--ignore=alias in TESTMON_PYTEST_OPTS is the repo root"),
+            # nested/.. is tests physically but . lexically: the lexical root check alone would see the root
+            ("TESTMON_PYTEST_OPTS", {}, {"TESTMON_PYTEST_OPTS": "--ignore=nested/.."}, "--ignore=nested/.. in TESTMON_PYTEST_OPTS is the repo root"),
         )
         for where, project, env, message in cases:
             with self.subTest(where=where, message=message):
-                root = repo({**files, **project}, {"alias": "."})
+                root = repo({**files, **project}, {"alias": ".", "nested": "tests/deeper"})
                 done = select(root, change(root, "tests/test_unit.py"), **env)
                 self.assertNotEqual(0, done.returncode, done.stdout)
                 self.assertIn(message, done.stderr)
+        # values pytest accepts after a bare --ignore: a negative number's folder and a plain `-`
+        for value in ("-1", "-"):
+            with self.subTest(value=value):
+                root = repo({**files, "-1/test_n.py": TEST})
+                done = select(root, change(root, "tests/test_unit.py"), TESTMON_PYTEST_OPTS=f"--ignore {value}")
+                self.assertEqual({"tests/test_unit.py"}, set(done.stdout.splitlines()), done.stderr)
         # a normal --ignore still drops only its folder
         root = repo(files)
         base = change(root, "tests/test_unit.py", "tests/containers/test_db.py")

@@ -270,9 +270,12 @@ def ignore_options(sources: dict[str, list[str]]) -> tuple[list[str], list[str]]
                 continue
             if not eq:
                 value = opts[i + 1] if i + 1 < len(opts) else ""
-                if value.startswith(
-                    "-"
-                ):  # pytest reads a following option as the missing value's place, not a value
+                # pytest reads a following option as the missing value's place; `-` and `-1` are values to it
+                if (
+                    value.startswith("-")
+                    and value != "-"
+                    and not re.fullmatch(r"-\d*\.?\d+", value)
+                ):
                     value = ""
             path = repo_path(value) if name == "--ignore" and value else None
             # a symlink or a ../<project> path to the root counts as the root
