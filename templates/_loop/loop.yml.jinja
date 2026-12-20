@@ -20,6 +20,9 @@
 #   setup_script: .agents/scripts/cloud-setup.sh
 # ledger:
 #   path: docs/ledger.md       # the file that lists known limitations, one line each
+# workflow:
+#   stage_skills:              # the skill that fills a stage this project changes, one key each
+#     spec: brainstorming      # a stage left out runs its default
 
 # Branches the loop's guards leave alone: a spike is throwaway, and a project branch holds a team's own work, whose
 # PRs into it follow `targets: "project/*"` in .gatekeeper.yml.
