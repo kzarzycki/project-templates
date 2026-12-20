@@ -506,6 +506,22 @@ class RunTest(unittest.TestCase):
             testmon_data.test([], [])
         self.assertEqual([["testmon: restored\n"]], seen)
 
+    def test_the_restore_line_precedes_pytests_output_under_a_pipe(self) -> None:
+        # as under CI: stdout is a pipe, so python block-buffers it and an unflushed line would come out after pytest's
+        fake = Path(self.project.path, "bin/pytest")
+        fake.mkdir(parents=True)
+        fake.joinpath("__init__.py").write_text("")
+        fake.joinpath("__main__.py").write_text("print('PYTEST-OUTPUT')\n")
+        Path(".testmondata").write_text("x")  # restore() then answers with a fixed line
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+        env.update(PYTHONPATH=str(fake.parent), TESTMON_GH="unused")
+        done = subprocess.run(["python3", str(ROOT / "templates/_lang/python/_testmon_data.py"), "run"],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        self.assertEqual(0, done.returncode, done.stdout)
+        line = "testmon: using the .testmondata already here"
+        self.assertIn(line, done.stdout)
+        self.assertLess(done.stdout.index(line), done.stdout.index("PYTEST-OUTPUT"), done.stdout)
+
     def test_the_result_of_the_second_run_is_the_result(self) -> None:
         Path(".testmondata").write_text("old\n")
         Path(testmon_data.REV_FILE).write_text(self.project.sha + "\n")
