@@ -9,6 +9,7 @@ import io
 import os
 import re
 import shlex
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -120,11 +121,32 @@ class WorkspaceMembersTest(unittest.TestCase):
             self.assertEqual(testmon_data.ignore_option(), out)  # what the CI recording task puts in PYTEST_ADDOPTS
             self.assertEqual(["-o", "testmon_ignore_dependencies=demo a b c v"], shlex.split(out))
 
-    def test_the_ci_recording_task_passes_the_option(self) -> None:
+    def recording_task_options(self, lock_text: str) -> list[str]:
+        """The PYTEST_ADDOPTS the real testmon:record command hands to mise, with stand-ins for uv and mise."""
         text = (ROOT / "templates/_lang/python/_mise_tasks.part").read_text()
-        task = text.split('[tasks."testmon:record"]')[1].split("[tasks.", 1)[0]
-        self.assertIn("scripts/testmon_data.py ignore", task)
-        self.assertIn("PYTEST_ADDOPTS", task)
+        command = re.search(r"\[tasks\.\"testmon:record\"\].*?\nrun = '(.*?)' #", text, re.S).group(1)
+        with Project() as project:
+            Path("uv.lock").write_text(lock_text)
+            shutil.copy(ROOT / "templates/_lang/python/_testmon_data.py", "testmon_data.py")
+            Path("scripts").mkdir()
+            Path("scripts/testmon_data.py").write_text(Path("testmon_data.py").read_text())
+            bin = project.path / "bin"
+            bin.mkdir()
+            (bin / "uv").write_text('#!/bin/sh\nshift 2; exec python3 "$@"\n')  # uv run python ...
+            (bin / "mise").write_text('#!/bin/sh\nprintf "%s" "$PYTEST_ADDOPTS"\n')
+            for tool in bin.iterdir():
+                tool.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}", "PYTEST_ADDOPTS": "--junitxml=r.xml"}
+            out = subprocess.run(["sh", "-c", command], env=env,
+                                 capture_output=True, text=True, check=True).stdout
+        return shlex.split(out)
+
+    def test_the_ci_recording_task_hands_pytest_the_option_and_keeps_existing_options(self) -> None:
+        self.assertEqual(["--junitxml=r.xml", "-o", "testmon_ignore_dependencies=pytest-testmon a b c demo v"],
+                         self.recording_task_options(workspace("0.1+gaaa")))
+
+    def test_the_ci_recording_task_adds_nothing_for_a_single_package(self) -> None:
+        self.assertEqual(["--junitxml=r.xml"], self.recording_task_options(lock()))
 
     def test_a_single_package_adds_nothing(self) -> None:
         with Project(), mock.patch.object(subprocess, "run") as run:
@@ -132,6 +154,7 @@ class WorkspaceMembersTest(unittest.TestCase):
             run.return_value.returncode = 0
             self.assertEqual([], testmon_data.workspace_members())
             self.assertEqual(["demo", "pytest-testmon"], testmon_data.ignored_dependencies())  # the setting alone
+            self.assertEqual("", testmon_data.ignore_option())  # the CI recording task adds nothing
             testmon_data.pytest("--testmon-noselect", [])
             self.assertNotIn("-o", run.call_args.args[0])
 
