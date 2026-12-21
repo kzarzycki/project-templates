@@ -52,10 +52,6 @@ issue_lint:
 #   cross_family: required   # hard team gate only; personal best-effort cross-family verification goes in ~/.agents/loop.yml,
 #   see https://github.com/kzarzycki/agent-skills/blob/main/docs/guides/cross-family.md
 
-# practice:
-#   the skill that fills a stage this project changes, one key each, such as
-#   spec: brainstorming; a stage left out runs its default
-
 risk:
   # the levels, lowest first (policy.md, risk.levels): each row's `when` raises a change to it, and `spec` and `merge` say
   # what it asks. A person approves a high-risk spec, then the PR merges on its gates; critical asks a person's go on the

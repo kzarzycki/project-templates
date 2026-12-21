@@ -20,8 +20,9 @@
 #   setup_script: .agents/scripts/cloud-setup.sh
 # ledger:
 #   path: docs/ledger.md       # the file that lists known limitations, one line each
-
 # The loop's own workflow settings (they moved out of .gatekeeper.yml: the gatekeeper no longer counts passes). The default
 # (or integration) branch keeps the full loop, at most `max_passes` verifier rounds.
 workflow:
   max_passes: 3
+  # stage_skills:              # the skill that fills a stage this project changes, one key each
+  #   spec: brainstorming      # a stage left out runs its default
