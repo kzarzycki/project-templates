@@ -42,13 +42,13 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
             self.assertEqual(hook["language"], "system")
             self.assertIs(hook["pass_filenames"], False)
             self.assertIs(hook["always_run"], True)
-            self.assertIn(f".agents/skills/gatekeeper/scripts/{name}.py", hook["entry"])
-            self.assertIn(f".claude/skills/gatekeeper/scripts/{name}.py", hook["entry"])
+            self.assertIn(f".agents/skills/guards/scripts/{name}.py", hook["entry"])
+            self.assertIn(f".claude/skills/guards/scripts/{name}.py", hook["entry"])
             self.assertIn("--git-pre-push", hook["entry"])
             self.assertNotIn("unset $(git rev-parse --local-env-vars)", hook["entry"])
 
     def _push(
-        self, entry: str, *, policy: bool, guard: bool, guard_dir: str = ".agents/skills/gatekeeper/scripts"
+        self, entry: str, *, policy: bool, guard: bool, guard_dir: str = ".agents/skills/guards/scripts"
     ) -> subprocess.CompletedProcess[str]:
         """A guard hook's entry run in a scratch git repo, with or without .gatekeeper.yml and the guard script."""
         repo = Path(tempfile.mkdtemp(prefix="push-guard-"))
@@ -75,7 +75,7 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
             with self.subTest(name, policy=False, guard=False):
                 done = self._push(entry, policy=False, guard=False)
                 self.assertEqual((0, "", ""), (done.returncode, done.stdout, done.stderr))
-            for guard_dir in (".agents/skills/gatekeeper/scripts", ".claude/skills/gatekeeper/scripts"):
+            for guard_dir in (".agents/skills/guards/scripts", ".claude/skills/guards/scripts"):
                 for policy in (True, False):
                     with self.subTest(name, policy=policy, guard=True, guard_dir=guard_dir):
                         done = self._push(entry, policy=policy, guard=True, guard_dir=guard_dir)

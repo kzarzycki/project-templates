@@ -1,0 +1,5 @@
+# This repo's own loop config (the loop's operational settings; .gatekeeper.yml is the merge policy, which the gatekeeper
+# reads from origin/<base>). The generated projects' copy lives under templates/ and is separate.
+
+workflow:
+  session_field_id: 50381584   # the `Session` issue field's REST id

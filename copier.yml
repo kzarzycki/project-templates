@@ -234,6 +234,7 @@ _skip_if_exists:
   # which puts back the seeds an update deletes, reads these patterns rendered with the answers (#265).
   - "{% if loop %}/.gatekeeper.yml{% endif %}"
   - "{% if loop %}/.agents/loop.yml{% endif %}"
+  - "{% if loop %}/.agents/guards.yml{% endif %}"
   - "{% if loop %}/.agents/loop.md{% endif %}"
   - "{% if loop %}/docs/coding-standards.md{% endif %}"
   - ".agents/scripts/cloud-setup.sh"  # the repo's own cloud setup (#295): scaffolded on copy, never rewritten by an update

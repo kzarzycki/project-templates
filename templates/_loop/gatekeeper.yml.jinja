@@ -28,23 +28,19 @@ spec:
         - "*.spec.[jt]s"
         - "*.spec.[jt]sx"
 
-loop:
-  # the default (or integration) branch keeps the full loop: a trail on every PR, and at most `cap` verifier rounds
-  required: true
-  cap: 3
-
-targets:
+branches:
   # a team's long-lived project branch: people merge their own PRs, and the loop does not hold them
   "project/*":
-    loop: {required: false, spec_required: false}
+    land: {require_trail: false}
+    spec: {required: false}
 
 checks:
   # the merge check `local-ci` runs on a clean checkout of the head
-  gate: mise run check:all
+  full: mise run check:all
 {% if affected %}  # the narrowed check: the whole-repo lints, then the tests the change affects against GATE_BASE. CI runs it in
   # place of the check: parts on a pull request and a push, and the nightly runs the full parts. Remove it to return
   # every gate to the full check.
-  affected: mise run test:affected
+  changed: mise run test:affected
 {% endif %}
 issue_lint:
   # how the gatekeeper holds an issue and its spec to the Issue & Spec Standard: off lints nothing, warn reports each
@@ -60,25 +56,33 @@ issue_lint:
 #   the skill that fills a stage this project changes, one key each, such as
 #   spec: brainstorming; a stage left out runs its default
 
-levels:
-  # a person approves a high-risk spec, then the PR merges on its gates; critical (the defaults) asks a person's go on the head
-  high: {spec: approval, merge: gates}
-
 risk:
-  verifier: true
-  # high: the project's own risk paths, which a person approves the spec for. Add its paths here; the pack pins
-  # (apm.yml, apm.lock.yaml) are in neither list, so a pin change outside a lane is an ordinary change.
-  paths:
-    - CODEOWNERS
-  # critical: a PR touching one also needs a person's go on its head. A `risk:critical` label (Renovate's core and
+  # the levels, lowest first (policy.md, risk.levels): each row's `when` raises a change to it, and `spec` and `merge` say
+  # what it asks. A person approves a high-risk spec, then the PR merges on its gates; critical asks a person's go on the
+  # head. The verifier's rating raises a change to `high` too. The pack pins (apm.yml, apm.lock.yaml) are in no row's
+  # paths, so a pin change outside a lane is an ordinary change. A `risk:critical` label (Renovate's core and
   # security-sensitive tiers, renovate.json) rates a PR critical as well, but only on a pack that holds agent-skills#4674
   # (the gatekeeper then reads the label); an older pack checks the paths alone.
-  critical_paths:
-    - .github/**
-    - .gatekeeper.yml
-    - .agents/loop.*
+  levels:
+    - name: low
+    - name: high
+      label: risk:high
+      when:
+        verifier: true
+        paths:   # the project's own risk paths, which a person approves the spec for: add them here
+          - CODEOWNERS
+      spec: approval
+      merge: gates
+    - name: critical
+      label: risk:critical
+      when:
+        paths:
+          - .github/**
+          - .gatekeeper.yml
+          - .agents/loop.*
+      merge: approval
 
-bot:
+bot_lanes:
   # Bot lanes: a bot's PRs land under the paths and verifier mode set here, on your token (see .agents/loop.md § Approvals).
   pack-bump:   # the pack's own bump PRs, which `apm.lock.yaml` pins to a release tag; the verifier reviews each
     branch: claude/ready-pack-bump-
@@ -112,7 +116,7 @@ land:
 select:
   # Checks whose pass is never reused, because they read what no record key covers (a live service,
   # a credential that rotates, the host itself): each a `checks.steps` step's `name` or `command`, or the
-  # `checks.gate` command. This project's merge check is `mise run check:all`, which reads only the tree.
+  # `checks.full` command. This project's merge check is `mise run check:all`, which reads only the tree.
   unkeyed: []
 
 # The tracker's labels and board, which `mise run setup:github` (the labels), the issue forms and the loop's board

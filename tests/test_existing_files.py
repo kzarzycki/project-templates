@@ -23,6 +23,7 @@ SEEDS = {
     # the loop's seeds (#252): its policy, its operational config, its prose and the domain facts
     ".gatekeeper.yml": (f"{LOOP}/gatekeeper.yml.jinja", None),
     ".agents/loop.yml": (f"{LOOP}/loop.yml.jinja", None),
+    ".agents/guards.yml": (f"{LOOP}/guards.yml.jinja", None),
     ".agents/loop.md": (f"{LOOP}/loop.md.jinja", "# Our loop\n\nOur own text.\n"),
     "docs/coding-standards.md": (f"{LOOP}/coding-standards.md.jinja", "# Our standards\n"),
     # the repo's own cloud setup script (#295), a shared partial the leaf includes

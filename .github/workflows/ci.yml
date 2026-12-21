@@ -227,6 +227,7 @@ jobs:
           python3 -m json.tool .github/rulesets/loop-merge-queue.json >/dev/null
           test -f .gatekeeper.yml
           test -f .agents/loop.yml
+          test -f .agents/guards.yml
           test -f .agents/loop.md
           test -f docs/coding-standards.md
           test ! -e docs/agents

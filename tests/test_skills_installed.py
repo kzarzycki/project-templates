@@ -190,16 +190,16 @@ class SkillsInstalledTest(unittest.TestCase):
         pins = {"apm.yml", "apm.lock.yaml"}
         for key in ("paths", "critical_paths"):
             self.assertFalse(pins & set(policy["risk"].get(key, [])), f"risk.{key}: a pin change waits for the owner")
-        self.assertEqual(pins, pins & set(policy["bot"]["pack-bump"]["paths"]), "the pack-bump lane owns the pins")
+        self.assertEqual(pins, pins & set(policy["bot_lanes"]["pack-bump"]["paths"]), "the pack-bump lane owns the pins")
         default, explicit = render(), render(skills="committed")
         for project in (default, explicit):
             answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
             self.assertNotIn("skills", answers, "the default is not a new answer")
         installed = render(skills="installed")
         self.assertEqual("installed", yaml.safe_load((installed / ".copier-answers.yml").read_text())["skills"])
-        lane = policy["bot"]["pack-bump"]["paths"]
+        lane = policy["bot_lanes"]["pack-bump"]["paths"]
         self.assertEqual(["apm.yml", "apm.lock.yaml", ".claude/settings.json", ".claude/apm-hooks.json"], lane)
-        self.assertIn(".claude/**", yaml.safe_load((default / ".gatekeeper.yml").read_text())["bot"]["pack-bump"]["paths"])
+        self.assertIn(".claude/**", yaml.safe_load((default / ".gatekeeper.yml").read_text())["bot_lanes"]["pack-bump"]["paths"])
         self.assertEqual((default / ".gatekeeper.yml").read_bytes(), (explicit / ".gatekeeper.yml").read_bytes())
 
     def test_installed_lets_git_add_the_projects_own_skill_symlink_and_ignores_vendor_skills(self) -> None:

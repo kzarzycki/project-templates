@@ -30,7 +30,7 @@ from tests.test_agent_layer_generation import (
 )
 from tests.test_yaml_layout_migration import FLOOR, loop_config
 
-LOOP_FILES = (".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md", "docs/coding-standards.md")
+LOOP_FILES = (".gatekeeper.yml", ".agents/loop.yml", ".agents/guards.yml", ".agents/loop.md", "docs/coding-standards.md")
 # The project types whose seed narrows CI's check, with CI on: the ones that had an `Affected tests:` line.
 NARROWED = {"software/python", "software/node", "software/java", "ai/mcp"}
 # The tracker's components by type, as templates/_loop/_components.jinja lists them, then the shared two.
@@ -50,7 +50,7 @@ PROBE = (
     "text = open(sys.argv[2]).read()\n"
     "s = g.settings(g.Policy(text), strict=True)\n"
     "print(json.dumps({'gate': g.check_setting(g.Policy(text), 'gate'), 'affected': g.narrowing(g.Policy(text)),"
-    " 'risk': s.get('risk'), 'land': s.get('land'), 'loop': {k: s[k] for k in ('ci', 'cap', 'required') if k in s},"
+    " 'risk': s.get('risk'), 'land': s.get('land'), 'flat': {k: v for k, v in s.items() if k not in ('risk', 'land', 'tracker', 'spec', 'bot')},"
     " 'components': list(g.tracker_settings(text).get('components', {}))}))"
 )
 
@@ -103,12 +103,18 @@ class YamlLayoutTest(unittest.TestCase):
                     narrowed = project_type in NARROWED and extra.get("include_ci", True)
                     self.assertEqual("mise run test:affected" if narrowed else None, read["affected"])
                     self.assertEqual(
-                        {"verifier": True, "paths": ["CODEOWNERS"], "critical_paths": [".github/**", ".gatekeeper.yml", ".agents/loop.*"]},
+                        {"levels": [
+                            {"name": "low"},
+                            {"name": "high", "label": "risk:high", "when": {"verifier": True, "paths": ["CODEOWNERS"]},
+                             "spec": "approval", "merge": "gates"},
+                            {"name": "critical", "label": "risk:critical",
+                             "when": {"paths": [".github/**", ".gatekeeper.yml", ".agents/loop.*"]}, "merge": "approval"},
+                        ]},
                         read["risk"],
                     )
                     self.assertEqual({"queue": "github"} if extra.get("merge_queue") else None, read["land"] or None)
                     # no project gets a `loop.ci` (#242), with CI or without
-                    self.assertEqual({"cap": 3, "required": True}, read["loop"])  # the default branch keeps the full loop (#344)
+                    self.assertFalse({"cap", "required", "ci"} & set(read["flat"]), read["flat"])  # no `loop:` section: the pass budget is .agents/loop.yml's workflow.max_passes (#4832)
                     self.assertNotRegex((project / ".gatekeeper.yml").read_text(), r"(?m)^\s*ci:")
                     self.assertEqual([*COMPONENTS[project_type], "area:tooling", "area:docs"], read["components"])
                     checked = loop_config(project, "check")
@@ -116,7 +122,8 @@ class YamlLayoutTest(unittest.TestCase):
                     self.assertIn(".agents/loop.yml", checked.stdout)
                     self.assertIn(".gatekeeper.yml", checked.stdout)
                     # .agents/loop.yml names no model id: its keys are commented examples but the branch globs, so the pack's defaults apply
-                    self.assertEqual({"loop": {"ignore_branches": ["spike/*", "project/*"]}}, yaml.safe_load((project / ".agents/loop.yml").read_text()))
+                    self.assertEqual({"workflow": {"max_passes": 3}}, yaml.safe_load((project / ".agents/loop.yml").read_text()))
+                    self.assertEqual({"ignore_branches": ["spike/*", "project/*"]}, yaml.safe_load((project / ".agents/guards.yml").read_text()))
                     self.assertNotRegex((project / ".agents/loop.yml").read_text(), r"(?i)claude-(opus|sonnet|haiku|fable)|gpt-\d|gemini-\d")
 
     def test_the_seed_ships_verified_bot_lanes_and_never_exempts_a_third_party_bot(self) -> None:
@@ -124,7 +131,7 @@ class YamlLayoutTest(unittest.TestCase):
             with self.subTest(project_type=project_type, **answers):
                 project = render(project_type, **answers)
                 text = (project / ".gatekeeper.yml").read_text()
-                bot = yaml.safe_load(text)["bot"]
+                bot = yaml.safe_load(text)["bot_lanes"]
                 self.assertEqual("required", bot["pack-bump"]["verifier"])
                 self.assertEqual("claude/ready-pack-bump-", bot["pack-bump"]["branch"])
                 self.assertEqual(["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"], bot["pack-bump"]["paths"])

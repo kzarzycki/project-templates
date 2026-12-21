@@ -1,6 +1,6 @@
 {% set toolchain = language | default('') if project_type == 'ai/mcp' else project_type %}
 [tasks."ci:narrowed"]
-description = "Says in CI's step output whether a PR or a push runs the narrowed check: .gatekeeper.yml names a `checks.affected` command, as the pack reads it."
+description = "Says in CI's step output whether a PR or a push runs the narrowed check: .gatekeeper.yml names a `checks.changed` command, as the pack reads it."
 # The pack's own reader (gatekeeper.py narrowing) judges the text, so the grammar is the pack's. It runs under
 # uv with the dependencies the pack declares in its script header (it imports PyYAML, which a bare python3 may lack).
 # A PR reads .gatekeeper.yml from its base (HEAD^1, the first parent of the merge commit CI checks out), so a PR cannot loosen
@@ -316,7 +316,7 @@ esac
 '''
 {% if toolchain in ['software/python', 'python'] %}
 [tasks."test:affected"]
-description = "The loop's `checks.affected` command: the whole-repo lints, then the pytest tests affected by the change since GATE_BASE, which scripts/affected_tests.py selects, narrowed further by the default branch's testmon data when it restores (scripts/testmon_data.py run)."
+description = "The loop's `checks.changed` command: the whole-repo lints, then the pytest tests affected by the change since GATE_BASE, which scripts/affected_tests.py selects, narrowed further by the default branch's testmon data when it restores (scripts/testmon_data.py run)."
 # GATE_BASE is the commit the gatekeeper selects against, else origin/{{ default_branch }}; a base git can't resolve (no GATE_BASE and no origin/{{ default_branch }} yet) runs every test.
 # The selector reads the working tree against the base's merge base, uncommitted and untracked files included, since pytest runs the working tree.
 # It prints one target per line, and nothing when every changed path is non-product: then no test runs, since pytest given no target runs the whole suite.
@@ -336,7 +336,7 @@ exec uv run python scripts/testmon_data.py run "$@"
 {% endif -%}
 {% if toolchain in ['software/node', 'node'] %}
 [tasks."test:affected"]
-description = "The loop's `checks.affected` command: the whole-repo lints and type check, then the vitest tests affected by the change since GATE_BASE."
+description = "The loop's `checks.changed` command: the whole-repo lints and type check, then the vitest tests affected by the change since GATE_BASE."
 # GATE_BASE is the commit the gatekeeper selects against; without it, or before origin/{{ default_branch }} exists, every test runs.
 run = '''
 mise run --skip-tools check:lint
@@ -346,7 +346,7 @@ if git rev-parse -q --verify "$base^{commit}" >/dev/null; then npx vitest run --
 {% endif -%}
 {% if toolchain == 'software/java' %}
 [tasks."test:affected"]
-description = "The loop's `checks.affected` command: the whole-repo lints, then the tests the change affects (here every unit test)."
+description = "The loop's `checks.changed` command: the whole-repo lints, then the tests the change affects (here every unit test)."
 # ponytail: Gradle's up-to-date check lives in a local cache, which a fresh checkout lacks, so this runs the whole unit suite; swap in the pack's `affected-tests` selector once kzarzycki/agent-skills#2217 ships.
 run = "mise run --skip-tools check:lint && ./gradlew test"
 {% endif -%}

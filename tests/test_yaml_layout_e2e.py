@@ -31,8 +31,8 @@ elif path.endswith("/events"):
 else:
     sys.exit(1)
 """
-GUARD = ".agents/skills/gatekeeper/scripts/hold_guard.py"
-CLAUDE_GUARD = ".claude/skills/gatekeeper/scripts/hold_guard.py"
+GUARD = ".agents/skills/guards/scripts/hold_guard.py"
+CLAUDE_GUARD = ".claude/skills/guards/scripts/hold_guard.py"
 
 
 class Project:

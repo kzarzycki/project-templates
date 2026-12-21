@@ -31,21 +31,25 @@ class LoopDefaultsTest(unittest.TestCase):
         for project_type in ("software/python", "software/node", "authoring/content"):
             with self.subTest(project_type):
                 rules = policy(rendered(project_type))
+                levels = {row["name"]: row for row in rules["risk"]["levels"]}
+                self.assertEqual(["low", "high", "critical"], list(levels))
                 self.assertEqual(
-                    {"spec": "approval", "merge": "gates"}, rules["levels"]["high"]
+                    ("approval", "gates"), (levels["high"]["spec"], levels["high"]["merge"])
                 )
                 self.assertEqual(
                     [".github/**", ".gatekeeper.yml", ".agents/loop.*"],
-                    rules["risk"]["critical_paths"],
+                    levels["critical"]["when"]["paths"],
                 )
-                listed = (
-                    rules["risk"].get("paths", []) + rules["risk"]["critical_paths"]
-                )
+                listed = [
+                    path
+                    for row in rules["risk"]["levels"]
+                    for path in row.get("when", {}).get("paths", [])
+                ]
                 self.assertFalse(
                     [path for path in listed if path.startswith("apm.")], listed
                 )
-                self.assertEqual("required", rules["bot"]["pack-bump"]["verifier"])
-                self.assertEqual("required", rules["bot"]["renovate"]["verifier"])
+                self.assertEqual("required", rules["bot_lanes"]["pack-bump"]["verifier"])
+                self.assertEqual("required", rules["bot_lanes"]["renovate"]["verifier"])
 
     def test_loop_defaults_branches(self) -> None:
         project = rendered()
@@ -55,14 +59,18 @@ class LoopDefaultsTest(unittest.TestCase):
         paths = [item["paths"] for item in auto if isinstance(item, dict)][0]
         self.assertIn("docs/**", paths)
         self.assertIn("tests/**", paths)
-        self.assertEqual({"required": True, "cap": 3}, rules["loop"])
+        self.assertNotIn("loop", rules)  # the pass budget moved to .agents/loop.yml (#4832)
         self.assertEqual(
-            {"project/*": {"loop": {"required": False, "spec_required": False}}},
-            rules["targets"],
+            {"project/*": {"land": {"require_trail": False}, "spec": {"required": False}}},
+            rules["branches"],
         )
         self.assertEqual(
-            {"loop": {"ignore_branches": ["spike/*", "project/*"]}},
+            {"workflow": {"max_passes": 3}},
             yaml.safe_load((project / ".agents/loop.yml").read_text()),
+        )
+        self.assertEqual(
+            {"ignore_branches": ["spike/*", "project/*"]},
+            yaml.safe_load((project / ".agents/guards.yml").read_text()),
         )
         done = subprocess.run(
             [
@@ -81,9 +89,8 @@ class LoopDefaultsTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
-        self.assertEqual(
-            {"required": True, "cap": 3}, json.loads(done.stdout)["loop"] | {}
-        )
+        read = json.loads(done.stdout)
+        self.assertFalse({"cap", "required"} & set(read["flat"]), read["flat"])
 
     def test_own_skills_stay_tracked_through_gitignore_negations(self) -> None:
         text = (rendered(own_skills="['review', 'deploy']") / ".gitignore").read_text()

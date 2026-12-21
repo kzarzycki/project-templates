@@ -6,28 +6,28 @@ checks:
   # the whole root unittest suite, slow tier included: with no base the selector lists every tests.<name> module, as the
   # nightly's two jobs (verify, verify-slow) do together (tests/ has no __init__.py, so `unittest discover` finds
   # nothing). The repo has no root mise.toml, so the default `mise run check:all` can't run
-  gate: sh -c 'mise exec github:microsoft/apm@0.33.0 -- uv run --with PyYAML==6.0.3 -- python3 -m unittest $(python3 scripts/affected_tests.py)'
+  full: sh -c 'mise exec github:microsoft/apm@0.33.0 -- uv run --with PyYAML==6.0.3 -- python3 -m unittest $(python3 scripts/affected_tests.py)'
   # the narrowed check: what a PR's CI runs, against the base the gatekeeper sets in GATE_BASE: the fast tier of the tests
   # the change touches, plus the slow tests a critical path selects (scripts/affected_tests.py's docstring). The selector
   # picks every test when GATE_BASE is empty or git can't diff against it
-  affected: sh -c 'mise exec github:microsoft/apm@0.33.0 -- uv run --with PyYAML==6.0.3 -- python3 -m unittest $(python3 scripts/affected_tests.py "$GATE_BASE")'
+  changed: sh -c 'mise exec github:microsoft/apm@0.33.0 -- uv run --with PyYAML==6.0.3 -- python3 -m unittest $(python3 scripts/affected_tests.py "$GATE_BASE")'
 
 issue_lint:
   mode: enforce
   since: "2026-12-14"
 
-levels:
-  # low risk merges on machine-checked gates (checks, paths, cross-family verifier risk evaluation); high and critical
-  # stay the owner's
-  low:
-    merge: gates
-  high:
-    merge: approval
-  critical:
-    merge: approval
+risk:
+  # the levels, lowest first (policy.md, risk.levels): low merges on machine-checked gates (checks, paths, cross-family
+  # verifier risk evaluation); high and critical stay the owner's
+  levels:
+    - name: low
+    - name: high
+      label: risk:high
+      merge: approval
+    - name: critical
+      label: risk:critical
+      merge: approval
 
 # Cross-family verification: personal best-effort setup goes in ~/.agents/loop.yml; keep `verifier.cross_family: required` here
 # for hard team gates only. See https://github.com/kzarzycki/agent-skills/blob/main/docs/guides/cross-family.md
 
-loop:
-  session_field_id: 50381584   # the `Session` issue field's REST id

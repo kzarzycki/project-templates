@@ -70,20 +70,20 @@ what it means to keep, such as `.github/rulesets/**`.
 {% if not include_ci %}
 This project has no CI: the merge proof is the record the local check
 `uv run .agents/skills/gatekeeper/scripts/gatekeeper.py record checks <pr>`
-pushes for the head, a run of `checks.gate`. A check that reads environment
+pushes for the head, a run of `checks.full`. A check that reads environment
 variables names them in `local_ci_env` under `loop`, one per line.
 {% endif %}
 {% if include_ci %}
 {% set seeded = project_type in ['software/python', 'software/node', 'software/java', 'ai/mcp'] %}
 CI narrows a pull request's and a push to the default branch's check when `.gatekeeper.yml` sets
-`checks.affected`: the `affected` job runs `approvals.py affected-tests`
+`checks.changed`: the `affected` job runs `approvals.py affected-tests`
 in place of the check: parts, and a nightly run of the full parts opens an issue naming
 the merges since the last green when it ends red. {% if seeded %}The seed's command is `test:affected`, which
 runs the whole-repo lints, then the tests the change affects against `GATE_BASE`{% if project_type == 'software/node' or (project_type == 'ai/mcp' and language == 'node') %}
 (vitest `--changed`){% elif project_type == 'software/python' or project_type == 'ai/mcp' %}
 (`scripts/affected_tests.py`, whose docstring has its rules){% else %}; this language has no base-relative selector, so it runs
 the whole unit suite until the pack's selector (kzarzycki/agent-skills#2217) replaces it{% endif %}.
-{% else %}Set your selector's command there; this project's seed sets none. {% endif %}Without `checks.affected` every gate
+{% else %}Set your selector's command there; this project's seed sets none. {% endif %}Without `checks.changed` every gate
 runs the full check, so a project with a weak selector can comment it out while the selector is fixed.
 {% endif %}
 ## Risk criteria

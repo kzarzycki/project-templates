@@ -57,15 +57,15 @@ def settings(policy):
     for name, section in data.items():
         if section is not None and not isinstance(section, dict):
             raise Refused(f".gatekeeper.yml has a setting {name} outside a section")
-    return {"affected_tests": (data.get("checks") or {}).get("affected")}
+    return {"affected_tests": (data.get("checks") or {}).get("changed")}
 
 
 def narrowing(text=None):
     return settings(text).get("affected_tests")
 '''
 # .gatekeeper.yml with the narrowed command, with the full gate only, and with no checks section at all.
-NARROWED = "checks:\n  gate: mise run check:all\n  affected: mise run check-fast\n"
-FULL = "checks:\n  gate: mise run check:all\n"
+NARROWED = "checks:\n  full: mise run check:all\n  changed: mise run check-fast\n"
+FULL = "checks:\n  full: mise run check:all\n"
 NO_CHECKS = "spec:\n  auto:\n    - bug\n"
 # A file the pack refuses (`checks` is no section): it cannot answer, so the check runs full and says why.
 REFUSED = "checks: mise run check-fast\n"
@@ -419,8 +419,8 @@ class NarrowedCiTest(unittest.TestCase):
             (NO_CHECKS, "false"),  # no checks section: the full gate
             (FULL, "false"),  # checks without affected: the full gate
             (NARROWED, "true"),
-            ("checks:\n  affected: mise run check-fast\n", "true"),  # the gate left at its default
-            (FULL + "  # affected: mise run check-fast\n", "false"),  # commented out while the selector is fixed
+            ("checks:\n  changed: mise run check-fast\n", "true"),  # the gate left at its default
+            (FULL + "  # changed: mise run check-fast\n", "false"),  # commented out while the selector is fixed
         )
         for text, expected in cases:
             for event in ("pull_request", "push"):
@@ -428,7 +428,7 @@ class NarrowedCiTest(unittest.TestCase):
                     self.assertEqual(expected, self.narrowed(event, text, text))
 
     def test_a_pr_reads_the_policy_from_its_base_and_a_push_from_the_tree(self) -> None:
-        # A PR that adds checks.affected does not loosen its own gate.
+        # A PR that adds checks.changed does not loosen its own gate.
         self.assertEqual("false", self.narrowed("pull_request", NO_CHECKS, NARROWED))
         self.assertEqual("false", self.narrowed("pull_request", None, NARROWED))  # the base has no .gatekeeper.yml
         self.assertEqual("false", self.narrowed("pull_request", FULL, NARROWED))
@@ -532,12 +532,12 @@ class NarrowedCiTest(unittest.TestCase):
             with self.subTest(project_type=project_type, **answers):
                 project = render(project_type, **answers)
                 loop = (project / ".agents/loop.md").read_text()
-                self.assertIn("`checks.affected`", loop)
-                self.assertIn("Without `checks.affected` every gate", loop)  # the way back to the full gate
+                self.assertIn("`checks.changed`", loop)
+                self.assertIn("Without `checks.changed` every gate", loop)  # the way back to the full gate
                 self.assertNotIn("which this seed leaves out", loop)
                 checks = yaml.safe_load((project / ".gatekeeper.yml").read_text())["checks"]
-                self.assertEqual("mise run test:affected", checks["affected"])  # a single mise task
-                self.assertEqual("mise run check:all", checks["gate"])
+                self.assertEqual("mise run test:affected", checks["changed"])  # a single mise task
+                self.assertEqual("mise run check:all", checks["full"])
                 tasks = mise_config(project)["tasks"]
                 run = tasks["test:affected"]["run"]
                 self.assertIn("mise run --skip-tools check:lint", run)  # the whole-repo lints (and tsc for node)
@@ -561,15 +561,15 @@ class NarrowedCiTest(unittest.TestCase):
             with self.subTest(project_type=project_type, **answers):
                 project = render(project_type, **answers)
                 checks = yaml.safe_load((project / ".gatekeeper.yml").read_text())["checks"]
-                self.assertEqual({"gate": "mise run check:all"}, checks)
+                self.assertEqual({"full": "mise run check:all"}, checks)
                 self.assertIn("Set your selector's command there", (project / ".agents/loop.md").read_text())
 
     def test_the_seed_paragraph_is_gone_with_ci_off(self) -> None:
         project = render("software/python", include_ci=False)
         loop = (project / ".agents/loop.md").read_text()
         policy = yaml.safe_load((project / ".gatekeeper.yml").read_text())
-        self.assertEqual({"gate": "mise run check:all"}, policy["checks"])
-        self.assertNotIn("`checks.affected`", loop)
+        self.assertEqual({"full": "mise run check:all"}, policy["checks"])
+        self.assertNotIn("`checks.changed`", loop)
         # No CI is no key: the gatekeeper's local-ci record is the merge proof without one (#252).
         self.assertNotIn("ci", policy.get("loop", {}))
         for name in (".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md"):

@@ -118,7 +118,7 @@ the runner knows that name. It prints the names it required and why, so a mismat
 and not when the first PR waits for a check that never comes.
 
 With the engineering loop on, a PR or a push to the default branch runs narrowed when
-`.gatekeeper.yml` sets `checks.affected`: an `affected` job runs the pack's `approvals.py affected-tests` in place of
+`.gatekeeper.yml` sets `checks.changed`: an `affected` job runs the pack's `approvals.py affected-tests` in place of
 the parts, against `HEAD^1` on a PR (the first parent of the merge commit
 `actions/checkout` makes, so the default branch as it is now) and against the push's previous
 commit on the default branch. A new project has no such line, so its CI runs the parts as
@@ -264,7 +264,7 @@ hundreds of vendored files.
 - `loop-ci.yml`, `loop-checks.yml`, `approvals.yml` and `issue-lint.yml` install
   the packs before each job that runs a pack script. The pack repo is public,
   so no token is needed.
-- `apm.yml` and `apm.lock.yaml` stay out of `risk.paths`, as in every project:
+- `apm.yml` and `apm.lock.yaml` stay out of `risk.levels` rows' `when.paths`, as in every project:
   a pin change runs through the `pack-bump` lane. That lane's rules, not this
   list, decide how a bump is reviewed.
 - `agent:sync` no longer refuses on an edited skill file (there is no committed
@@ -367,18 +367,21 @@ answered `engineering_loop` before keeps that answer as `loop` with one plain `c
 the update adds `loop-ci.yml` and `.mise/conf.d/loop.toml`, and the
 ruleset gains `loop-check` (run `mise run setup:github` to apply it). The loop can be turned on only in
 a project made from this template. The loop reads this project's
-facts from four seeds, each the project's own once written (`_skip_if_exists`), and needs the engineering pack at
-`engineering-v0.37.75-dev` or later, the template's floor (below):
+facts from five seeds, each the project's own once written (`_skip_if_exists`), and needs the engineering pack at
+`engineering-v0.37.118-dev` or later, the template's floor (below):
 
 - `.gatekeeper.yml`: the policy, pure YAML, which the pack's gatekeeper reads from the base branch: the spec
-  policy, `checks` (the merge check `checks.gate`, `mise run check:all`, and in the Python, Node, Java and MCP
-  projects with CI the narrowed `checks.affected`), the risk rule, the skill for each stage the project changes,
+  policy, `checks` (the merge check `checks.full`, `mise run check:all`, and in the Python, Node, Java and MCP
+  projects with CI the narrowed `checks.changed`), the risk rule, the skill for each stage the project changes,
   `land`, which names GitHub's merge queue when you asked for one, `select.unkeyed`, the checks whose pass is never
   reused, empty until the project has one that reads outside the tree, and `tracker`: the components, extra labels
   and categories, renames and the board's name for each loop column;
 - `.agents/loop.yml`: the loop's operational config (backend, agents, placement, cloud worker), every key a
   commented example, so the pack's defaults apply; one checkout's own values go in the gitignored
-  `.agents/loop.local.yml`;
+  `.agents/loop.local.yml`; its `workflow.max_passes` is the verifier-round budget (`engineering-v0.37.118-dev` moved it
+  out of `.gatekeeper.yml`'s `loop.cap`, which the gatekeeper no longer counts);
+- `.agents/guards.yml`: the branch globs the pack's guards leave alone (`ignore_branches`, moved here from
+  `.agents/loop.yml`'s `loop.ignore_branches`);
 - `.agents/loop.md`: in prose the owner, proof on a branch, acceptance references,
   why a person must approve, the project's risk criteria, how a finding is
   judged in use, the worktree command, the ledger path, any extra verifier
@@ -872,11 +875,20 @@ text: it prints one list of the files that still name an old `docs/agents/` file
 sections it carried into `.agents/loop.md` that name a dropped key or an old setting line, for you to reword. The
 update stops, changing nothing, where a value can't be converted, an old file and its new destination both hold the
 project's own content, or both old setup names hold the project's edits, and says which and why: fix that file,
-commit, and update again. It also raises a pack pin below the floor, `engineering-v0.37.75-dev`, to it, in one line: the new files work with no older pack. Then run
+commit, and update again. It also raises a pack pin below the floor, `engineering-v0.37.118-dev`, to it, in one line: the new files work with no older pack. Then run
 `mise run agent:sync` and commit what it changes; until you do, `lint:pack-lock` (in `mise run check:lint`, so CI's
 required lint job and the local-ci gate) fails. Read the converted `.gatekeeper.yml` before merging this update:
 until the update's PR merges, the pack's default policy, not the converted file, decides how that PR merges. The
 conversion is temporary (#253 removes it once adopters have updated).
+
+The floor `engineering-v0.37.118-dev` renames keys in the pack's own files (kzarzycki/agent-skills#4753, #4755, #4756,
+#4832; its `MIGRATING.md` has every row): `.gatekeeper.yml`'s `checks.gate`, `checks.affected`, `bot`, `targets` and
+`levels` and `risk`'s lists become `checks.full`, `checks.changed`, `bot_lanes`, `branches` and `risk.levels`; `loop.cap`
+becomes `workflow.max_passes` in `.agents/loop.yml`, and `loop.ignore_branches` becomes `ignore_branches` in
+`.agents/guards.yml`. Your seeds are your own, so the update leaves them and `lint:loop-config` refuses an old key,
+naming its replacement: convert them with `MIGRATING.md` before the pack moves to the floor. The `docs/agents/`
+conversion above still writes the keys of the release before this one (a follow-up moves it), so a project converting
+from `docs/agents/` converts those keys the same way.
 
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run
@@ -1013,7 +1025,7 @@ Mend's hosted Renovate does not fit: its free tier runs no scripts and no
 
 ### The pack's version and release line (agent layer)
 
-The template states one version of the engineering pack, its floor: `engineering-v0.37.75-dev`
+The template states one version of the engineering pack, its floor: `engineering-v0.37.118-dev`
 (`FLOOR` in `_pack_pin.sh`), the oldest release that ships `gatekeeper`'s stdlib pre-push guards and reads the files it renders (`.gatekeeper.yml`,
 `.agents/loop.yml`). Above the floor, both choices are the project's:
 

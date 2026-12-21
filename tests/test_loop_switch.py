@@ -25,7 +25,7 @@ BEFORE = "83ad6114e69b6f353cf8fb670c9e2427779ce2fa"
 LOOP_TEXT = re.compile(r"engineering[- ]loop|gatekeeper|approvals|\bloop:(?=\S)|loop\.md|loop\.yml|\bthe loop\b|docs/agents|\bloop-check\b", re.I)
 # The files the loop owns: nothing of these paths is in a project made with the loop off.
 LOOP_PATHS = (
-    ".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md", "docs/coding-standards.md", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
+    ".gatekeeper.yml", ".agents/loop.yml", ".agents/guards.yml", ".agents/loop.md", "docs/coding-standards.md", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
     ".github/workflows/loop-ci.yml", ".github/workflows/issue-lint.yml", ".github/ISSUE_TEMPLATE/spec.yml", ".mise",
 )
 # Files every project has whose content the loop sets: its issue forms add a kind label and a component dropdown (#237),
@@ -238,7 +238,7 @@ class MigrationTest(unittest.TestCase):
            ".github/workflows/issue-lint.yml", ".github/ISSUE_TEMPLATE/spec.yml",  # #237
            *TOOLCHAIN_LOOP_FILES}  # the project is a Python one
     MOVED = ".github/rulesets/main.json"  # the loop's ruleset before #172: copier removes it on update
-    LAYOUT = {".gatekeeper.yml", ".agents/loop.yml", ".agents/loop.md", "docs/coding-standards.md"}  # docs/agents/'s (#252)
+    LAYOUT = {".gatekeeper.yml", ".agents/loop.yml", ".agents/guards.yml", ".agents/loop.md", "docs/coding-standards.md"}  # docs/agents/'s (#252)
 
     def setUp(self) -> None:
         self.dir = scratch()
