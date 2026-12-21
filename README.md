@@ -345,8 +345,8 @@ template's other files. The loop's files live once, in `templates/_loop/`, and e
 template links to them; a loop-off project has no loop, gatekeeper or approvals file
 or text. The loop turns itself on with one line, under the title of `AGENTS.md`, word for word the line the pack's
 `engineering-loop` `SKILL.md` gives: before any change, read `CLAUDE.local.md` and `AGENTS.local.md` if they exist,
-and unless one says `Engineering loop: off`, load the `engineering-loop` skill. A developer who works without the
-loop puts `Engineering loop: off` in one of those two gitignored files, and the agent doesn't load the skill; where
+and unless `workflow.enabled: false` is set in `.agents/loop.local.yml`, load the `engineering-loop` skill. A developer who works without the
+loop sets `workflow.enabled: false` in that gitignored file, and the agent doesn't load the skill; where
 `.gatekeeper.yml` keeps `required` on under `loop`, their PR still needs the loop's approvals to merge. The generated
 `README.md` says the same in its `## Engineering loop` section. A loop-off project has neither the line nor the
 section. `README.md` is a seed, which no update merges into, so after every update a migration (`_loop_docs.py`)
@@ -368,7 +368,7 @@ the update adds `loop-ci.yml` and `.mise/conf.d/loop.toml`, and the
 ruleset gains `loop-check` (run `mise run setup:github` to apply it). The loop can be turned on only in
 a project made from this template. The loop reads this project's
 facts from five seeds, each the project's own once written (`_skip_if_exists`), and needs the engineering pack at
-`engineering-v0.37.118-dev` or later, the template's floor (below):
+`engineering-v0.37.123-dev` or later, the template's floor (below):
 
 - `.gatekeeper.yml`: the policy, pure YAML, which the pack's gatekeeper reads from the base branch: the spec
   policy, `checks` (the merge check `checks.full`, `mise run check:all`, and in the Python, Node, Java and MCP
@@ -669,7 +669,7 @@ it adds what it wants by hand:
   to approve every spec by policy except one a `risk:` rule holds;
   `- signoff: <condition>` lines for changes the owner signs off in use; and
   the line `Opt-out: allowed` to let a developer whose personal instructions
-  say `Engineering loop: off` work outside the loop.
+  set `workflow.enabled: false` work outside the loop.
 - issue-tracker.md: a `## Board` section naming the board's column for each
   loop column, such as ``- `Build` is `In progress` ``, when the board's
   names differ from the loop's.
@@ -875,13 +875,13 @@ text: it prints one list of the files that still name an old `docs/agents/` file
 sections it carried into `.agents/loop.md` that name a dropped key or an old setting line, for you to reword. The
 update stops, changing nothing, where a value can't be converted, an old file and its new destination both hold the
 project's own content, or both old setup names hold the project's edits, and says which and why: fix that file,
-commit, and update again. It also raises a pack pin below the floor, `engineering-v0.37.118-dev`, to it, in one line: the new files work with no older pack. Then run
+commit, and update again. It also raises a pack pin below the floor, `engineering-v0.37.123-dev`, to it, in one line: the new files work with no older pack. Then run
 `mise run agent:sync` and commit what it changes; until you do, `lint:pack-lock` (in `mise run check:lint`, so CI's
 required lint job and the local-ci gate) fails. Read the converted `.gatekeeper.yml` before merging this update:
 until the update's PR merges, the pack's default policy, not the converted file, decides how that PR merges. The
 conversion is temporary (#253 removes it once adopters have updated).
 
-The floor `engineering-v0.37.118-dev` renames keys in the pack's own files (kzarzycki/agent-skills#4753, #4755, #4756,
+The release `engineering-v0.37.118-dev` renames keys in the pack's own files (kzarzycki/agent-skills#4753, #4755, #4756,
 #4832; its `MIGRATING.md` has every row): `.gatekeeper.yml`'s `checks.gate`, `checks.affected`, `bot`, `targets` and
 `levels` and `risk`'s lists become `checks.full`, `checks.changed`, `bot_lanes`, `branches` and `risk.levels`; `loop.cap`
 becomes `workflow.max_passes` in `.agents/loop.yml`, and `loop.ignore_branches` becomes `ignore_branches` in
@@ -1025,7 +1025,7 @@ Mend's hosted Renovate does not fit: its free tier runs no scripts and no
 
 ### The pack's version and release line (agent layer)
 
-The template states one version of the engineering pack, its floor: `engineering-v0.37.118-dev`
+The template states one version of the engineering pack, its floor: `engineering-v0.37.123-dev`
 (`FLOOR` in `_pack_pin.sh`), the oldest release that ships `gatekeeper`'s stdlib pre-push guards and reads the files it renders (`.gatekeeper.yml`,
 `.agents/loop.yml`). Above the floor, both choices are the project's:
 

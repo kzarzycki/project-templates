@@ -52,6 +52,11 @@ OLD_SECTIONS = (
     "`AGENTS.md` tells them. To work without it, put `Engineering loop: off` in your `CLAUDE.local.md` or "
     "`AGENTS.local.md` (both gitignored), and the agent won't load the skill. Where `.gatekeeper.yml` keeps "
     "`loop.required` on, your PR still needs the loop's approvals to merge.\n\n",
+    # the release before #4595 retired the prose line (engineering-v0.37.123-dev): a choice lives in YAML now
+    "## Engineering loop\n\nAgents run the `engineering-loop` skill for every change, as the line under the title of "
+    "`AGENTS.md` tells them. To work without it, put `Engineering loop: off` in your `CLAUDE.local.md` or "
+    "`AGENTS.local.md` (both gitignored), and the agent won't load the skill. Where `.gatekeeper.yml` keeps "
+    "`land.require_trail` on (the default), your PR still needs the loop's approvals to merge.\n\n",
 )
 
 

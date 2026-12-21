@@ -22,7 +22,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 # A real pack release the tests that read the pack from GitHub run against. The template sets no version.
 # Renovate can't bump it (it isn't apm.yml); move it with the README's pack notes, one literal tag.
-PACK_REF = "engineering-v0.37.118-dev"
+PACK_REF = "engineering-v0.37.123-dev"
 MISE = shutil.which("mise")
 UNSET_GIT_ENV = "sh -c 'unset $(git rev-parse --local-env-vars); exec "  # a pre-push test entry's prefix (#25)
 assert MISE is not None
@@ -256,7 +256,7 @@ LEAVES = (
 
 # The seeded .gatekeeper.yml must satisfy this gatekeeper's policy loader: the floor's gatekeeper, the first release that
 # reads .gatekeeper.yml (#252); the template's floor (_pack_pin.sh's FLOOR) is the engineering pack that pins it.
-GATEKEEPER_REF = "gatekeeper-v0.37.118-dev"
+GATEKEEPER_REF = "gatekeeper-v0.37.123-dev"
 _GATEKEEPER: list[Path] = []
 
 
@@ -1255,7 +1255,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                         self.assertEqual("", agents.splitlines()[3])
                         self.assertIn("## Engineering loop\n", readme)
                         section = readme.split("## Engineering loop\n", 1)[1].split("\n## ", 1)[0]
-                        for words in ("`engineering-loop`", "`Engineering loop: off`", "`CLAUDE.local.md`", "`AGENTS.local.md`",
+                        for words in ("`engineering-loop`", "`workflow.enabled: false`", "`.agents/loop.local.yml`",
                                       "won't load the skill", "`.gatekeeper.yml`", "`land.require_trail`", "approvals to merge"):
                             self.assertIn(words, section)
                         self.assertLess(readme.index("## Engineering loop"), readme.index("## License"))
@@ -1281,7 +1281,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 ignored = (project / ".gitignore").read_text().splitlines()
                 for name in ("CLAUDE.local.md", "AGENTS.local.md"):
                     self.assertIn(name, ignored)
-                    (project / name).write_text("Engineering loop: off\n")
+                    (project / name).write_text("personal notes\n")
                 subprocess.run(["git", "init", "-q"], cwd=project, check=True)
                 listed = subprocess.run(["git", "check-ignore", "CLAUDE.local.md", "AGENTS.local.md"], cwd=project,
                                         capture_output=True, text=True, check=True)
@@ -1579,7 +1579,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         )
         # the one demo path, so an agent whose upload is refused stops rather than posting another way
         self.assertIn("\n\nKeep this line: a demo goes on the PR through the `demo` skill's script; when it refuses, stop and report.\n", loop_seed)
-        for line in ("`auto: true`", "`signoff`", "`require_trail: false`", "`Engineering loop: off`", "`always: true`"):
+        for line in ("`auto: true`", "`signoff`", "`require_trail: false`", "`workflow.enabled: false`", "`always: true`"):
             self.assertIn(line, loop_seed)
         # board maps each loop column to the board column of its own name, as the pack's board.py reads it.
         loop_columns = ["Intent", "Needs owner", "Ready", "Build", "Verify", "Sign-off", "Done"]
@@ -2881,7 +2881,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
 
     def test_setup_pins_the_floor_when_no_stable_release_reaches_it(self) -> None:
         scratch = self.scratch()
-        # every stable release predates the floor (0.37.118-dev); a newer -dev tag is no stable release
+        # every stable release predates the floor (0.37.123-dev); a newer -dev tag is no stable release
         remote = self.pack_remote(scratch, ("engineering-v0.37.67", "engineering-v0.10.0", "engineering-v0.37.70-dev"))
         project = render(include_mise=True, include_agent_layer=True)
 
@@ -2916,7 +2916,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
             ("engineering-v0.36.0", PACK_REF),
             ("engineering-v0.37.67", PACK_REF),
             (PACK_REF, PACK_REF),
-            ("engineering-v0.37.118", "engineering-v0.37.118"),  # the stable release of the floor's version is newer
+            ("engineering-v0.37.123", "engineering-v0.37.123"),  # the stable release of the floor's version is newer
             ("engineering-v0.38.0-next", "engineering-v0.38.0-next"),
             ("main", "main"),  # a branch or a commit is the project's choice
             ("'^0.5.0'", PACK_REF),  # with no lock entry, a range is judged by its own version
@@ -2965,11 +2965,11 @@ class PackVersionOwnershipTest(unittest.TestCase):
 
         result = self.run_floor(project)
 
-        pinned = "    - git: kzarzycki/agent-skills/engineering\n      ref: engineering-v0.37.118-dev\n"
+        pinned = "    - git: kzarzycki/agent-skills/engineering\n      ref: engineering-v0.37.123-dev\n"
         self.assertEqual(before.replace("    - kzarzycki/agent-skills/engineering\n", pinned), manifest.read_text())
         self.assertEqual(1, len(result.stdout.splitlines()), result.stdout)
         self.assertRegex(result.stdout, r"kzarzycki/agent-skills/engineering .*engineering-v0\.7\.0.* is below "
-                                        r"engineering-v0\.37\.118-dev.*raised to engineering-v0\.37\.118-dev; run mise run agent:sync")
+                                        r"engineering-v0\.37\.123-dev.*raised to engineering-v0\.37\.123-dev; run mise run agent:sync")
 
         # the `- git:` form with no ref gains one under it, its other keys kept
         manifest.write_text(before.replace("    - kzarzycki/agent-skills/engineering\n",
@@ -2983,7 +2983,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.run_floor(project)
         self.assertEqual(before.replace("    - kzarzycki/agent-skills/engineering\n",
                                         "    - git: kzarzycki/agent-skills/engineering\n      alias: eng\n"
-                                        "      ref: engineering-v0.37.118-dev\n"), manifest.read_text())
+                                        "      ref: engineering-v0.37.123-dev\n"), manifest.read_text())
 
     def test_the_floor_raises_a_range_pin_whose_locked_release_is_below_it(self) -> None:
         # kzarzycki/flowbench#199: apm resolves `^0.5.0` to the 0.5 line, below the floor.
@@ -3071,23 +3071,23 @@ class PackVersionOwnershipTest(unittest.TestCase):
         self.lock(project, "engineering-v0.37.19-dev", "gatekeeper-v0.1.30-next", "loop-v0.37.19-dev",
                   "engineering-hooks-v0.37.19-dev")
         result = self.run_floor(project)
-        self.assertEqual([{"git": f"kzarzycki/agent-skills/{package}", "ref": f"{package}-v0.37.118-dev"}
+        self.assertEqual([{"git": f"kzarzycki/agent-skills/{package}", "ref": f"{package}-v0.37.123-dev"}
                           for package in ("engineering", "gatekeeper", "loop", "gatekeeper-hooks")], self.pins(project))
         self.assertEqual(4, len(result.stdout.splitlines()), result.stdout)
         for package, old in (("engineering", "engineering-v0.37.19-dev"), ("gatekeeper", "gatekeeper-v0.1.30-next"),
                              ("loop", "loop-v0.37.19-dev")):
             self.assertIn(f"kzarzycki/agent-skills/{package} pin {old}", result.stdout)
-            self.assertIn(f"raised to {package}-v0.37.118-dev; run mise run agent:sync", result.stdout)
+            self.assertIn(f"raised to {package}-v0.37.123-dev; run mise run agent:sync", result.stdout)
         self.assertIn("kzarzycki/agent-skills/engineering-hooks pin <no ref>", result.stdout)
-        self.assertIn("renamed to kzarzycki/agent-skills/gatekeeper-hooks and raised to gatekeeper-hooks-v0.37.118-dev; run mise run agent:sync", result.stdout)
+        self.assertIn("renamed to kzarzycki/agent-skills/gatekeeper-hooks and raised to gatekeeper-hooks-v0.37.123-dev; run mise run agent:sync", result.stdout)
 
         # explicit `- git: kzarzycki/agent-skills/engineering-hooks` + `ref:` is also renamed to gatekeeper-hooks
         siblings("engineering-v0.37.19-dev", **{"engineering-hooks": "engineering-hooks-v0.37.19-dev"})
         (project / "apm.lock.yaml").unlink()
         result = self.run_floor(project)
-        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.37.118-dev"},
-                          {"git": "kzarzycki/agent-skills/gatekeeper-hooks", "ref": "gatekeeper-hooks-v0.37.118-dev"}], self.pins(project))
-        self.assertIn("renamed to kzarzycki/agent-skills/gatekeeper-hooks and raised to gatekeeper-hooks-v0.37.118-dev", result.stdout)
+        self.assertEqual([{"git": "kzarzycki/agent-skills/engineering", "ref": "engineering-v0.37.123-dev"},
+                          {"git": "kzarzycki/agent-skills/gatekeeper-hooks", "ref": "gatekeeper-hooks-v0.37.123-dev"}], self.pins(project))
+        self.assertIn("renamed to kzarzycki/agent-skills/gatekeeper-hooks and raised to gatekeeper-hooks-v0.37.123-dev", result.stdout)
 
         # above the floor, the engineering release is the target; a sibling pinned newer is the project's choice
         siblings("engineering-v0.38.0", gatekeeper="gatekeeper-v0.1.30-next", loop="loop-v0.39.0")
@@ -3138,7 +3138,7 @@ class PackVersionOwnershipTest(unittest.TestCase):
             "    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.1.30-next\n")))
         result = self.run_floor(project)
         self.assertIn(f"{source}{markers[0]}      ref: {PACK_REF}\n{markers[2]}      ref: {PACK_REF}\n{markers[3]}"
-                      "    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.37.118-dev\n",
+                      "    - git: kzarzycki/agent-skills/gatekeeper\n      ref: gatekeeper-v0.37.123-dev\n",
                       manifest.read_text())
         self.assertIn("pin engineering-v0.36.0 is below", result.stdout)
         self.assertIn("apm.yml has merge conflict markers", result.stdout)
@@ -3283,10 +3283,17 @@ class LoopDocsMigrationTest(unittest.TestCase):
         self.assertIn("`.gatekeeper.yml`", self.SECTION)
 
     def test_a_released_section_gives_way_to_the_current_one_and_a_reworded_one_stays(self) -> None:
-        released = self.SECTION.replace("`land.require_trail` on (the default)", "`loop.required` on")  # before Part D (#4755)
-        self.assertNotEqual(released, self.SECTION)
-        for old in (released, released.replace("`.gatekeeper.yml`", "`docs/agents/gatekeeper.md`")):
+        released = self.before_4595().replace("`land.require_trail` on (the default)", "`loop.required` on")  # before Part D (#4755)
+        self.assertNotEqual(released, self.before_4595())
+        for old in (released, released.replace("`.gatekeeper.yml`", "`docs/agents/gatekeeper.md`"), self.before_4595()):
             self.check_released_section(old)
+
+    def before_4595(self) -> str:
+        """The section as the release before kzarzycki/agent-skills#4595 wrote it: the prose line in the personal files."""
+        old = self.SECTION.replace("set `workflow.enabled: false` in your `.agents/loop.local.yml` (gitignored)",
+                                   "put `Engineering loop: off` in your `CLAUDE.local.md` or `AGENTS.local.md` (both gitignored)")
+        self.assertNotEqual(old, self.SECTION)
+        return old
 
     def check_released_section(self, old: str) -> None:
         for readme, expected in (
