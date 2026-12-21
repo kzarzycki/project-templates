@@ -418,7 +418,7 @@ class YamlLayoutMigrationTest(unittest.TestCase):
                      ".agents/scripts/cloud-setup.sh"):
             self.assertEqual((fresh / name).read_text(), (project / name).read_text(), name)
         self.assertFalse((project / "docs/agents").exists())
-        self.assertIn("Where `.gatekeeper.yml` keeps `loop.required` on", (project / "README.md").read_text())
+        self.assertIn("Where `.gatekeeper.yml` keeps `land.require_trail` on", (project / "README.md").read_text())
 
     def assert_stopped(self, project: Path, reason: str) -> None:
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, capture_output=True, text=True).stdout

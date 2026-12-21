@@ -1256,7 +1256,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                         self.assertIn("## Engineering loop\n", readme)
                         section = readme.split("## Engineering loop\n", 1)[1].split("\n## ", 1)[0]
                         for words in ("`engineering-loop`", "`Engineering loop: off`", "`CLAUDE.local.md`", "`AGENTS.local.md`",
-                                      "won't load the skill", "`.gatekeeper.yml`", "`loop.required`", "approvals to merge"):
+                                      "won't load the skill", "`.gatekeeper.yml`", "`land.require_trail`", "approvals to merge"):
                             self.assertIn(words, section)
                         self.assertLess(readme.index("## Engineering loop"), readme.index("## License"))
                     else:
@@ -1579,7 +1579,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         )
         # the one demo path, so an agent whose upload is refused stops rather than posting another way
         self.assertIn("\n\nKeep this line: a demo goes on the PR through the `demo` skill's script; when it refuses, stop and report.\n", loop_seed)
-        for line in ("`auto: true`", "`signoff`", "`required: false`", "`Engineering loop: off`", "`always: true`"):
+        for line in ("`auto: true`", "`signoff`", "`require_trail: false`", "`Engineering loop: off`", "`always: true`"):
             self.assertIn(line, loop_seed)
         # board maps each loop column to the board column of its own name, as the pack's board.py reads it.
         loop_columns = ["Intent", "Needs owner", "Ready", "Build", "Verify", "Sign-off", "Done"]
@@ -3283,8 +3283,12 @@ class LoopDocsMigrationTest(unittest.TestCase):
         self.assertIn("`.gatekeeper.yml`", self.SECTION)
 
     def test_a_released_section_gives_way_to_the_current_one_and_a_reworded_one_stays(self) -> None:
-        old = self.SECTION.replace("`.gatekeeper.yml`", "`docs/agents/gatekeeper.md`")
-        self.assertNotEqual(old, self.SECTION)
+        released = self.SECTION.replace("`land.require_trail` on (the default)", "`loop.required` on")  # before Part D (#4755)
+        self.assertNotEqual(released, self.SECTION)
+        for old in (released, released.replace("`.gatekeeper.yml`", "`docs/agents/gatekeeper.md`")):
+            self.check_released_section(old)
+
+    def check_released_section(self, old: str) -> None:
         for readme, expected in (
             (f"# own\n\n{old}## License\n\nMIT\n", f"# own\n\n{self.SECTION}## License\n\nMIT\n"),
             (f"# own\n\n{old[:-1]}", f"# own\n\n{self.SECTION[:-1]}"),  # the section ends the file

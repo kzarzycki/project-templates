@@ -21,7 +21,7 @@ changes the loop line's move needs, and only where the file still holds the temp
   either, so removal knows what to take back. One case stays normalized: if the file had no final newline and a
   formatter later gave the appended section one, removal can't tell, and the file comes back with a final newline.
 - README.md, with the loop on: a section that is exactly a released section's text (OLD_SECTIONS, which named the
-  policy's old home, docs/agents/gatekeeper.md) gives way to the current one (#252), whatever its line endings.
+  policy's old home, docs/agents/gatekeeper.md, or its old `loop.required` key) gives way to the current one (#252), whatever its line endings.
   (docs/agents/loop.md's old loop rule, which this script once replaced, is _yaml_layout.py's now: it converts that
   file before the merge.)
 
@@ -46,6 +46,11 @@ OLD_SECTIONS = (
     "## Engineering loop\n\nAgents run the `engineering-loop` skill for every change, as the line under the title of "
     "`AGENTS.md` tells them. To work without it, put `Engineering loop: off` in your `CLAUDE.local.md` or "
     "`AGENTS.local.md` (both gitignored), and the agent won't load the skill. Where `docs/agents/gatekeeper.md` keeps "
+    "`loop.required` on, your PR still needs the loop's approvals to merge.\n\n",
+    # the release before Part D renamed the key (#4755): the policy's home was .gatekeeper.yml by then
+    "## Engineering loop\n\nAgents run the `engineering-loop` skill for every change, as the line under the title of "
+    "`AGENTS.md` tells them. To work without it, put `Engineering loop: off` in your `CLAUDE.local.md` or "
+    "`AGENTS.local.md` (both gitignored), and the agent won't load the skill. Where `.gatekeeper.yml` keeps "
     "`loop.required` on, your PR still needs the loop's approvals to merge.\n\n",
 )
 

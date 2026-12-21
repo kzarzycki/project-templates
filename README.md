@@ -405,7 +405,7 @@ owner's `approved:merge` label; a push removes it. The seed's rule is
 anything but `Risk: low`, plus the paths no check can settle: `.github/**`,
 `CODEOWNERS`, `.gatekeeper.yml`, `.agents/loop.yml` and `.agents/loop.md`. `always: true` asks for the label on
 every merge. `.agents/loop.md` § Approvals explains three settings the seed leaves off:
-`spec.auto: true`, a `signoff` section and `required: false` under `loop`. The
+`spec.auto: true`, a `signoff` section and `require_trail: false` under `land`. The
 `.github/workflows/approvals.yml` workflow posts the merge result as the
 `loop:approvals` commit status on the PR head: pending while it waits for CI's
 `loop / check` or a label a rule asks for, failure when a proof is missing, success once every proof

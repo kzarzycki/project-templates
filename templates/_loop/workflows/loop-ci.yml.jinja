@@ -8,7 +8,7 @@ on:
     branches: [{{ default_branch }}]
 {% if merge_queue %}  # A merge queue runs the required checks on each PR combined with the default branch.
   merge_group:
-{% endif %}  # The full check on the default branch, since a PR or a push may run only the tests it affects (.gatekeeper.yml `checks.affected`).
+{% endif %}  # The full check on the default branch, since a PR or a push may run only the tests it affects (.gatekeeper.yml `checks.changed`).
   schedule:
     - cron: "41 3 * * *"
 
@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}
 
 {% set python = project_type == 'software/python' or (project_type == 'ai/mcp' and (language | default('')) == 'python') %}jobs:
-  # A PR or a push is narrowed when .gatekeeper.yml names a `checks.affected` command: the
+  # A PR or a push is narrowed when .gatekeeper.yml names a `checks.changed` command: the
   # `affected` job then runs beside the parts loop-checks.yml plans
   # (which keep every non-test part and run test:affected in place of the unit tests). The nightly and a queue entry keep the full parts.
   narrowed:
@@ -47,7 +47,7 @@ concurrency:
 
   # The narrowed run, beside the plan's parts (which also run test:affected, so these tests run twice until the owner decides): the tests this change affects plus the project's cheap
   # whole-repo checks. affected-tests runs the full `mise run check` itself for a base git can't resolve
-  # (the all-zeros SHA of a new branch) and when .gatekeeper.yml has no `checks.affected`.
+  # (the all-zeros SHA of a new branch) and when .gatekeeper.yml has no `checks.changed`.
   affected:
     needs: narrowed
     if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}needs.narrowed.outputs.narrowed == 'true' }}{% endraw %}
