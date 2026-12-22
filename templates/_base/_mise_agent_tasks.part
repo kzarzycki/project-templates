@@ -64,6 +64,7 @@ fi
 # refuses a rewrite to a URL that carries a credential (#371). Drop only those rules; a github.com token among them
 # goes to apm as GITHUB_APM_PAT when the environment names no token, so private packages still authenticate.
 # ponytail: GITHUB_APM_PAT covers github.com only; another host's private package needs apm's own token variable.
+# The stderr of python3 is dropped: a traceback from a malformed rule would print its token.
 git_config_exports="$(python3 -c '
 import os
 import shlex
@@ -90,7 +91,7 @@ if len(kept) < count:
         print(f"export GIT_CONFIG_KEY_{i}={shlex.quote(key)} GIT_CONFIG_VALUE_{i}={shlex.quote(value)}")
     if token and not any(os.environ.get(name) for name in ("GITHUB_APM_PAT", "GITHUB_TOKEN", "GH_TOKEN")):
         print(f"export GITHUB_APM_PAT={shlex.quote(token)}")
-')" || { echo "error: cannot read the GIT_CONFIG_* variables" >&2; exit 1; }
+' 2>/dev/null)" || { echo "error: cannot read the GIT_CONFIG_* variables" >&2; exit 1; }
 eval "$git_config_exports"
 {% if skills == 'installed' -%}
 # skills: installed: the deployed trees are ignored cache, not a copy to protect; an install replaces them and the
