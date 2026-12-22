@@ -77,6 +77,20 @@
         entry: mise run lint:commit-msg --
         language: system
         stages: [commit-msg]
+{%- if include_agent_layer and skills == 'installed' %}
+      # skills: installed gitignores the packs, so a new worktree has none until they are installed from the lock. Only a
+      # branch checkout with no installed skill runs it: a file checkout (copier update's) and CI, which installs in its
+      # own step, don't. A failed install names the command and leaves the checkout alone; verbose shows that line, which
+      # pre-commit hides for a passing hook.
+      - id: agent:sync
+        name: agent:sync
+        entry: sh -c 'unset $(git rev-parse --local-env-vars); [ -z "${CI:-}" ] && [ "${PRE_COMMIT_CHECKOUT_TYPE:-1}" = 1 ] && [ -f apm.lock.yaml ] || exit 0; for skill in .agents/skills/*/SKILL.md; do [ -f "$skill" ] && exit 0; done; mise run agent:sync -- --frozen >/dev/null 2>&1 || echo "skills not installed, run this to see why - mise run agent:sync -- --frozen" >&2'
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true
+        stages: [post-checkout]
+{%- endif %}
       # A push runs the changed tests and the branch's secret scan. Slower proofs stay
       # off the push: a push is reversible.
       # git exports GIT_DIR and GIT_INDEX_FILE to a linked worktree's hooks; a test that runs `git init` in a
