@@ -1,5 +1,8 @@
 # This repo's own loop config (the loop's operational settings; .gatekeeper.yml is the merge policy, which the gatekeeper
 # reads from origin/<base>). The generated projects' copy lives under templates/ and is separate.
 
+cloud:
+  env: project-templates   # its setup script installs what the gate runs (.agents/scripts/cloud-setup.sh)
+
 workflow:
   session_field_id: 50381584   # the `Session` issue field's REST id
