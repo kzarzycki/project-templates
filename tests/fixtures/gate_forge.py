@@ -2,7 +2,8 @@
 """A fake `gh` for the gate rehearsal tests: a forge holding one open PR, read over REST, under a read-only token.
 
 Every write is refused as GitHub refuses one (HTTP 403) and noted in $GATE_FORGE_WRITES. $GATE_FORGE_SPEC, when set,
-makes the PR close issue #7 as that JSON describes it. An unknown read fails, so a new gatekeeper call shows up.
+makes the PR close issue #7 as that JSON describes it.
+$GATE_FORGE_REFUSE names a path whose read is refused too. An unknown read fails, so a new gatekeeper call shows up.
 """
 import json
 import os
@@ -59,6 +60,8 @@ def main(args: list[str]) -> None:
     route = next(arg for arg in args[1:] if arg.startswith("repos/"))
     path, _, query = route.partition("?")
     path = re.sub(r"^repos/[^/]+/[^/]+/?", "", path)
+    if path == os.environ.get("GATE_FORGE_REFUSE"):
+        sys.exit("gh: Resource not accessible by integration (HTTP 403)")
     jq = args[args.index("--jq") + 1] if "--jq" in args else ""
     if path == "pulls" and "state=open" in query:  # gate-check.sh's own --jq, run by the real jq
         listed = os.environ.get("GATE_FORGE_OPEN", json.dumps([{"number": PR, "draft": False, "user": {"login": "someone"}}]))

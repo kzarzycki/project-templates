@@ -15,16 +15,42 @@ cd "$(dirname "$0")/../.."
 # The gate's setup: the changes that can break the gate for every later PR.
 untouched() {
   git diff --quiet "$1" HEAD -- .github/workflows .gatekeeper.yml ':(glob).agents/loop.*' .gitignore \
-    apm.yml apm.lock.yaml mise.toml .agents/scripts .claude/settings.json .claude/apm-hooks.json .codex/hooks.json
+    apm.yml apm.lock.yaml mise.toml .mise/conf.d .agents/scripts .claude/settings.json .claude/apm-hooks.json .codex/hooks.json
+}
+
+# A gh in front of the real one that changes nothing and notes a write the token refused, which the gate's error
+# alone can't tell from a refused read.
+note_refused_writes() {
+  GATE_GH="$(command -v gh)"
+  export GATE_GH GATE_REFUSED="$work/refused-write"
+  mkdir -p "$work/bin"
+  cat > "$work/bin/gh" <<'SH'
+#!/bin/sh
+said="$(mktemp)"
+code=0
+"$GATE_GH" "$@" 2> "$said" || code=$?
+cat "$said" >&2
+if [ "$code" != 0 ] && grep -q 'Resource not accessible by integration' "$said"; then
+  case " $* " in
+    *" graphql "*) case "$*" in *mutation*) : > "$GATE_REFUSED" ;; esac ;;
+    *" -X GET "*) ;;
+    *" -X "* | *" --method "* | *" -f "* | *" -F "* | *" --field "* | *" --raw-field "* | *" --input "*) : > "$GATE_REFUSED" ;;
+  esac
+fi
+rm -f "$said"
+exit "$code"
+SH
+  chmod +x "$work/bin/gh"
 }
 
 # Judges PR $1 in the current checkout; 0 only when the gate reached a decision.
 judge() {
+  note_refused_writes
   code=0
-  sh .agents/scripts/gate-judge.sh "$1" --json > "$work/out" 2> "$work/err" || code=$?
+  PATH="$work/bin:$PATH" sh .agents/scripts/gate-judge.sh "$1" --json > "$work/out" 2> "$work/err" || code=$?
   cat "$work/err" >&2
-  python3 - "$code" "$work/out" <<'PY'
-import json, sys
+  python3 - "$code" "$work/out" "$work/refused-write" <<'PY'
+import json, os, sys
 
 code, printed = int(sys.argv[1]), open(sys.argv[2], errors="replace").read()
 document = None
@@ -37,6 +63,12 @@ if document and not document["errors"] and code in (0, 1, 3, 4):
     print(f"the gate reached a decision on PR #{document['pr']}: {document['state']}")
     sys.exit(0)
 print("\n".join(document["errors"] if document else printed.splitlines()))
+# Both halves: a read is refused in the same words, and a refused write the gate caught is not why it failed.
+refusal = "Resource not accessible by integration"
+if document and os.path.exists(sys.argv[3]) and any(refusal in error for error in document["errors"]):
+    print("::error::the reason: this job's read-only token refused a write, the record the gate posts for a hand-added "
+          "approved:spec or approved:plan label (kzarzycki/agent-skills#5114). Wait for the Approvals run, then re-run "
+          "this job.")
 print(f"::error::the gate could not judge (exit {code}): its refusal is above")
 sys.exit(1)
 PY

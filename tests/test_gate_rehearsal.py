@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,7 @@ from tests.test_agent_layer_generation import PACK_REF, ROOT, pin_pack, render
 OLD_PACK_REF = "engineering-v0.37.95-dev"
 CHECK = ".agents/scripts/gate-check.sh"
 JUDGE = ".agents/scripts/gate-judge.sh"
+REASON = "::error::the reason: this job's read-only token refused a write"
 POLICY = ".gatekeeper.yml"
 
 
@@ -134,11 +136,49 @@ class RehearsalTest(unittest.TestCase):
         self.assertEqual(1, done.returncode, said(done))
         self.assertIn(POLICY, done.stdout)
         self.assertIn("::error::the gate could not judge", done.stdout)
+        self.assertNotIn(REASON, done.stdout)
+
+    def test_a_refused_approval_record_is_named_with_the_way_out_and_a_refused_read_is_not(self) -> None:
+        project = Project(self, PACK_REF)
+        project.change(".gitignore")
+        labelled = json.dumps({"labels": ["approved:spec"]})
+        done = project.rehearse(GATE_FORGE_SPEC=labelled)
+        self.assertEqual(1, done.returncode, said(done))
+        self.assertIn(REASON, done.stdout)
+        self.assertIn("Wait for the Approvals run, then re-run this job.", done.stdout)
+        self.assertIn("issues/7/comments", project.writes.read_text())
+        done = project.rehearse(GATE_FORGE_SPEC=labelled, GATE_FORGE_REFUSE="pulls/5/files")
+        self.assertEqual(1, done.returncode, said(done))
+        self.assertIn("Resource not accessible by integration", done.stdout)
+        self.assertNotIn(REASON, done.stdout)
+
+    def test_only_a_refused_write_behind_the_gates_error_gets_the_reason(self) -> None:
+        project = Project(self)
+        base = project.git("rev-parse", "HEAD")
+        refused = "gh: Resource not accessible by integration (HTTP 403)"
+        route = "repos/{owner}/{repo}/issues/7/comments"
+        cases = (  # the judge's gh call, the gate's error, whether the reason is named
+            (f"api {route} -F body=x", refused, True), (f"api {route} -f body=x", refused, True),
+            (f"api -X DELETE {route}", refused, True), (f"api --method PATCH {route}", refused, True),
+            (f"api {route} --field body=x", refused, True), (f"api {route} --raw-field body=x", refused, True),
+            (f"api {route} --input x", refused, True), ("api graphql -f query=mutation{x}", refused, True),
+            ("api graphql -f query=query{x}", refused, False), ("api repos/{owner}/{repo}/pulls/5/files", refused, False),
+            ("api -X GET repos/{owner}/{repo}/pulls/5/files -f per_page=1", refused, False),
+            (f"api {route} -F body=x", "the policy is unreadable", False))
+        for call, error, named in cases:
+            with self.subTest(call=call, error=error):
+                project.git("reset", "-q", "--hard", base)
+                document = json.dumps({"point": "merge", "pr": 5, "state": "refused", "lines": [error], "errors": [error]})
+                (project.path / JUDGE).write_text(f"gh {shlex.join(call.split())}\nprintf '%s\\n' '{document}'\nexit 1\n")
+                project.commit("a stub judge that calls gh")
+                done = project.rehearse(GATE_FORGE_REFUSE="pulls/5/files")
+                self.assertEqual(1, done.returncode, said(done))
+                self.assertIn(refused if "api" in call else "", done.stderr)
+                self.assertEqual(named, REASON in done.stdout, said(done))
 
     def test_a_source_only_pr_is_skipped(self) -> None:
         project = Project(self)
         project.change("src/agent_layer_test/more.py", "MORE = 1\n")
-        project.change(".mise/conf.d/own.toml")
         project.change("docs/apm.yml")
         done = project.rehearse()
         self.assertEqual(0, done.returncode, said(done))
@@ -149,7 +189,7 @@ class RehearsalTest(unittest.TestCase):
         (project.path / JUDGE).write_text('echo "judged PR $1" >&2; exit 1\n')
         project.commit("a judge that only says it ran")
         for name in (".github/workflows/approvals.yml", POLICY, ".agents/loop.yml", ".agents/loop.md", ".gitignore",
-                     "apm.yml", "apm.lock.yaml", "mise.toml", ".agents/scripts/other.sh", ".claude/settings.json",
+                     "apm.yml", "apm.lock.yaml", "mise.toml", ".mise/conf.d/loop.toml", ".agents/scripts/other.sh", ".claude/settings.json",
                      ".claude/apm-hooks.json", ".codex/hooks.json"):
             with self.subTest(name=name):
                 (project.path / name).parent.mkdir(parents=True, exist_ok=True)

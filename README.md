@@ -428,7 +428,7 @@ is installed or configured is first tried on the next PR. Two jobs of `loop-ci.y
 (with `include_ci`) try it earlier; both run `.agents/scripts/gate-check.sh`, and
 both act only on a change to `.github/workflows/`, `.gatekeeper.yml`,
 `.agents/loop.*`, `.gitignore`, `apm.yml`, `apm.lock.yaml`, `mise.toml`,
-`.agents/scripts/`, `.claude/settings.json`, `.claude/apm-hooks.json` or
+`.mise/conf.d/`, `.agents/scripts/`, `.claude/settings.json`, `.claude/apm-hooks.json` or
 `.codex/hooks.json`. The `rehearsal` job, part of `loop-check`, clones the PR's
 merge result as the default branch, installs and judges the PR there with
 `.agents/scripts/gate-judge.sh` (which `ci:approvals` calls too), and fails when the
@@ -438,7 +438,8 @@ open PR after the push, and a red run names the commit to revert. Both tokens on
 read, so neither writes a label, comment or status. One known false red: while the
 judged PR's issue carries an `approved:spec` or `approved:plan` label with no
 record yet, the gatekeeper tries to write that record and the refused write reads
-as "could not judge"; the Approvals workflow records it, then re-run the job.
+as "could not judge". The red run says so: wait for the Approvals run, which
+records it, then re-run the job (kzarzycki/agent-skills#5114).
 
 The template ships no `CODEOWNERS`. GitHub asks code owners to review every
 PR that opens or leaves draft, and the loop can land dozens a day with no other
