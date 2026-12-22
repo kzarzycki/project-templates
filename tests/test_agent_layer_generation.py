@@ -667,6 +667,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
             ("url.https://secret-token-value@github.com/.insteadOf", "https://github.com/"),
             ("url.ssh://git@example.invalid/.insteadOf", "https://example.invalid/it's/"),
             ("url.https://x:secret-token-value-elsewhere@example.invalid/.insteadOf", "https://elsewhere.invalid/"),
+            ("url.ssh://git:secret-token-value-ssh@example.invalid/.insteadOf", "https://ssh.invalid/"),
         ]
         env["PATH"] = f"{fake}:{env['PATH']}"
         env["GIT_CONFIG_COUNT"] = str(len(rules))
