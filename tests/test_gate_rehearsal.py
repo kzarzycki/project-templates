@@ -146,7 +146,7 @@ class RehearsalTest(unittest.TestCase):
 
     def test_each_path_of_the_gates_setup_is_rehearsed(self) -> None:
         project = Project(self)
-        (project.path / JUDGE).write_text("echo "judged PR $1" >&2; exit 1\n")
+        (project.path / JUDGE).write_text('echo "judged PR $1" >&2; exit 1\n')
         project.commit("a judge that only says it ran")
         for name in (".github/workflows/approvals.yml", POLICY, ".agents/loop.yml", ".agents/loop.md", ".gitignore",
                      "apm.yml", "apm.lock.yaml", "mise.toml", ".agents/scripts/other.sh", ".claude/settings.json",
