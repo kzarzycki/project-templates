@@ -17,8 +17,9 @@ name: Approvals
 # `approvals_relay.yml` listens to {% if merge_queue %}the last two{% else %}reviews{% endif %} and this job reacts to its completion.
 on:
   # The PR's labels, body and head. The job checks out the default branch only and reads the PR
-  # through the API, so the PR's code never runs here.
+  # through the API, so the PR's code never runs here. Only a PR into {{ default_branch }} is the loop's.
   pull_request_target: # zizmor: ignore[dangerous-triggers]
+    branches: [{{ default_branch }}]
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
   # A review (the verifier's verdict){% if merge_queue %} or a queue entry{% endif %} reaches here through the relay's completion,
   # which runs the default branch's copy of this workflow. A relay run whose job skipped (a review on a PR into

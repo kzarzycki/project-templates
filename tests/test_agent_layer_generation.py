@@ -1897,6 +1897,30 @@ class AgentLayerGenerationTest(unittest.TestCase):
                         fork = {"event_name": "workflow_run", "event": {"workflow_run": {"name": "CI", "event": "pull_request", "conclusion": "success", "pull_requests": []}}}
                         self.assertFalse(evaluate(condition, fork))  # no PR in the payload: ci:approvals had nothing to post anyway
 
+    def test_approvals_pull_request_target_runs_only_for_a_pr_into_the_default_branch(self) -> None:
+        # #196: a label, body or push event on a release PR (dev to main) posts no loop:approvals on it.
+        pr = lambda base: {"event_name": "pull_request_target", "actor": "owner",
+                           "event": {"pull_request": {"number": 17, "draft": False, "base": {"ref": base}}}}
+        queued = {"event_name": "workflow_run", "event": {"workflow_run": {
+            "name": "Approvals relay", "event": "merge_group", "conclusion": "success", "head_sha": "q1"}}}
+        for include_ci in (True, False):
+            for branch, other in (("main", "dev"), ("dev", "main")):
+                for merge_queue in (False, True) if include_ci else (False,):
+                    with self.subTest(include_ci=include_ci, default_branch=branch, merge_queue=merge_queue):
+                        project = render(include_ci=include_ci, default_branch=branch, merge_queue=merge_queue)
+                        approvals = yaml.safe_load((project / ".github/workflows/approvals.yml").read_text())
+                        on = approvals[True]  # PyYAML reads `on` as True
+                        condition = approvals["jobs"]["approvals"]["if"]
+                        # GitHub applies the trigger's branch filter to the PR's base before the job's condition.
+                        reaches = lambda github: (github["event_name"] != "pull_request_target"
+                                                  or github["event"]["pull_request"]["base"]["ref"] in on["pull_request_target"]["branches"]
+                                                  ) and bool(evaluate(condition, github))
+                        self.assertEqual([branch], on["pull_request_target"]["branches"])
+                        self.assertTrue(reaches(pr(branch)))
+                        self.assertFalse(reaches(pr(other)))
+                        if merge_queue:
+                            self.assertTrue(reaches(queued))
+
     def test_merge_queue_true_alone_renders_the_queue_rule_and_merge_group_triggers(self) -> None:
         # The default has no queue; answering true renders the queue rule and its triggers.
         default, queue = render(), render(merge_queue=True)
