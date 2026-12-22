@@ -12,9 +12,9 @@ set -eu
 default='{{ default_branch }}'
 cd "$(dirname "$0")/../.."
 
-# The gate's setup: the changes that can break the gate for every later PR. --no-renames lists a moved file's old name.
+# The gate's setup: the changes that can break the gate for every later PR.
 untouched() {
-  git diff --quiet --no-renames "$1" HEAD -- .github/workflows .gatekeeper.yml ':(glob).agents/loop.*' .gitignore \
+  git diff --quiet "$1" HEAD -- .github/workflows .gatekeeper.yml ':(glob).agents/loop.*' .gitignore \
     apm.yml apm.lock.yaml mise.toml .agents/scripts .claude/settings.json .claude/apm-hooks.json .codex/hooks.json
 }
 

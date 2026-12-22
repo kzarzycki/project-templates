@@ -105,7 +105,7 @@ class IncidentTest(unittest.TestCase):
     def test_the_current_release_passes_on_a_missing_proof_and_writes_nothing(self) -> None:
         project = Project(self, PACK_REF)
         project.change(".gitignore")
-        done = project.rehearse()
+        done = project.rehearse(MISE_PARANOID="1")  # where mise runs no config it wasn't told to trust, the clone's too
         self.assertEqual(0, done.returncode, said(done))
         self.assertIn("the gate reached a decision on PR #5: refused", done.stdout)
         self.assertFalse(project.writes.exists(), "the rehearsal tried to write")
