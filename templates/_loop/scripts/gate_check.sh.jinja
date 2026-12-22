@@ -30,7 +30,7 @@ said="$(mktemp)"
 code=0
 "$GATE_GH" "$@" 2> "$said" || code=$?
 cat "$said" >&2
-if [ "$code" != 0 ] && grep -q 'Resource not accessible by integration' "$said"; then
+if grep -q 'Resource not accessible by integration' "$said"; then
   case " $* " in
     *" graphql "*) case "$*" in *mutation*) : > "$GATE_REFUSED" ;; esac ;;
     *" -X GET "*) ;;
