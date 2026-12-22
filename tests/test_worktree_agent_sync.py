@@ -22,16 +22,22 @@ mkdir -p .claude/hooks && touch .claude/hooks/demo.sh
 
 
 class WorktreeAgentSyncTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.rendered = render(skills="installed", include_engineering_workflow=False, include_fnox=False)
+
     def setUp(self) -> None:
-        self.project = render(skills="installed", include_engineering_workflow=False, include_fnox=False)
         scratch = Path(tempfile.mkdtemp(prefix="worktree-agent-sync-"))
         self.addCleanup(shutil.rmtree, scratch, True)
+        self.project = scratch / "project"
+        shutil.copytree(self.rendered, self.project, symlinks=True)
         self.worktree, self.calls = scratch / "worktree", scratch / "calls"
         fake = scratch / "bin"
         fake.mkdir()
         (fake / "apm").write_text(FAKE_APM)
         (fake / "apm").chmod(0o755)
         self.env = isolated_agent_env(self.project)
+        self.addCleanup(shutil.rmtree, self.env["HOME"], True)
         self.env.update(
             PATH=f"{fake}:{self.env['PATH']}",
             APM_CALLS=str(self.calls),
@@ -65,6 +71,16 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree), CI="true")
         self.run_in(self.worktree, "git", "checkout", "--", "apm.yml")
         self.assertEqual(0, self.installs())
+
+    def test_a_checkout_without_a_lock_installs_nothing(self) -> None:
+        self.run_in(self.project, "git", "rm", "-q", "apm.lock.yaml")
+        commit_project(self.project, "no lock")
+        self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree))
+        self.assertEqual(0, self.installs())
+
+    def test_committed_skills_have_no_post_checkout_hook(self) -> None:
+        config = (render(include_engineering_workflow=False) / ".pre-commit-config.yaml").read_text()
+        self.assertNotIn("id: agent:sync", config)
 
     def test_a_failed_install_names_the_command_and_keeps_the_checkout(self) -> None:
         output = self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree), APM_FAILS="1")
