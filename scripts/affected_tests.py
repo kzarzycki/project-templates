@@ -139,6 +139,7 @@ SLOW: dict[str, float] = {
     "tests.test_copier_update_workflow.CopierUpdateWorkflowTest.test_workflow_does_not_clobber_human_resolution_on_rolling_branch": 3.2,
     "tests.test_existing_files.ExistingFilesTest.test_seeds_stay_the_repos_and_merge_files_keep_its_lines_after_adopt_and_update": 3.2,
     # #387, measured in a cloud session with --durations 0
+    "tests.test_gate_rehearsal.CanaryTest.test_a_refused_approval_record_asks_for_a_re_run_before_any_revert": 26.0,
     "tests.test_gate_rehearsal.CanaryTest.test_it_judges_an_open_pr_and_names_the_commit_to_revert": 24.1,
     "tests.test_gate_rehearsal.IncidentTest.test_the_current_release_passes_on_a_missing_proof_and_writes_nothing": 23.7,
     "tests.test_gate_rehearsal.IncidentTest.test_the_old_release_fails_with_the_gates_refusal": 19.7,

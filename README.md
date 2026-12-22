@@ -439,7 +439,8 @@ read, so neither writes a label, comment or status. One known false red: while t
 judged PR's issue carries an `approved:spec` or `approved:plan` label with no
 record yet, the gatekeeper tries to write that record and the refused write reads
 as "could not judge". The red run says so: wait for the Approvals run, which
-records it, then re-run the job (kzarzycki/agent-skills#5114).
+records it, then re-run the job (kzarzycki/agent-skills#5114). A canary red for
+this reason says to revert only if it stays red after that.
 
 The template ships no `CODEOWNERS`. GitHub asks code owners to review every
 PR that opens or leaves draft, and the loop can land dozens a day with no other

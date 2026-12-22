@@ -49,7 +49,7 @@ judge() {
   code=0
   PATH="$work/bin:$PATH" sh .agents/scripts/gate-judge.sh "$1" --json > "$work/out" 2> "$work/err" || code=$?
   cat "$work/err" >&2
-  python3 - "$code" "$work/out" "$work/refused-write" <<'PY'
+  python3 - "$code" "$work/out" "$work/refused-write" "$work/approval-record" <<'PY'
 import json, os, sys
 
 code, printed = int(sys.argv[1]), open(sys.argv[2], errors="replace").read()
@@ -69,6 +69,7 @@ if document and os.path.exists(sys.argv[3]) and any(refusal in error for error i
     print("::error::the reason: this job's read-only token refused a write, the record the gate posts for a hand-added "
           "approved:spec or approved:plan label (kzarzycki/agent-skills#5114). Wait for the Approvals run, then re-run "
           "this job.")
+    open(sys.argv[4], "w").close()  # the canary's advice differs for this one
 print(f"::error::the gate could not judge (exit {code}): its refusal is above")
 sys.exit(1)
 PY
@@ -115,7 +116,12 @@ case "${1:-}" in
       --jq '[.[] | select(.draft == false and .user.login != "dependabot[bot]")][0].number // empty')"
     [ -n "$pr" ] || { echo "::warning::gate canary: no open PR into $default to judge, so the gate stays untried"; exit 0; }
     judge "$pr" || {
-      echo "::error::gate canary: the gate is broken on $default: revert $(git rev-parse HEAD) (this push: $(git log --format=%h "$before..HEAD" | tr '\n' ' '))"
+      revert="revert $(git rev-parse HEAD) (this push: $(git log --format=%h "$before..HEAD" | tr '\n' ' '))"
+      if [ -f "$work/approval-record" ]; then
+        echo "::error::gate canary: don't revert yet: wait for the Approvals run on PR #$pr and re-run this job; only if it stays red, $revert"
+      else
+        echo "::error::gate canary: the gate is broken on $default: $revert"
+      fi
       exit 1
     }
     ;;

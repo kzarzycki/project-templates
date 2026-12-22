@@ -289,8 +289,20 @@ class CanaryTest(unittest.TestCase):
         broken = project.change(POLICY, "risk: [unclosed\n")
         done = project.canary(before)
         self.assertEqual(1, done.returncode, said(done))
-        self.assertIn(f"revert {broken}", done.stdout)
+        self.assertIn(f"the gate is broken on main: revert {broken}", done.stdout)
+        self.assertNotIn("don't revert yet", done.stdout)
         self.assertFalse(project.writes.exists(), "the canary tried to write")
+
+    def test_a_refused_approval_record_asks_for_a_re_run_before_any_revert(self) -> None:
+        project = Project(self, PACK_REF)
+        before = project.git("rev-parse", "HEAD")
+        pushed = project.change(".gitignore")
+        done = project.canary(before, GATE_FORGE_SPEC=json.dumps({"labels": ["approved:spec"]}))
+        self.assertEqual(1, done.returncode, said(done))
+        self.assertIn(REASON, done.stdout)
+        self.assertIn("don't revert yet: wait for the Approvals run on PR #5 and re-run this job; only if it stays red, "
+                      f"revert {pushed}", done.stdout)
+        self.assertNotIn("the gate is broken", done.stdout)
 
     def test_it_skips_a_source_push_and_warns_with_no_pr_to_judge(self) -> None:
         project = Project(self)
