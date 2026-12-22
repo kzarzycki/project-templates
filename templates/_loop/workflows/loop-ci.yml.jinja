@@ -169,10 +169,65 @@ concurrency:
           RUN_URL: {% raw %}${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}{% endraw %}
         run: uv run .agents/skills/engineering-loop/scripts/nightly.py red --last-green "$LAST_GREEN" --red "$RED" --run "$RUN_URL"
 
-  # The loop's one required check: it fails when the narrowed run or the nightly failed, and passes when
-  # neither ran (a full-check run is gated by CI's own `loop / check`). Always, so it reports even when a job above was cancelled.
+  # The merge gate's setup, tried as if the PR had merged: the Approvals workflow runs the default branch's code, so a
+  # change to how it installs or configures the gate otherwise first runs on the next PR. The script runs the PR's own
+  # code, so the token only reads. It skips a PR that leaves that setup alone.
+  rehearsal:
+    if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}github.event_name == 'pull_request' && !github.event.pull_request.draft }}{% endraw %}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the diff against the base, and the clone's history
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install_args: uv
+      - env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          PR: {% raw %}${{ github.event.pull_request.number }}{% endraw %}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+        run: sh .agents/scripts/gate-check.sh rehearse "$PR"
+
+  # After such a change merges: the real Approvals path judges one open PR, so a broken gate turns this run red at once
+  # and names the commit to revert. The token only reads, so no label or status changes.
+  canary:
+    if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}github.event_name == 'push' }}{% endraw %}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install_args: uv
+      - env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          BEFORE: {% raw %}${{ github.event.before }}{% endraw %}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+        run: sh .agents/scripts/gate-check.sh canary "$BEFORE"
+
+  # The loop's one required check: it fails when the narrowed run, the gate rehearsal or the nightly failed, and passes
+  # when none ran (a full-check run is gated by CI's own `loop / check`). Always, so it reports even when a job above was cancelled.
   loop-check:
-    needs: [narrowed, affected, nightly]
+    needs: [narrowed, affected, rehearsal, nightly]
     if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}always() && !github.event.pull_request.draft }}{% endraw %}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -181,9 +236,10 @@ concurrency:
       - env:
           NARROWED: {% raw %}${{ needs.narrowed.result }}{% endraw %}
           AFFECTED: {% raw %}${{ needs.affected.result }}{% endraw %}
+          REHEARSAL: {% raw %}${{ needs.rehearsal.result }}{% endraw %}
           NIGHTLY: {% raw %}${{ needs.nightly.result }}{% endraw %}
         run: |
-          for result in "$NARROWED" "$AFFECTED" "$NIGHTLY"; do
+          for result in "$NARROWED" "$AFFECTED" "$REHEARSAL" "$NIGHTLY"; do
             case "$result" in failure|cancelled) echo "::error::a loop job was $result"; exit 1 ;; esac
           done
           echo "the loop's jobs passed or did not run"

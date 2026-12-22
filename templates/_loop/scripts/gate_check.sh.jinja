@@ -1,0 +1,91 @@
+#!/bin/sh
+# Tries the merge gate where a change to its setup first shows: in a fresh checkout of the default branch.
+#
+#   gate-check.sh rehearse <pr>     before the merge: the checkout's HEAD is the PR's merge result (GitHub's pull_request
+#                                   checkout). A throwaway clone gets it as its default branch and judges the PR there.
+#   gate-check.sh canary <before>   after it: the checkout is the pushed default branch; judges one open PR in place.
+#
+# Both skip a change that leaves the gate's setup alone. A decision passes (allowed, waiting, a proof missing, outside
+# the loop); no decision (drift, unreadable policy, no gatekeeper, a crash) fails with the gate's own words.
+# It posts nothing. This runs the PR's code, so the caller gives it a read-only GH_TOKEN.
+set -eu
+default='{{ default_branch }}'
+cd "$(dirname "$0")/../.."
+
+# The gate's setup: the changes that can break the gate for every later PR. --no-renames lists a moved file's old name.
+untouched() {
+  git diff --quiet --no-renames "$1" HEAD -- .github/workflows .gatekeeper.yml ':(glob).agents/loop.*' .gitignore \
+    apm.yml apm.lock.yaml mise.toml .agents/scripts .claude/settings.json .claude/apm-hooks.json .codex/hooks.json
+}
+
+# Judges PR $1 in the current checkout; 0 only when the gate reached a decision.
+judge() {
+  code=0
+  sh .agents/scripts/gate-judge.sh "$1" --json > "$work/out" 2> "$work/err" || code=$?
+  cat "$work/err" >&2
+  python3 - "$code" "$work/out" <<'PY'
+import json, sys
+
+code, printed = int(sys.argv[1]), open(sys.argv[2], errors="replace").read()
+document = None
+for line in printed.splitlines():
+    if line.startswith('{"point":'):
+        document = json.loads(line)
+# 0, 1, 3 and 4 are `check merge`'s answers; any other code is a failed install or a crash.
+if document and not document["errors"] and code in (0, 1, 3, 4):
+    print("\n".join(document["lines"]))
+    print(f"the gate reached a decision on PR #{document['pr']}: {document['state']}")
+    sys.exit(0)
+print("\n".join(document["errors"] if document else printed.splitlines()))
+print(f"::error::the gate could not judge (exit {code}): its refusal is above")
+sys.exit(1)
+PY
+}
+
+# A shallow checkout can't be diffed or pushed to the mirror.
+[ "$(git rev-parse --is-shallow-repository)" = false ] || { echo "gate-check: needs the full history (fetch-depth: 0)" >&2; exit 2; }
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+case "${1:-}" in
+  rehearse)
+    pr="$2"
+    if untouched 'HEAD^1'; then echo "gate rehearsal: skipped, PR #$pr leaves the gate's setup alone"; exit 0; fi
+    merge="$(git rev-parse HEAD)"
+    repo="${GITHUB_REPOSITORY:?set it to owner/name, as GitHub Actions does}"
+    # The clone's origin is a local mirror, read with no global or system git config and no injected one, so a
+    # url.*.insteadOf rewrite can't send its fetch elsewhere.
+    plain() { env -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git "$@"; }
+    plain init -q --bare "$work/origin.git"
+    plain push -q --no-verify "$work/origin.git" "HEAD:refs/heads/$default"
+    plain -C "$work/origin.git" symbolic-ref HEAD "refs/heads/$default"
+    plain clone -q "$work/origin.git" "$work/clone"
+    plain -C "$work/clone" fetch -q origin
+    # judged on any other commit, a pass proves nothing
+    merged() {
+      seen="$(git -C "$work/clone" rev-parse "origin/$default")"
+      [ "$seen" = "$merge" ] || { echo "::error::gate rehearsal: the clone's origin/$default is $seen, not the PR's merge result $merge"; exit 1; }
+    }
+    merged
+    cd "$work/clone"
+    # the mirror is no GitHub URL, so gh is told the repository; an empty cache, as a new runner has
+    export GH_REPO="$repo" MISE_TRUSTED_CONFIG_PATHS="$work/clone" XDG_CACHE_HOME="$work/cache" APM_CACHE_DIR="$work/cache/apm"
+    echo "gate rehearsal: judging PR #$pr with $merge as $default"
+    judge "$pr"
+    merged
+    ;;
+  canary)
+    before="$2"
+    git cat-file -e "$before^{commit}" 2>/dev/null || before='HEAD^'
+    if untouched "$before"; then echo "gate canary: skipped, the push leaves the gate's setup alone"; exit 0; fi
+    # the latest PR the Approvals path judges: not a draft, not dependabot's
+    pr="$(gh api "repos/{owner}/{repo}/pulls?state=open&base=$default&sort=updated&direction=desc&per_page=100" \
+      --jq '[.[] | select(.draft == false and .user.login != "dependabot[bot]")][0].number // empty')"
+    [ -n "$pr" ] || { echo "::warning::gate canary: no open PR into $default to judge, so the gate stays untried"; exit 0; }
+    judge "$pr" || {
+      echo "::error::gate canary: the gate is broken on $default: revert $(git rev-parse HEAD) (this push: $(git log --format=%h "$before..HEAD" | tr '\n' ' '))"
+      exit 1
+    }
+    ;;
+  *) echo "usage: gate-check.sh rehearse <pr> | canary <before>" >&2; exit 2 ;;
+esac

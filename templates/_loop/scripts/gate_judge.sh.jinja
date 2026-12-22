@@ -1,0 +1,20 @@
+#!/bin/sh
+# gate-judge.sh <pr> [--json]: install the packs, then judge the PR as the Approvals path does (loop:approvals merge).
+# The one place that installs and judges: ci:approvals (approvals.yml) and gate-check.sh (the rehearsal and the canary)
+# both call it, so a rehearsal tries the same install the merged workflow will run.
+# Exits loop:approvals' code; a failed install exits 2, never 3 (waiting) or 4 (outside the loop).
+set -eu
+cd "$(dirname "$0")/../.."
+{%- if include_agent_layer and skills == 'installed' %}
+# apm writes no lock for a manifest that installs nothing, and --frozen refuses without one: a missing lock is
+# an error only when a plain install then writes one (a pack is required but unpinned).
+if [ -f apm.lock.yaml ]; then
+  mise exec github:microsoft/apm -- apm install --frozen >&2 || exit 2
+else
+  mise exec github:microsoft/apm -- apm install >&2 || exit 2
+  if [ -f apm.lock.yaml ]; then echo "error: apm.lock.yaml is missing: run 'mise run agent:sync' and commit it" >&2; exit 2; fi
+fi
+{%- endif %}
+pr="$1"
+shift
+exec mise run --quiet --skip-tools loop:approvals merge "$pr" "$@"

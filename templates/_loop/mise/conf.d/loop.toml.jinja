@@ -69,12 +69,13 @@ description = "Checks the loop's proofs on GitHub: approved spec, verdict, Evide
 usage = '''
 arg "<point>" help="build or merge"
 arg "[pr]" help="the PR number; default: this branch's PR"
+flag "--json" help="one JSON document in place of the lines (the gate rehearsal reads it)"
 '''
 # Add the project's own checks as more lines; the task stops at the first that fails.
 # ponytail: the path is the codex target's copy; without codex, point it at .claude/skills.
 run = [
   'test -f .agents/skills/gatekeeper/scripts/gatekeeper.py || { echo "loop:approvals: the gatekeeper skill is not installed; run mise run agent:sync" >&2; exit 1; }',
-  'uv run .agents/skills/gatekeeper/scripts/gatekeeper.py check "${usage_point}" ${usage_pr:-}',
+  'uv run .agents/skills/gatekeeper/scripts/gatekeeper.py check "${usage_point}" ${usage_pr:-} $([ "${usage_json:-false}" = true ] && echo --json)',
 ]
 
 [tasks."loop:land"]
@@ -124,7 +125,7 @@ if [ "$ACTION" = synchronize ]; then
   esac
 fi
 code=0
-out="$(mise run --quiet --skip-tools loop:approvals merge "$PR")" || code=$?
+out="$(sh .agents/scripts/gate-judge.sh "$PR")" || code=$?
 printf '%s\n' "$out"
 first="$(printf '%s\n' "$out" | sed -n 1p)"
 case "$code" in
