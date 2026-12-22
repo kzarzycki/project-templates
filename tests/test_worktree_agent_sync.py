@@ -14,6 +14,8 @@ from tests.test_agent_layer_generation import commit_project, isolated_agent_env
 FAKE_APM = """#!/bin/sh
 # counts its installs, and deploys a skill and a hook script
 [ "$1" = install ] || exit 0
+# the hook's git variables would point a pack's own clone at this repository
+[ -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}" ] || exit 1
 echo "$@" >> "$APM_CALLS"
 [ -z "${APM_FAILS:-}" ] || exit 1
 for tree in .agents .claude; do mkdir -p $tree/skills/demo && touch $tree/skills/demo/SKILL.md; done
@@ -66,6 +68,11 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         self.assertEqual(1, self.installs())
         self.run_in(self.worktree, "git", "switch", "-qc", "other")
         self.assertEqual(1, self.installs(), "the skills are there")
+        # git hands a linked worktree's hook GIT_DIR, which worktree add itself does not
+        shutil.rmtree(self.worktree / ".agents/skills")
+        self.run_in(self.worktree, "git", "switch", "-q", "work")
+        self.assertEqual(2, self.installs())
+        self.assertTrue((self.worktree / ".agents/skills/demo/SKILL.md").is_file())
 
     def test_ci_and_a_file_checkout_install_nothing(self) -> None:
         self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree), CI="true")

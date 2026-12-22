@@ -44,6 +44,13 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
         for line in installs:
             self.assertIn(HOOK_TYPES, line)
 
+    def test_documented_installs_let_a_checkout_without_the_config_pass(self) -> None:
+        lines = [line for path in TEMPLATES.rglob("*.md.jinja") for line in path.read_text().splitlines()]
+        installs = [line for line in lines if line.startswith("pre-commit install")]
+        self.assertGreater(len(installs), 5)
+        for line in installs:
+            self.assertIn("--allow-missing-config", line)
+
     def _hooks(self, **answers: object) -> dict[str, dict]:
         config = yaml.safe_load((render(**answers) / ".pre-commit-config.yaml").read_text())
         return {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
