@@ -264,8 +264,9 @@ hundreds of vendored files.
   committed because a pack can't ship it: the pack isn't there before the
   install. Claude Code on the web runs it too.
 - A new worktree gets the packs by itself: a `post-checkout` hook runs
-  `mise run agent:sync -- --frozen` when a branch checkout has no installed skill, and only
-  prints the command if that fails. A project generated earlier installs the hook with
+  `.agents/scripts/install-packs.sh checkout` when a branch checkout has no installed skill. It copies the main
+  checkout's installed trees (copy-on-write where the filesystem has it) when that checkout installed the same
+  `apm.yml` and `apm.lock.yaml`, else runs `mise run agent:sync -- --frozen`, and only prints the command if that fails. A project generated earlier installs the hook with
   `mise run setup:dev` after `copier update`.
 - Codex cloud has no SessionStart hook: add `apm install --frozen` to the
   environment's setup script in the Codex UI.

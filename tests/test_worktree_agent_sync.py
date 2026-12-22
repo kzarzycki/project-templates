@@ -66,6 +66,7 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         self.assertTrue((self.worktree / ".claude/hooks/demo.sh").is_file(), output)
         self.assertIn("install --frozen", self.calls.read_text())
         self.assertEqual(1, self.installs())
+        self.assertTrue((self.worktree / "apm_modules/.installed-lock").is_file(), "agent:sync stamps what it installed")
         self.run_in(self.worktree, "git", "switch", "-qc", "other")
         self.assertEqual(1, self.installs(), "the skills are there")
         # git hands a linked worktree's hook GIT_DIR, which worktree add itself does not
@@ -73,6 +74,27 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         self.run_in(self.worktree, "git", "switch", "-q", "work")
         self.assertEqual(2, self.installs())
         self.assertTrue((self.worktree / ".agents/skills/demo/SKILL.md").is_file())
+
+    def test_matching_pins_are_copied_from_the_main_checkout_without_apm(self) -> None:
+        self.run_in(self.project, "sh", ".agents/scripts/install-packs.sh")
+        self.assertEqual(1, self.installs())
+        (self.project / ".agents/skills/demo/SKILL.md").write_text("the main checkout's")
+        self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree))
+        self.assertEqual(1, self.installs())
+        copied = self.worktree / ".agents/skills/demo/SKILL.md"
+        self.assertEqual("the main checkout's", copied.read_text())
+        self.assertFalse(copied.is_symlink())
+        for path in (".claude/skills/demo/SKILL.md", ".claude/hooks/demo.sh", "apm_modules/.installed-lock"):
+            self.assertTrue((self.worktree / path).is_file(), path)
+
+    def test_other_pins_than_the_main_checkouts_are_installed(self) -> None:
+        self.run_in(self.project, "sh", ".agents/scripts/install-packs.sh")
+        self.run_in(self.project, "git", "switch", "-qc", "bumped")
+        (self.project / "apm.lock.yaml").write_text("lockfile_version: '1'\n# bumped\n")
+        commit_project(self.project, "bump")
+        self.run_in(self.project, "git", "switch", "-q", "main")
+        self.run_in(self.project, "git", "worktree", "add", str(self.worktree), "bumped")
+        self.assertEqual(2, self.installs())
 
     def test_ci_and_a_file_checkout_install_nothing(self) -> None:
         self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree), CI="true")
