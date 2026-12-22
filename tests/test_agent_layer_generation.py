@@ -666,6 +666,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
             ("url.https://git:secret-token-value@github.com/.insteadOf", "git@github.com:"),
             ("url.https://secret-token-value@github.com/.insteadOf", "https://github.com/"),
             ("url.ssh://git@example.invalid/.insteadOf", "https://example.invalid/it's/"),
+            ("url.https://x:secret-token-value-elsewhere@example.invalid/.insteadOf", "https://elsewhere.invalid/"),
         ]
         env["PATH"] = f"{fake}:{env['PATH']}"
         env["GIT_CONFIG_COUNT"] = str(len(rules))
@@ -680,6 +681,10 @@ class AgentLayerGenerationTest(unittest.TestCase):
             "url.ssh://git@example.invalid/.insteadof https://example.invalid/it's/\npat=secret-token-value\n",
             seen.read_text(),
         )
+        # A token the environment already names stays the one apm uses.
+        refresh = run_agent_sync(project, {**env, "GH_TOKEN": "callers-own"}, "--refresh")
+        self.assertEqual(0, refresh.returncode, refresh.stdout + refresh.stderr)
+        self.assertIn("\npat=\n", seen.read_text())
 
     def test_sync_reconciles_a_stale_engineering_hooks_entry_and_then_freezes(self) -> None:
         # An install keeps the hook entries of a script a package renamed away; sync must run the gatekeeper's
