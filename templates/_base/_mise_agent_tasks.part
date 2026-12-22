@@ -60,6 +60,38 @@ if [ -z "$agent_targets" ]; then
   echo "error: apm.yml must activate at least one coding agent target" >&2
   exit 2
 fi
+# Renovate hands its post-upgrade commands git url.<token URL>.insteadOf rules in GIT_CONFIG_*, and apm 0.42
+# refuses a rewrite to a URL that carries a credential (#371). Drop only those rules; a github.com token among them
+# goes to apm as GITHUB_APM_PAT when the environment names no token, so private packages still authenticate.
+# ponytail: GITHUB_APM_PAT covers github.com only; another host's private package needs apm's own token variable.
+git_config_exports="$(python3 -c '
+import os
+import shlex
+from urllib.parse import unquote, urlsplit
+
+count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+kept = []
+token = None
+for i in range(count):
+    key, value = os.environ[f"GIT_CONFIG_KEY_{i}"], os.environ[f"GIT_CONFIG_VALUE_{i}"]
+    if key.lower().startswith("url.") and key.lower().endswith(".insteadof"):
+        url = urlsplit(key[len("url."):-len(".insteadof")])
+        # The apm test of a credential: a password anywhere, or a user name over http(s) or file.
+        if url.password is not None or (url.scheme in ("http", "https", "file") and url.username is not None):
+            if url.hostname == "github.com":
+                token = unquote(url.password or url.username)
+            continue
+    kept.append((key, value))
+if len(kept) < count:
+    for i in range(count):
+        print(f"unset GIT_CONFIG_KEY_{i} GIT_CONFIG_VALUE_{i}")
+    print(f"export GIT_CONFIG_COUNT={len(kept)}")
+    for i, (key, value) in enumerate(kept):
+        print(f"export GIT_CONFIG_KEY_{i}={shlex.quote(key)} GIT_CONFIG_VALUE_{i}={shlex.quote(value)}")
+    if token and not any(os.environ.get(name) for name in ("GITHUB_APM_PAT", "GITHUB_TOKEN", "GH_TOKEN")):
+        print(f"export GITHUB_APM_PAT={shlex.quote(token)}")
+')" || { echo "error: cannot read the GIT_CONFIG_* variables" >&2; exit 1; }
+eval "$git_config_exports"
 {% if skills == 'installed' -%}
 # skills: installed: the deployed trees are ignored cache, not a copy to protect; an install replaces them and the
 # frozen audit below checks them against the lock. A pending intake (a saved edit or a patch, left by a project that

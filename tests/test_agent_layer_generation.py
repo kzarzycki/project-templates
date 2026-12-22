@@ -644,6 +644,42 @@ class AgentLayerGenerationTest(unittest.TestCase):
         ):
             self.assertEqual(expected_skill, (project / installed).read_bytes())
 
+    def test_refresh_hands_apm_no_git_rewrite_that_carries_a_credential(self) -> None:
+        # Renovate's post-upgrade environment: token-bearing insteadOf rules in GIT_CONFIG_*, which apm 0.42 refuses.
+        project = render(include_mise=True, include_agent_layer=True, include_engineering_workflow=False,
+                         include_fnox=False)
+        env = isolated_agent_env(project)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        fake = Path(env["HOME"]) / "bin"
+        fake.mkdir()
+        seen = fake / "seen"
+        (fake / "apm").write_text(
+            "#!/bin/sh\n"
+            f"{{ git config --get-regexp '^url[.]'; echo \"pat=$GITHUB_APM_PAT\"; }} > '{seen}'\n"
+            f"! grep -q secret-token-value '{seen}' || grep -q '^pat=secret-token-value$' '{seen}' || exit 1\n"
+            f"! grep '^url' '{seen}' | grep -q secret-token-value\n"
+        )
+        (fake / "apm").chmod(0o755)
+        rules = [
+            ("url.https://ssh:secret-token-value@github.com/.insteadOf", "ssh://git@github.com/"),
+            ("url.https://git:secret-token-value@github.com/.insteadOf", "git@github.com:"),
+            ("url.https://secret-token-value@github.com/.insteadOf", "https://github.com/"),
+            ("url.ssh://git@example.invalid/.insteadOf", "https://example.invalid/it's/"),
+        ]
+        env["PATH"] = f"{fake}:{env['PATH']}"
+        env["GIT_CONFIG_COUNT"] = str(len(rules))
+        for index, (key, value) in enumerate(rules):
+            env[f"GIT_CONFIG_KEY_{index}"], env[f"GIT_CONFIG_VALUE_{index}"] = key, value
+
+        refresh = run_agent_sync(project, env, "--refresh")
+
+        self.assertEqual(0, refresh.returncode, refresh.stdout + refresh.stderr)
+        self.assertNotIn("secret-token-value", refresh.stdout + refresh.stderr)
+        self.assertEqual(
+            "url.ssh://git@example.invalid/.insteadof https://example.invalid/it's/\npat=secret-token-value\n",
+            seen.read_text(),
+        )
+
     def test_sync_reconciles_a_stale_engineering_hooks_entry_and_then_freezes(self) -> None:
         # An install keeps the hook entries of a script a package renamed away; sync must run the gatekeeper's
         # hook_sync.py after the install, so no entry names the old path and --frozen holds straight after (#330).
