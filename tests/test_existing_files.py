@@ -241,6 +241,15 @@ class LintLeftoversTest(unittest.TestCase):
         self.assertIn(".github/workflows/own.yml names lint:ruff (now the hook ruff-check)", said[0])
         self.assertIn("mise.toml names LINT_JSON_SKIP", said[1])  # lint:yaml is the project's own: not named
 
+    def test_a_nested_script_of_the_projects_own_keeps_files_or_repo(self) -> None:
+        said, project = self.leftovers({"scripts/lint/own": "scripts/files-or-repo check-yaml --\n"})
+        self.assertTrue((project / "scripts/files-or-repo").is_file())
+        self.assertIn("which scripts/lint/own calls", said[0])
+
+    def test_a_conflicted_file_still_names_the_dropped_tasks(self) -> None:
+        [said] = self.leftovers({"mise.toml": '<<<<<<< before updating\nrun = "mise run lint:eof -- # mine"\n=======\n>>>>>>> after updating\n'})[0]
+        self.assertIn("mise.toml has a conflict whose lines name lint:eof (now the hook end-of-file-fixer)", said)
+
     def test_a_project_on_the_templates_own_files_hears_nothing(self) -> None:
         project = render()
         git(project, "init", "-q")

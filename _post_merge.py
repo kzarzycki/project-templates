@@ -286,7 +286,7 @@ def callers() -> dict[str, str]:
     """The files that can call a task or script of the template's, as the merge left them: name and text."""
     found = {}
     for pattern in ("*mise*.toml", ".mise/**/*.toml", ".config/mise/**/*.toml", ".github/workflows/*.y*ml",
-                    ".pre-commit-config.yaml", ".gatekeeper.yml", "[sS]cripts/*"):
+                    ".pre-commit-config.yaml", ".gatekeeper.yml", "[sS]cripts/**/*"):
         for path in Path().glob(pattern):
             if path.is_file() and str(path) not in FILES_OR_REPO:
                 found[str(path)] = path.read_text(errors="replace")
@@ -310,9 +310,11 @@ def lint_leftovers() -> list[str]:
     defined = defined_tasks(files)
     for name, text in sorted(files.items()):
         gone = sorted({task for task in re.findall(r"(?<![\w:-])lint:([\w-]+)", text) if task in HOOK_OF} - defined)
-        if gone and "<<<<<<< " not in text:  # a conflict shows the template's own old lines beside the new ones
+        if gone:
             named = ", ".join(f"lint:{task} (now the hook {HOOK_OF[task]})" for task in gone)
-            said.append(f"{name} names {named}: run a hook with `pre-commit run <hook> --all-files`")
+            # a conflict shows the template's own old lines beside the new ones, so the names may be only those
+            where = " has a conflict whose lines name" if "<<<<<<< " in text else " names"
+            said.append(f"{name}{where} {named}: run a hook with `pre-commit run <hook> --all-files`")
         if "LINT_JSON_SKIP" in text:
             said.append(f"{name} names LINT_JSON_SKIP, which nothing reads now: move its pattern to `exclude` of the hook "
                         "check-json in .pre-commit-config.yaml")

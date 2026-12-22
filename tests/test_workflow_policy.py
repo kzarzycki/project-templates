@@ -3,6 +3,7 @@ filters push like pull_request, and ghalint enforces the time limit."""
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import tomllib
@@ -245,6 +246,18 @@ class WorkflowPolicyTest(unittest.TestCase):
         hook = precommit_hooks(project)["ghalint"]  # check:lint runs every hook
         self.assertEqual("mise exec -- ghalint run", hook["entry"])
         self.assertRegex(".github/workflows/loop-checks.yml", hook["files"])
+
+    def test_renovate_bumps_the_hooks_through_the_loops_bot_lane_and_ci_caches_them(self) -> None:
+        project = render("software/python", include_agent_layer=True, include_loop=True)
+        policy = load(project / ".gatekeeper.yml")
+        self.assertIn(".pre-commit-config.yaml", policy["bot_lanes"]["renovate"]["paths"])
+        renovate = json.loads((project / "renovate.json").read_text())
+        self.assertEqual({"enabled": True}, renovate["pre-commit"])
+        self.assertTrue(any("pre-commit" in rule.get("matchManagers", []) for rule in renovate["packageRules"]))
+        lint = load(project / ".github/workflows/loop-checks.yml")["jobs"]["lint"]
+        [cache] = [step["with"] for step in lint["steps"] if step.get("uses", "").startswith("actions/cache@")]
+        self.assertEqual("~/.cache/pre-commit", cache["path"])
+        self.assertIn("hashFiles('.pre-commit-config.yaml')", cache["key"])
 
     def test_the_readme_gives_the_adopter_step(self) -> None:
         readme = (ROOT / "README.md").read_text()

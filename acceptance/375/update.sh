@@ -30,13 +30,19 @@ for name in untouched edited; do
     (cd "$project" && copier update --trust --defaults --skip-tasks --vcs-ref v999.0.0) >"$work/$name.log" 2>&1 ||
         { cat "$work/$name.log"; exit 1; }
 done
-! grep -rq '^<<<<<<< ' "$work/untouched"
+# set -e ignores a negated command, so grep's status is read: 1 is "no match", anything else fails
+absent() {
+    rc=0
+    grep "$@" || rc=$?
+    [ "$rc" = 1 ] || { echo "grep exit $rc, expected no match: $*"; exit 1; }
+}
+absent -r '^<<<<<<< ' "$work/untouched"
 test ! -e "$work/untouched/scripts/files-or-repo"
-! grep -q '^\[tasks."lint:yaml"\]' "$work/untouched/mise.toml"
+absent '^\[tasks."lint:yaml"\]' "$work/untouched/mise.toml"
 grep -q '# project edit' "$work/edited/.pre-commit-config.yaml"
 grep -q '^<<<<<<< ' "$work/edited/.pre-commit-config.yaml"
 test -x "$work/edited/scripts/files-or-repo"
-for said in 'kept scripts/files-or-repo' 'lint:yaml (now the hook' LINT_JSON_SKIP APM_MANAGED; do
+for said in 'kept scripts/files-or-repo' 'lint:yaml (now the hook' 'lint:eof (now the hook' LINT_JSON_SKIP APM_MANAGED; do
     grep -qF "$said" "$work/edited.log" || { echo "not named: $said"; cat "$work/edited.log"; exit 1; }
 done
 echo "ok: untouched updates cleanly; the edit is kept in a marked conflict and what is gone is named"

@@ -689,6 +689,7 @@ class LintFloorTests(unittest.TestCase):
             self.assertIn("conventional-pre-commit", calls[1])  # then the lint: tasks, here the branch's commit messages
             self.assertEqual((0, whole), (lint(None)[0], lint(None)[1][0]))  # no base: the whole repo, as a local run
             self.assertEqual(whole, lint("0" * 40)[1][0])  # a base git can't resolve: the whole repo
+            self.assertEqual(1, lint("main", "1")[0])  # a failed hook fails the range run too
             code, calls = lint(None, "1")
             self.assertEqual((1, 2), (code, len(calls)))  # a failed hook fails it, after the lint: tasks ran
 
