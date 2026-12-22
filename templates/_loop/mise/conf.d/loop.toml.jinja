@@ -139,7 +139,15 @@ esac
 # each with the agent's own token, so the default branch's push workflows run on every merge.
 '''
 
-[tasks."setup:github"]
+{% if include_ci %}[tasks."ci:gate-rehearsal"]
+description = "CI's gate rehearsal: judges the PR (PR) as if it had merged, when it changes the gate's setup."
+run = 'sh .agents/scripts/gate-check.sh rehearse "$PR"'
+
+[tasks."ci:gate-canary"]
+description = "CI's gate canary: after a push (from BEFORE) that changes the gate's setup, judges one open PR."
+run = 'sh .agents/scripts/gate-check.sh canary "$BEFORE"'
+
+{% endif %}[tasks."setup:github"]
 description = "Writes GitHub settings (the ruleset and head branch deletion; on a plan without rulesets, squash-only merges and head branch deletion), then syncs the labels with the pack's labels.py and the issue forms' dropdowns with its issue_forms.py, from the repo's files; runs no checks. --dry-run prints the checks the ruleset would require, the label plan and the forms' drift, and writes nothing; --revert deletes the ruleset."
 usage = '''
 flag "--revert" help="Delete the loop-merge-queue ruleset; the repository settings are restored with the command apply printed"

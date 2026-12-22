@@ -80,11 +80,12 @@ class Project:
         self.git("push", "-q", "origin", "main")
 
     def rehearse(self, **env: str) -> subprocess.CompletedProcess[str]:
-        return self.run("sh", CHECK, "rehearse", "5", **env)
+        # the workflow's own step, through mise
+        return self.run("mise", "run", "--quiet", "ci:gate-rehearsal", **{"PR": "5", "MISE_TASK_RUN_AUTO_INSTALL": "false", **env})
 
     def canary(self, before: str, **env: str) -> subprocess.CompletedProcess[str]:
         self.publish()
-        return self.run("sh", CHECK, "canary", before, **env)
+        return self.run("mise", "run", "--quiet", "ci:gate-canary", **{"BEFORE": before, "MISE_TASK_RUN_AUTO_INSTALL": "false", **env})
 
 
 def said(done: subprocess.CompletedProcess[str]) -> str:
@@ -318,7 +319,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("!github.event.pull_request.draft", jobs["rehearsal"]["if"])
         for name, mode in (("rehearsal", "rehearse"), ("canary", "canary")):
             self.assertEqual({"read"}, set(jobs[name]["permissions"].values()), name)
-            self.assertIn(f"sh {CHECK} {mode} ", jobs[name]["steps"][-1]["run"])
+            task = f"ci:gate-{name}"
+            self.assertEqual(f"mise run {task}", jobs[name]["steps"][-1]["run"])
+            self.assertIn(f"sh {CHECK} {mode} ", mise_config(project)["tasks"][task]["run"])
         committed = render()
         self.assertNotIn("apm install", (committed / JUDGE).read_text())
 

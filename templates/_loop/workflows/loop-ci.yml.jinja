@@ -195,7 +195,7 @@ concurrency:
           GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
           PR: {% raw %}${{ github.event.pull_request.number }}{% endraw %}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: sh .agents/scripts/gate-check.sh rehearse "$PR"
+        run: mise run ci:gate-rehearsal
 
   # After such a change merges: the real Approvals path judges one open PR, so a broken gate turns this run red at once
   # and names the commit to revert. The token only reads, so no label or status changes.
@@ -222,7 +222,7 @@ concurrency:
           GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
           BEFORE: {% raw %}${{ github.event.before }}{% endraw %}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: sh .agents/scripts/gate-check.sh canary "$BEFORE"
+        run: mise run ci:gate-canary
 
   # The loop's one required check: it fails when the narrowed run, the gate rehearsal or the nightly failed, and passes
   # when none ran (a full-check run is gated by CI's own `loop / check`). Always, so it reports even when a job above was cancelled.
