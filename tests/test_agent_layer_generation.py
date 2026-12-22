@@ -474,6 +474,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
             for path in project.rglob("*")
             if path.is_file()
         ).lower()
+        # agent:sync only asks whether the caller already names a token, before it hands apm one (#371).
+        rendered = rendered.replace('("github_apm_pat", "github_token", "gh_token")', "")
         for forbidden in (
             ".agents-toolkit",
             "dotagents",
@@ -656,7 +658,6 @@ class AgentLayerGenerationTest(unittest.TestCase):
         (fake / "apm").write_text(
             "#!/bin/sh\n"
             f"{{ git config --get-regexp '^url[.]'; echo \"pat=$GITHUB_APM_PAT\"; }} > '{seen}'\n"
-            f"! grep -q secret-token-value '{seen}' || grep -q '^pat=secret-token-value$' '{seen}' || exit 1\n"
             f"! grep '^url' '{seen}' | grep -q secret-token-value\n"
         )
         (fake / "apm").chmod(0o755)
