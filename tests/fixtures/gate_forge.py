@@ -3,7 +3,7 @@
 
 Every write is refused as GitHub refuses one (HTTP 403) and noted in $GATE_FORGE_WRITES. $GATE_FORGE_SPEC, when set,
 makes the PR close issue #7 as that JSON describes it.
-$GATE_FORGE_REFUSE names a path whose read is refused too. An unknown read fails, so a new gatekeeper call shows up.
+$GATE_FORGE_REFUSE names a path, or `path?page=N`, whose read is refused too. An unknown read fails, so a new gatekeeper call shows up.
 """
 import json
 import os
@@ -60,11 +60,13 @@ def main(args: list[str]) -> None:
     route = next(arg for arg in args[1:] if arg.startswith("repos/"))
     path, _, query = route.partition("?")
     path = re.sub(r"^repos/[^/]+/[^/]+/?", "", path)
-    if path == os.environ.get("GATE_FORGE_REFUSE"):
+    page = int((re.search(r"(?:^|&)page=(\d+)", query) or [0, 1])[1])
+    if os.environ.get("GATE_FORGE_REFUSE") in (path, f"{path}?page={page}"):
         sys.exit("gh: Resource not accessible by integration (HTTP 403)")
     jq = args[args.index("--jq") + 1] if "--jq" in args else ""
     if path == "pulls" and "state=open" in query:  # gate-check.sh's own --jq, run by the real jq
         listed = os.environ.get("GATE_FORGE_OPEN", json.dumps([{"number": PR, "draft": False, "user": {"login": "someone"}}]))
+        listed = json.dumps(json.loads(listed)[(page - 1) * 100:page * 100])  # GitHub's paging, 100 at a time
         subprocess.run(["jq", "-r", jq], input=listed, text=True, check=True)
         return
     found = answer(path)

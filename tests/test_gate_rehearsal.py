@@ -114,7 +114,35 @@ class IncidentTest(unittest.TestCase):
         self.assertFalse(project.writes.exists(), "the rehearsal tried to write")
 
 
+def rewrites(temp: Path, prefix: str) -> dict[str, dict[str, str]]:
+    """A url.*.insteadOf rule that sends every path starting `prefix` elsewhere, in each place git reads one from."""
+    (temp / "config").write_text(f'[url "/nowhere/"]\n\tinsteadOf = {prefix}\n')
+    return {
+        "the global config": {"GIT_CONFIG_GLOBAL": str(temp / "config")},
+        "the environment": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "url./nowhere/.insteadOf",
+                            "GIT_CONFIG_VALUE_0": prefix},
+        "a parent's git -c": {"GIT_CONFIG_PARAMETERS": f"'url./nowhere/.insteadOf'='{prefix}'"},
+    }
+
+
 class RehearsalTest(unittest.TestCase):
+    def test_the_gates_own_fetch_reads_the_mirror_whatever_the_git_config_rewrites(self) -> None:
+        project = Project(self, PACK_REF)
+        project.change(".gitignore")
+        temp = Path(tempfile.mkdtemp(prefix="gate-rewrite-"))
+        self.addCleanup(shutil.rmtree, temp, True)
+        # a work directory named here, so the rule can cover the mirror alone and leave apm's own clones be
+        mktemp = shutil.which("mktemp")
+        (temp / "mktemp").write_text(f'#!/bin/sh\n[ "$*" = -d ] || exec {mktemp} "$@"\nmkdir {temp}/work && echo {temp}/work\n')
+        (temp / "mktemp").chmod(0o755)
+        path = f"{temp}{os.pathsep}{project.env['PATH']}"
+        for name, rewrite in rewrites(temp, f"{temp}/work/origin").items():
+            with self.subTest(rewrite=name):
+                done = project.rehearse(PATH=path, **rewrite)
+                self.assertEqual(0, done.returncode, said(done))
+                self.assertIn("the gate reached a decision on PR #5", done.stdout)
+                self.assertFalse((temp / "work").exists())
+
     def test_a_shallow_checkout_is_refused(self) -> None:
         project = Project(self)
         (project.path / ".git/shallow").write_text(project.git("rev-parse", "HEAD") + "\n")
@@ -178,11 +206,17 @@ class RehearsalTest(unittest.TestCase):
 
     def test_a_source_only_pr_is_skipped(self) -> None:
         project = Project(self)
-        project.change("src/agent_layer_test/more.py", "MORE = 1\n")
-        project.change("docs/apm.yml")
-        done = project.rehearse()
-        self.assertEqual(0, done.returncode, said(done))
-        self.assertIn("skipped", done.stdout)
+        (project.path / JUDGE).write_text('echo "judged" >&2; exit 1\n')
+        project.commit("a judge that only says it ran")
+        # each commit is a merge result of its own: source, and files that only share a setup path's name
+        for name in ("src/agent_layer_test/more.py", "tests/test_more.py", "README.md", "docs/apm.yml",
+                     "src/.gitignore", "docs/mise.toml", "src/.agents/scripts/x.sh"):
+            with self.subTest(name=name):
+                project.change(name)
+                done = project.rehearse()
+                self.assertEqual(0, done.returncode, said(done))
+                self.assertIn("skipped", done.stdout)
+                self.assertNotIn("judged", done.stderr)
 
     def test_each_path_of_the_gates_setup_is_rehearsed(self) -> None:
         project = Project(self)
@@ -250,11 +284,7 @@ class RehearsalTest(unittest.TestCase):
         merge = project.commit("a judge that says what it sees")
         temp = Path(tempfile.mkdtemp(prefix="gate-rewrite-"))
         self.addCleanup(shutil.rmtree, temp, True)
-        (temp / "config").write_text(f'[url "/nowhere/"]\n\tinsteadOf = {temp}/\n')
-        injected = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "url./nowhere/.insteadOf", "GIT_CONFIG_VALUE_0": f"{temp}/"}
-        passed_down = {"GIT_CONFIG_PARAMETERS": f"'url./nowhere/.insteadOf'='{temp}/'"}  # as `git -c` hands it to a child
-        for name, rewrite in (("the global config", {"GIT_CONFIG_GLOBAL": str(temp / "config")}), ("the environment", injected),
-                              ("a parent's git -c", passed_down)):
+        for name, rewrite in rewrites(temp, f"{temp}/").items():
             with self.subTest(rewrite=name):
                 done = project.rehearse(TMPDIR=str(temp), **rewrite)
                 self.assertEqual(0, done.returncode, said(done))
@@ -286,8 +316,9 @@ class CanaryTest(unittest.TestCase):
         done = project.canary(before)
         self.assertEqual(0, done.returncode, said(done))
         self.assertIn("the gate reached a decision on PR #5", done.stdout)
+        pushed = project.git("rev-parse", "HEAD")
         broken = project.change(POLICY, "risk: [unclosed\n")
-        done = project.canary(before)
+        done = project.canary(pushed)
         self.assertEqual(1, done.returncode, said(done))
         self.assertIn(f"the gate is broken on main: revert {broken}", done.stdout)
         self.assertNotIn("don't revert yet", done.stdout)
@@ -303,6 +334,67 @@ class CanaryTest(unittest.TestCase):
         self.assertIn("don't revert yet: wait for the Approvals run on PR #5 and re-run this job; only if it stays red, "
                       f"revert {pushed}", done.stdout)
         self.assertNotIn("the gate is broken", done.stdout)
+
+    def stub_canary(self) -> tuple[Project, str]:
+        """A project whose judge can't judge, and the commit before the push under test."""
+        project = Project(self)
+        (project.path / JUDGE).write_text('echo "judged PR $1" >&2; exit 1\n')
+        return project, project.commit("a judge that can't judge")
+
+    def test_it_names_the_commits_that_changed_the_setup_not_the_tip(self) -> None:
+        project, before = self.stub_canary()
+        setup = project.change(".gitignore")
+        tip = project.change("src/agent_layer_test/more.py")
+        done = project.canary(before)
+        self.assertEqual(1, done.returncode, said(done))
+        self.assertIn(f"the gate is broken on main: revert {setup}\n", done.stdout)
+        self.assertNotIn(tip, done.stdout)
+        second = project.change("apm.yml")
+        project.change("README.md")
+        done = project.canary(before)
+        self.assertIn(f"revert the one that broke it, each of which changed the gate's setup in this push: {second} {setup}\n",
+                      done.stdout)
+
+    def test_it_names_the_merge_that_brought_the_setup_change(self) -> None:
+        project, before = self.stub_canary()
+        project.git("checkout", "-q", "-b", "topic")
+        side = project.change(".gitignore")
+        project.git("checkout", "-q", "main")
+        project.git("merge", "-q", "--no-ff", "-m", "merge topic", "topic")
+        merge = project.git("rev-parse", "HEAD")
+        done = project.canary(before)
+        self.assertIn(f"revert {merge}\n", done.stdout, said(done))
+        self.assertNotIn(side, done.stdout)
+
+    def test_a_failed_lookup_is_red_and_names_the_commit_without_calling_the_gate_broken(self) -> None:
+        project, before = self.stub_canary()
+        setup = project.change(".gitignore")
+        tip = project.change("src/agent_layer_test/more.py")
+        later = [{"number": n, "draft": True, "user": {"login": "someone"}} for n in range(100)]
+        for case, env in (("refused", {"GATE_FORGE_REFUSE": "pulls"}), ("garbled", {"GATE_FORGE_OPEN": "not json"}),
+                          ("a later page", {"GATE_FORGE_OPEN": json.dumps(later), "GATE_FORGE_REFUSE": "pulls?page=2"})):
+            with self.subTest(case=case):
+                done = project.canary(before, **env)
+                self.assertEqual(1, done.returncode, said(done))
+                self.assertIn("the lookup of an open PR failed", done.stdout)
+                self.assertIn(f"Changed the gate's setup: {setup}\n", done.stdout)
+                self.assertNotIn("the gate is broken", done.stdout)
+                self.assertNotIn(tip, done.stdout)
+                self.assertNotIn("judged", done.stderr)
+
+    def test_it_reads_on_to_the_first_pr_the_approvals_path_judges(self) -> None:
+        project, before = self.stub_canary()
+        project.change(".gitignore")
+        skipped = [{"number": 1000 + n, "draft": n % 2 == 0, "user": {"login": "dependabot[bot]" if n % 2 else "someone"}}
+                   for n in range(200)]
+        eligible = [{"number": n, "draft": False, "user": {"login": "someone"}} for n in (7, 8)]
+        for ahead in (0, 99, 100, 200):  # first on a page, last on one, first on the next, on the third
+            with self.subTest(ahead=ahead):
+                done = project.canary(before, GATE_FORGE_OPEN=json.dumps(skipped[:ahead] + eligible))
+                self.assertIn("judged PR 7\n", done.stderr, said(done))
+        for listed in (100, 200):  # full pages and nothing after them
+            done = project.canary(before, GATE_FORGE_OPEN=json.dumps(skipped[:listed]))
+            self.assertEqual((0, True), (done.returncode, "::warning::" in done.stdout), said(done))
 
     def test_it_skips_a_source_push_and_warns_with_no_pr_to_judge(self) -> None:
         project = Project(self)
@@ -348,10 +440,23 @@ class InstallTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_the_pack_install_has_one_body(self) -> None:
+        for name in ("templates/_base/_ci_install_packs.part", "templates/_loop/scripts/gate_judge.sh.jinja"):
+            text = (ROOT / name).read_text()
+            self.assertIn("pack_install(", text, name)
+            self.assertNotIn("apm install", text, name)
+        project = render(skills="installed")
+        workflow = (project / ".github/workflows/loop-ci.yml").read_text()
+        step = re.search(r"- name: Install the packs\n +run: \|\n((?: {10}.*\n)+)", workflow)[1]
+        judge = (project / JUDGE).read_text()
+        body = judge[judge.index("# apm writes no lock"):judge.index('pr="$1"')]
+        self.assertEqual("".join(line[10:] + "\n" for line in step.splitlines()),
+                         body.replace(" >&2 || exit 2\n", "\n").replace("exit 2; fi", "exit 1; fi"))
+
     def test_one_script_installs_and_judges_and_the_required_check_needs_the_rehearsal(self) -> None:
         import yaml
 
-        from tests.test_agent_layer_generation import mise_config
+        from tests.test_agent_layer_generation import evaluate, mise_config
 
         project = render(skills="installed")
         self.assertNotIn("apm install", (project / ".github/workflows/approvals.yml").read_text())
@@ -374,6 +479,23 @@ class WorkflowTest(unittest.TestCase):
             task = f"ci:gate-{name}"
             self.assertEqual(f"mise run {task}", jobs[name]["steps"][-1]["run"])
             self.assertIn(f"sh {CHECK} {mode} ", mise_config(project)["tasks"][task]["run"])
+        # each job's step, its bindings resolved as Actions resolves them, then run as the job runs it
+        github = {"token": "a-read-token", "event": {"pull_request": {"number": 5}, "before": ""}, "sha": "f" * 40}
+        pushed = Project(self)
+        (pushed.path / JUDGE).write_text('echo "judged PR $1" >&2; exit 1\n')
+        before = pushed.commit("a judge that only says it ran")
+        pushed.change(".gitignore")
+        github["event"]["before"] = before
+        for name, expected in (("rehearsal", {"PR": "${{ github.event.pull_request.number }}"}),
+                               ("canary", {"BEFORE": "${{ github.event.before }}"})):
+            step = jobs[name]["steps"][-1]
+            self.assertEqual({"GH_TOKEN": "${{ github.token }}", "MISE_TASK_RUN_AUTO_INSTALL": "false", **expected}, step["env"])
+            checkout = jobs[name]["steps"][0]["with"]
+            self.assertEqual({"fetch-depth": 0, "persist-credentials": False}, checkout, name)
+            env = {key: str(evaluate(value, github)) if value.startswith("${{") else value for key, value in step["env"].items()}
+            pushed.publish()
+            done = pushed.run(*shlex.split(step["run"]), **env)
+            self.assertIn("judged PR 5", done.stderr, f"{name}: {said(done)}")
         committed = render()
         self.assertNotIn("apm install", (committed / JUDGE).read_text())
 

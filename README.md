@@ -434,7 +434,8 @@ merge result as the default branch, installs and judges the PR there with
 `.agents/scripts/gate-judge.sh` (which `ci:approvals` calls too), and fails when the
 gate can't judge: drift, an unreadable policy, no gatekeeper, a crash. A missing
 proof or a wait is a decision, and passes. The `canary` job does the same to one
-open PR after the push, and a red run names the commit to revert. Both tokens only
+open PR after the push, and a red run names the commits of the push that changed
+that setup, the candidates to revert (a failed PR lookup says so instead). Both tokens only
 read, so neither writes a label, comment or status. One known false red: while the
 judged PR's issue carries an `approved:spec` or `approved:plan` label with no
 record yet, the gatekeeper tries to write that record and the refused write reads

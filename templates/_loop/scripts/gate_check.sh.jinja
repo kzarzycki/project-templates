@@ -13,10 +13,11 @@ default='{{ default_branch }}'
 cd "$(dirname "$0")/../.."
 
 # The gate's setup: the changes that can break the gate for every later PR.
-untouched() {
-  git diff --quiet "$1" HEAD -- .github/workflows .gatekeeper.yml ':(glob).agents/loop.*' .gitignore \
+on_setup() {
+  "$@" -- .github/workflows .gatekeeper.yml ':(glob).agents/loop.*' .gitignore \
     apm.yml apm.lock.yaml mise.toml .mise/conf.d .agents/scripts .claude/settings.json .claude/apm-hooks.json .codex/hooks.json
 }
+untouched() { on_setup git diff --quiet "$1" HEAD; }
 
 # A gh in front of the real one that changes nothing and notes a write the token refused, which the gate's error
 # alone can't tell from a refused read.
@@ -93,6 +94,9 @@ case "${1:-}" in
     plain push -q --no-verify "$work/origin.git" "HEAD:refs/heads/$default"
     plain -C "$work/origin.git" symbolic-ref HEAD "refs/heads/$default"
     plain clone -q "$work/origin.git" "$work/clone"
+    # The gate fetches origin again, with the caller's git config, which apm's installs need. git takes the longest
+    # matching url.*.insteadOf, so a rule for the whole URL keeps every other one off the mirror.
+    plain -C "$work/clone" config "url.$work/origin.git.insteadOf" "$work/origin.git"
     plain -C "$work/clone" fetch -q origin
     # judged on any other commit, a pass proves nothing
     merged() {
@@ -111,12 +115,28 @@ case "${1:-}" in
     before="$2"
     git cat-file -e "$before^{commit}" 2>/dev/null || before='HEAD^'
     if untouched "$before"; then echo "gate canary: skipped, the push leaves the gate's setup alone"; exit 0; fi
-    # the latest PR the Approvals path judges: not a draft, not dependabot's
-    pr="$(gh api "repos/{owner}/{repo}/pulls?state=open&base=$default&sort=updated&direction=desc&per_page=100" \
-      --jq '[.[] | select(.draft == false and .user.login != "dependabot[bot]")][0].number // empty')"
+    # The commits to name when red: those of the push that changed the setup, as they landed on the branch.
+    changed="$(on_setup git log --first-parent --format=%H "$before..HEAD" | tr '\n' ' ')"
+    changed="${changed% }"
+    [ -n "$changed" ] || changed="$(git rev-parse HEAD)"
+    # the latest PR the Approvals path judges: not a draft, not dependabot's; page by page until there is one
+    page=1
+    while :; do
+      found="$(gh api "repos/{owner}/{repo}/pulls?state=open&base=$default&sort=updated&direction=desc&per_page=100&page=$page" \
+        --jq '"\(length) \([.[] | select(.draft == false and .user.login != "dependabot[bot]")][0].number // "")"')" || {
+        echo "::error::gate canary: the lookup of an open PR failed, so the gate is untried, not shown broken: re-run this job. Changed the gate's setup: $changed"
+        exit 1
+      }
+      pr="${found#* }"
+      if [ -n "$pr" ] || [ "${found%% *}" -lt 100 ]; then break; fi
+      page=$((page + 1))
+    done
     [ -n "$pr" ] || { echo "::warning::gate canary: no open PR into $default to judge, so the gate stays untried"; exit 0; }
     judge "$pr" || {
-      revert="revert $(git rev-parse HEAD) (this push: $(git log --format=%h "$before..HEAD" | tr '\n' ' '))"
+      case "$changed" in
+        *" "*) revert="revert the one that broke it, each of which changed the gate's setup in this push: $changed" ;;
+        *) revert="revert $changed" ;;
+      esac
       if [ -f "$work/approval-record" ]; then
         echo "::error::gate canary: don't revert yet: wait for the Approvals run on PR #$pr and re-run this job; only if it stays red, $revert"
       else
