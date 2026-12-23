@@ -121,8 +121,8 @@ case "${1:-}" in
       *) before='HEAD^' ;; # all zeros: a new branch
     esac
     if [ -n "$rewritten" ]; then
-      advice="$default was rewritten, from $before to $(git rev-parse HEAD): restore what the push dropped"
-      about="$advice"
+      about="$default was rewritten, from $before to $(git rev-parse HEAD)"
+      advice="$about: restore what the push dropped" # only once the gate is shown broken
     else
       if untouched "$before"; then echo "gate canary: skipped, the push leaves the gate's setup alone"; exit 0; fi
       # The commits to name when red: those of the push that changed the setup, as they landed on the branch.

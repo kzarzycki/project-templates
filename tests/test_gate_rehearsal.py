@@ -364,7 +364,7 @@ class CanaryTest(unittest.TestCase):
         self.assertNotIn("skipped", done.stdout)
         self.assertNotIn("revert ", done.stdout)
         tip = project.git("rev-parse", "HEAD")
-        self.assertIn(f"main was rewritten, from {previous} to {tip}: restore what the push dropped\n", done.stdout)
+        self.assertIn(f"main was rewritten, from {previous} to {tip}", done.stdout)
         return done.stdout
 
     def test_a_rollback_past_a_repair_says_to_restore_it_not_to_revert_the_tip(self) -> None:
@@ -376,17 +376,22 @@ class CanaryTest(unittest.TestCase):
         (project.path / JUDGE).write_text(judge)
         repaired = project.commit("restore the judge")
         project.git("reset", "-q", "--hard", source)
-        self.assertIn("the gate is broken on main: main was rewritten", self.rewritten(project, repaired))
+        broken = self.rewritten(project, repaired)
+        self.assertIn("the gate is broken on main: main was rewritten", broken)
+        self.assertIn(": restore what the push dropped\n", broken)
 
     def test_a_rewrite_whose_previous_tip_is_gone_is_judged_not_skipped(self) -> None:
         project, _ = self.stub_canary()
         (project.path / JUDGE).unlink()
         project.commit("delete the judge")
         project.change("src/agent_layer_test/more.py")  # the tip alone leaves the setup as it was
-        self.assertIn("the gate is broken on main: main was rewritten", self.rewritten(project, "1" * 40))
+        broken = self.rewritten(project, "1" * 40)
+        self.assertIn("the gate is broken on main: main was rewritten", broken)
+        self.assertIn(": restore what the push dropped\n", broken)
         looked = self.rewritten(project, "1" * 40, GATE_FORGE_REFUSE="pulls")
         self.assertIn("the lookup of an open PR failed", looked)
         self.assertNotIn("the gate is broken", looked)
+        self.assertNotIn("restore", looked)  # nothing shows a restore would help
 
     def test_a_rewrite_that_leaves_the_gate_working_passes(self) -> None:
         project = Project(self)
