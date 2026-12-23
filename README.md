@@ -435,7 +435,9 @@ merge result as the default branch, installs and judges the PR there with
 gate can't judge: drift, an unreadable policy, no gatekeeper, a crash. A missing
 proof or a wait is a decision, and passes. The `canary` job does the same to one
 open PR after the push, and a red run names the commits of the push that changed
-that setup, the candidates to revert (a failed PR lookup says so instead). Both tokens only
+that setup, the candidates to revert (a failed PR lookup says so instead). A
+push that rewrote the branch is always judged, and a red run then names the two
+tips and says to restore what the push dropped, not what to revert. Both tokens only
 read, so neither writes a label, comment or status. One known false red: while the
 judged PR's issue carries an `approved:spec` or `approved:plan` label with no
 record yet, the gatekeeper tries to write that record and the refused write reads

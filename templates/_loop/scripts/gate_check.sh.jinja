@@ -5,7 +5,7 @@
 #                                   checkout). A throwaway clone gets it as its default branch and judges the PR there.
 #   gate-check.sh canary <before>   after it: the checkout is the pushed default branch; judges one open PR in place.
 #
-# Both skip a change that leaves the gate's setup alone. A decision passes (allowed, waiting, a proof missing, outside
+# Both skip a change that leaves the gate's setup alone; the canary judges every push that rewrote the branch. A decision passes (allowed, waiting, a proof missing, outside
 # the loop); no decision (drift, unreadable policy, no gatekeeper, a crash) fails with the gate's own words.
 # It posts nothing. This runs the PR's code, so the caller gives it a read-only GH_TOKEN.
 set -eu
@@ -113,18 +113,34 @@ case "${1:-}" in
     ;;
   canary)
     before="$2"
-    git cat-file -e "$before^{commit}" 2>/dev/null || before='HEAD^'
-    if untouched "$before"; then echo "gate canary: skipped, the push leaves the gate's setup alone"; exit 0; fi
-    # The commits to name when red: those of the push that changed the setup, as they landed on the branch.
-    changed="$(on_setup git log --first-parent --format=%H "$before..HEAD" | tr '\n' ' ')"
-    changed="${changed% }"
-    [ -n "$changed" ] || changed="$(git rev-parse HEAD)"
+    # A push's range says what it changed only when the previous tip is still behind HEAD. Where history was rewritten
+    # (that tip gone, or off the branch), what the push dropped is unknown: judge, and name no commit to revert.
+    rewritten=
+    case "$before" in
+      *[!0]*) git merge-base --is-ancestor "$before" HEAD 2>/dev/null || rewritten=1 ;;
+      *) before='HEAD^' ;; # all zeros: a new branch
+    esac
+    if [ -n "$rewritten" ]; then
+      advice="$default was rewritten, from $before to $(git rev-parse HEAD): restore what the push dropped"
+      about="$advice"
+    else
+      if untouched "$before"; then echo "gate canary: skipped, the push leaves the gate's setup alone"; exit 0; fi
+      # The commits to name when red: those of the push that changed the setup, as they landed on the branch.
+      changed="$(on_setup git log --first-parent --format=%H "$before..HEAD" | tr '\n' ' ')"
+      changed="${changed% }"
+      [ -n "$changed" ] || changed="$(git rev-parse HEAD)" # a new branch of one commit: there is no HEAD^
+      case "$changed" in
+        *" "*) advice="revert the one that broke it, each of which changed the gate's setup in this push: $changed" ;;
+        *) advice="revert $changed" ;;
+      esac
+      about="Changed the gate's setup: $changed"
+    fi
     # the latest PR the Approvals path judges: not a draft, not dependabot's; page by page until there is one
     page=1
     while :; do
       found="$(gh api "repos/{owner}/{repo}/pulls?state=open&base=$default&sort=updated&direction=desc&per_page=100&page=$page" \
         --jq '"\(length) \([.[] | select(.draft == false and .user.login != "dependabot[bot]")][0].number // "")"')" || {
-        echo "::error::gate canary: the lookup of an open PR failed, so the gate is untried, not shown broken: re-run this job. Changed the gate's setup: $changed"
+        echo "::error::gate canary: the lookup of an open PR failed, so the gate is untried, not shown broken: re-run this job. $about"
         exit 1
       }
       pr="${found#* }"
@@ -133,14 +149,10 @@ case "${1:-}" in
     done
     [ -n "$pr" ] || { echo "::warning::gate canary: no open PR into $default to judge, so the gate stays untried"; exit 0; }
     judge "$pr" || {
-      case "$changed" in
-        *" "*) revert="revert the one that broke it, each of which changed the gate's setup in this push: $changed" ;;
-        *) revert="revert $changed" ;;
-      esac
       if [ -f "$work/approval-record" ]; then
-        echo "::error::gate canary: don't revert yet: wait for the Approvals run on PR #$pr and re-run this job; only if it stays red, $revert"
+        echo "::error::gate canary: don't revert yet: wait for the Approvals run on PR #$pr and re-run this job; only if it stays red, $advice"
       else
-        echo "::error::gate canary: the gate is broken on $default: $revert"
+        echo "::error::gate canary: the gate is broken on $default: $advice"
       fi
       exit 1
     }

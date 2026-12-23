@@ -355,13 +355,56 @@ class CanaryTest(unittest.TestCase):
         self.assertIn(f"revert the one that broke it, each of which changed the gate's setup in this push: {second} {setup}\n",
                       done.stdout)
 
-    def test_a_force_push_that_takes_commits_away_names_the_tip(self) -> None:
-        project, base = self.stub_canary()
-        dropped = project.change(".gitignore")
-        project.git("reset", "-q", "--hard", base)
+    def rewritten(self, project: Project, previous: str, **env: str) -> str:
+        """The canary's output for a push that left the default branch at HEAD from `previous`, a red run's."""
         project.publish()
-        done = project.run("mise", "run", "--quiet", "ci:gate-canary", BEFORE=dropped, MISE_TASK_RUN_AUTO_INSTALL="false")
-        self.assertIn(f"the gate is broken on main: revert {base}\n", done.stdout, said(done))
+        done = project.run("mise", "run", "--quiet", "ci:gate-canary",
+                           **{"BEFORE": previous, "MISE_TASK_RUN_AUTO_INSTALL": "false", **env})
+        self.assertEqual(1, done.returncode, said(done))
+        self.assertNotIn("skipped", done.stdout)
+        self.assertNotIn("revert ", done.stdout)
+        tip = project.git("rev-parse", "HEAD")
+        self.assertIn(f"main was rewritten, from {previous} to {tip}: restore what the push dropped\n", done.stdout)
+        return done.stdout
+
+    def test_a_rollback_past_a_repair_says_to_restore_it_not_to_revert_the_tip(self) -> None:
+        project, _ = self.stub_canary()
+        judge = (project.path / JUDGE).read_text()
+        (project.path / JUDGE).unlink()
+        project.commit("delete the judge")
+        source = project.change("src/agent_layer_test/more.py")
+        (project.path / JUDGE).write_text(judge)
+        repaired = project.commit("restore the judge")
+        project.git("reset", "-q", "--hard", source)
+        self.assertIn("the gate is broken on main: main was rewritten", self.rewritten(project, repaired))
+
+    def test_a_rewrite_whose_previous_tip_is_gone_is_judged_not_skipped(self) -> None:
+        project, _ = self.stub_canary()
+        (project.path / JUDGE).unlink()
+        project.commit("delete the judge")
+        project.change("src/agent_layer_test/more.py")  # the tip alone leaves the setup as it was
+        self.assertIn("the gate is broken on main: main was rewritten", self.rewritten(project, "1" * 40))
+        looked = self.rewritten(project, "1" * 40, GATE_FORGE_REFUSE="pulls")
+        self.assertIn("the lookup of an open PR failed", looked)
+        self.assertNotIn("the gate is broken", looked)
+
+    def test_a_rewrite_that_leaves_the_gate_working_passes(self) -> None:
+        project = Project(self)
+        (project.path / JUDGE).write_text(
+            'printf \'%s\\n\' \'{"point": "merge", "pr": 5, "state": "allowed", "lines": [], "errors": []}\'\n')
+        project.commit("a judge that allows")
+        done = project.canary("1" * 40)
+        self.assertEqual(0, done.returncode, said(done))
+        self.assertIn("the gate reached a decision", done.stdout)
+
+    def test_a_new_branch_of_one_commit_names_it(self) -> None:
+        project = Project(self)
+        (project.path / JUDGE).write_text("exit 1\n")
+        project.git("add", "-A")
+        project.git("commit", "-q", "--amend", "--no-edit")
+        only = project.git("rev-parse", "HEAD")
+        done = project.canary("0" * 40)
+        self.assertIn(f"the gate is broken on main: revert {only}\n", done.stdout, said(done))
 
     def test_it_names_the_merge_that_brought_the_setup_change(self) -> None:
         project, before = self.stub_canary()
