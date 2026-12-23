@@ -27,6 +27,7 @@ LOOP_TEXT = re.compile(r"engineering[- ]loop|gatekeeper|approvals|\bloop:(?=\S)|
 LOOP_PATHS = (
     ".gatekeeper.yml", ".agents/loop.yml", ".agents/guards.yml", ".agents/loop.md", "docs/coding-standards.md", ".github/rulesets", ".github/workflows/approvals.yml", ".github/workflows/approvals_relay.yml",
     ".github/workflows/loop-ci.yml", ".github/workflows/issue-lint.yml", ".github/ISSUE_TEMPLATE/spec.yml", ".mise",
+    ".agents/scripts/gate-check.sh", ".agents/scripts/gate-judge.sh",
 )
 # Files every project has whose content the loop sets: its issue forms add a kind label and a component dropdown (#237),
 # and pre-commit checks .gatekeeper.yml and .agents/loop.yml on commit (lint:loop-config, #252).
@@ -236,6 +237,7 @@ class MigrationTest(unittest.TestCase):
 
     NEW = {".github/workflows/loop-ci.yml", ".mise/conf.d/loop.toml", ".github/rulesets/loop-merge-queue.json",
            ".github/workflows/issue-lint.yml", ".github/ISSUE_TEMPLATE/spec.yml",  # #237
+           ".agents/scripts/gate-check.sh", ".agents/scripts/gate-judge.sh",  # #387
            *TOOLCHAIN_LOOP_FILES}  # the project is a Python one
     MOVED = ".github/rulesets/main.json"  # the loop's ruleset before #172: copier removes it on update
     LAYOUT = {".gatekeeper.yml", ".agents/loop.yml", ".agents/guards.yml", ".agents/loop.md", "docs/coding-standards.md"}  # docs/agents/'s (#252)

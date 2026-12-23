@@ -1,0 +1,11 @@
+{#- The pack install CI's steps and gate-judge.sh run. `route` follows each apm command; `code` is the exit for a missing lock. #}
+{%- macro pack_install(route, code) -%}
+# apm writes no lock for a manifest that installs nothing, and --frozen refuses without one: a missing lock is
+# an error only when a plain install then writes one (a pack is required but unpinned).
+if [ -f apm.lock.yaml ]; then
+  mise exec github:microsoft/apm -- apm install --frozen{{ route }}
+else
+  mise exec github:microsoft/apm -- apm install{{ route }}
+  if [ -f apm.lock.yaml ]; then echo "error: apm.lock.yaml is missing: run 'mise run agent:sync' and commit it" >&2; exit {{ code }}; fi
+fi
+{%- endmacro %}

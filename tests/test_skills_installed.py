@@ -142,7 +142,8 @@ class SkillsInstalledTest(unittest.TestCase):
 
     def test_every_job_that_runs_a_pack_script_installs_the_packs_first(self) -> None:
         workflows = render(skills="installed") / ".github/workflows"
-        pack_jobs = {"approvals.yml": {"approvals"}, "issue-lint.yml": {"issue-lint"}, "loop-ci.yml": {"narrowed", "affected", "nightly", "nightly-red"},
+        # approvals.yml installs through gate-judge.sh (tests/test_gate_rehearsal.py)
+        pack_jobs = {"issue-lint.yml": {"issue-lint"}, "loop-ci.yml": {"narrowed", "affected", "nightly", "nightly-red"},
                      "loop-checks.yml": {"plan", "part", "lint"}}
         for name, jobs in pack_jobs.items():
             text = (workflows / name).read_text()

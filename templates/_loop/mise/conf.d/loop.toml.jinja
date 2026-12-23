@@ -69,12 +69,13 @@ description = "Checks the loop's proofs on GitHub: approved spec, verdict, Evide
 usage = '''
 arg "<point>" help="build or merge"
 arg "[pr]" help="the PR number; default: this branch's PR"
+flag "--json" help="one JSON document in place of the lines (the gate rehearsal reads it)"
 '''
 # Add the project's own checks as more lines; the task stops at the first that fails.
 # ponytail: the path is the codex target's copy; without codex, point it at .claude/skills.
 run = [
   'test -f .agents/skills/gatekeeper/scripts/gatekeeper.py || { echo "loop:approvals: the gatekeeper skill is not installed; run mise run agent:sync" >&2; exit 1; }',
-  'uv run .agents/skills/gatekeeper/scripts/gatekeeper.py check "${usage_point}" ${usage_pr:-}',
+  'uv run .agents/skills/gatekeeper/scripts/gatekeeper.py check "${usage_point}" ${usage_pr:-} $([ "${usage_json:-false}" = true ] && echo --json)',
 ]
 
 [tasks."loop:land"]
@@ -124,7 +125,7 @@ if [ "$ACTION" = synchronize ]; then
   esac
 fi
 code=0
-out="$(mise run --quiet --skip-tools loop:approvals merge "$PR")" || code=$?
+out="$(sh .agents/scripts/gate-judge.sh "$PR")" || code=$?
 printf '%s\n' "$out"
 first="$(printf '%s\n' "$out" | sed -n 1p)"
 case "$code" in
@@ -138,7 +139,15 @@ esac
 # each with the agent's own token, so the default branch's push workflows run on every merge.
 '''
 
-[tasks."setup:github"]
+{% if include_ci %}[tasks."ci:gate-rehearsal"]
+description = "CI's gate rehearsal: judges the PR (PR) as if it had merged, when it changes the gate's setup."
+run = 'sh .agents/scripts/gate-check.sh rehearse "$PR"'
+
+[tasks."ci:gate-canary"]
+description = "CI's gate canary: after a push (from BEFORE) that changes the gate's setup, judges one open PR."
+run = 'sh .agents/scripts/gate-check.sh canary "$BEFORE"'
+
+{% endif %}[tasks."setup:github"]
 description = "Writes GitHub settings (the ruleset and head branch deletion; on a plan without rulesets, squash-only merges and head branch deletion), then syncs the labels with the pack's labels.py and the issue forms' dropdowns with its issue_forms.py, from the repo's files; runs no checks. --dry-run prints the checks the ruleset would require, the label plan and the forms' drift, and writes nothing; --revert deletes the ruleset."
 usage = '''
 flag "--revert" help="Delete the loop-merge-queue ruleset; the repository settings are restored with the command apply printed"

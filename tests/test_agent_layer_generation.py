@@ -1496,13 +1496,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
         workflow = (project / ".github/workflows/loop-checks.yml").read_text()
         self.assertEqual(["plan", "part", "lint", "check"], list(yaml.safe_load(workflow)["jobs"]))
         loop_jobs = yaml.safe_load((project / ".github/workflows/loop-ci.yml").read_text())["jobs"]
-        self.assertEqual(["narrowed", "affected", "testmon-data", "nightly", "nightly-red", "loop-check"], list(loop_jobs))
+        self.assertEqual(["narrowed", "affected", "testmon-data", "nightly", "nightly-red", "rehearsal", "canary", "loop-check"], list(loop_jobs))
         self.assertNotIn("pytest", workflow)
         approvals_run = tasks["loop:approvals"]["run"]
         self.assertEqual("gate", tasks["loop:approvals"]["alias"])
         self.assertIn("mise run agent:sync", approvals_run[0])
         self.assertEqual(
-            'uv run .agents/skills/gatekeeper/scripts/gatekeeper.py check "${usage_point}" ${usage_pr:-}',
+            'uv run .agents/skills/gatekeeper/scripts/gatekeeper.py check "${usage_point}" ${usage_pr:-} $([ "${usage_json:-false}" = true ] && echo --json)',
             approvals_run[-1],
         )
         self.assertEqual(
