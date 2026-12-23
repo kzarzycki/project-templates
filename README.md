@@ -94,6 +94,10 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
   part.
 - `setup:dev` (alias `bootstrap`) installs the dependencies and the git hooks.
 
+A task's `run` is one command or a few lines. A longer program is a script in `scripts/` (`Scripts/` in an Apple
+project), which `copier update` keeps current: `agent-sync` (`agent:sync`), `agent_intake.py` (`agent:intake`),
+`pack_lock.py` (`lint:pack-lock`) and `ci_parts.py` (`ci:parts`).
+
 `.pre-commit-config.yaml` holds only `repo: local` hooks with
 `language: system`; each hook's entry is `mise run lint:<tool> --`, so pre-commit
 only stashes unstaged changes and passes the staged files.
@@ -265,9 +269,9 @@ hundreds of vendored files.
   `mise run setup:dev` after `copier update`.
 - Codex cloud has no SessionStart hook: add `apm install --frozen` to the
   environment's setup script in the Codex UI.
-- `loop-ci.yml`, `loop-checks.yml`, `approvals.yml` and `issue-lint.yml` install
-  the packs before each job that runs a pack script. The pack repo is public,
-  so no token is needed.
+- `loop-ci.yml`, `loop-checks.yml` and `issue-lint.yml` install the packs before
+  each job that runs a pack script; `approvals.yml` installs them through
+  `.agents/scripts/gate-judge.sh`. The pack repo is public, so no token is needed.
 - `apm.yml` and `apm.lock.yaml` stay out of `risk.levels` rows' `when.paths`, as in every project:
   a pin change runs through the `pack-bump` lane. That lane's rules, not this
   list, decide how a bump is reviewed.
@@ -422,6 +426,28 @@ success on a merge-queue commit, since a PR is queued only once its status was
 green. GitHub's free plan has no protection for private repos, so there the
 status is only a mark (pending while it waits, red on a missing proof), not a
 block: it catches a forgotten step, not a deliberate one.
+
+The Approvals workflow runs the default branch's code, so a change to how the gate
+is installed or configured is first tried on the next PR. Two jobs of `loop-ci.yml`
+(with `include_ci`) try it earlier; both run `.agents/scripts/gate-check.sh`, and
+both act only on a change to `.github/workflows/`, `.gatekeeper.yml`,
+`.agents/loop.*`, `.gitignore`, `apm.yml`, `apm.lock.yaml`, `mise.toml`,
+`.mise/conf.d/`, `.agents/scripts/`, `.claude/settings.json`, `.claude/apm-hooks.json` or
+`.codex/hooks.json`. The `rehearsal` job, part of `loop-check`, clones the PR's
+merge result as the default branch, installs and judges the PR there with
+`.agents/scripts/gate-judge.sh` (which `ci:approvals` calls too), and fails when the
+gate can't judge: drift, an unreadable policy, no gatekeeper, a crash. A missing
+proof or a wait is a decision, and passes. The `canary` job does the same to one
+open PR after the push, and a red run names the commits of the push that changed
+that setup, the candidates to revert (a failed PR lookup says so instead). A
+push that rewrote the branch is always judged, and a red run then names the two
+tips and says to restore what the push dropped, not what to revert. Both tokens only
+read, so neither writes a label, comment or status. One known false red: while the
+judged PR's issue carries an `approved:spec` or `approved:plan` label with no
+record yet, the gatekeeper tries to write that record and the refused write reads
+as "could not judge". The red run says so: wait for the Approvals run, which
+records it, then re-run the job (kzarzycki/agent-skills#5114). A canary red for
+this reason says to revert only if it stays red after that.
 
 The template ships no `CODEOWNERS`. GitHub asks code owners to review every
 PR that opens or leaves draft, and the loop can land dozens a day with no other
@@ -893,6 +919,10 @@ becomes `workflow.max_passes` in `.agents/loop.yml`, and `loop.ignore_branches` 
 naming its replacement: convert them with `MIGRATING.md` before the pack moves to the floor. The `docs/agents/`
 conversion above still writes the keys of the release before this one (a follow-up moves it), so a project converting
 from `docs/agents/` converts those keys the same way.
+
+An update past `v0.31.0-dev.4` moves the programs of `agent:sync`, `agent:intake`, `lint:pack-lock` and `ci:parts` out
+of `mise.toml` into `scripts/` (`agent-sync`, `agent_intake.py`, `pack_lock.py`, `ci_parts.py`). The tasks keep their
+names, flags and output. A project that edited one of those `run` strings gets a conflict there: move the edit to the script.
 
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run

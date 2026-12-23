@@ -373,7 +373,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
     def test_agent_task_extension_seams_are_local_and_apm_selects_targets(self) -> None:
         apm = (ROOT / "templates/_base/_apm_yml.part").read_text()
         example_apm = (ROOT / "examples/agent-layer-mvp/apm.yml").read_text()
-        tasks = (ROOT / "templates/_base/_mise_agent_tasks.part").read_text()
+        tasks = "".join((ROOT / "templates/_base" / name).read_text() for name in ("_mise_agent_tasks.part", "_agent_sync.sh"))
         mapping_comment = (
             "# Add each coding agent's APM mapping here. Claude Code and Codex are the\n"
             "# currently implemented and acceptance-tested integrations."
@@ -484,7 +484,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, rendered)
         for remediation in (
-            "error: apm 0.33.0 is required; run 'mise install'",
+            'APM_PINNED = "0.33.0"',  # the version agent-sync and agent_intake.py name when apm is missing
             "error: fnox 1.30.0 is required; run 'mise install'",
             "error: python3 is required; run 'mise install'",
             "error: claude is required; install Claude Code and add 'claude' to PATH",
@@ -1271,8 +1271,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 tasks = mise_config(project)["tasks"]
                 self.assertNotIn("check:agents", tasks)
                 self.assertIn("agent:intake", tasks)
-                self.assertNotIn("apm compile", tasks["agent:sync"]["run"])
-                self.assertIn("apm prune", tasks["agent:sync"]["run"])
+                sync = (project / tasks["agent:sync"]["run"]).read_text()
+                self.assertNotIn("apm compile", sync)
+                self.assertIn("apm prune", sync)
                 self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
                 self.assertIn(".agent-intake/", (project / ".gitignore").read_text().splitlines())
                 managed = re.compile(mise_config(project)["env"]["APM_MANAGED"])
@@ -1495,13 +1496,13 @@ class AgentLayerGenerationTest(unittest.TestCase):
         workflow = (project / ".github/workflows/loop-checks.yml").read_text()
         self.assertEqual(["plan", "part", "lint", "check"], list(yaml.safe_load(workflow)["jobs"]))
         loop_jobs = yaml.safe_load((project / ".github/workflows/loop-ci.yml").read_text())["jobs"]
-        self.assertEqual(["narrowed", "affected", "testmon-data", "nightly", "nightly-red", "loop-check"], list(loop_jobs))
+        self.assertEqual(["narrowed", "affected", "testmon-data", "nightly", "nightly-red", "rehearsal", "canary", "loop-check"], list(loop_jobs))
         self.assertNotIn("pytest", workflow)
         approvals_run = tasks["loop:approvals"]["run"]
         self.assertEqual("gate", tasks["loop:approvals"]["alias"])
         self.assertIn("mise run agent:sync", approvals_run[0])
         self.assertEqual(
-            'uv run .agents/skills/gatekeeper/scripts/gatekeeper.py check "${usage_point}" ${usage_pr:-}',
+            'uv run .agents/skills/gatekeeper/scripts/gatekeeper.py check "${usage_point}" ${usage_pr:-} $([ "${usage_json:-false}" = true ] && echo --json)',
             approvals_run[-1],
         )
         self.assertEqual(
@@ -1895,6 +1896,30 @@ class AgentLayerGenerationTest(unittest.TestCase):
                         self.assertFalse(evaluate(condition, completed("CI", "pull_request", "success", other)))
                         fork = {"event_name": "workflow_run", "event": {"workflow_run": {"name": "CI", "event": "pull_request", "conclusion": "success", "pull_requests": []}}}
                         self.assertFalse(evaluate(condition, fork))  # no PR in the payload: ci:approvals had nothing to post anyway
+
+    def test_approvals_pull_request_target_runs_only_for_a_pr_into_the_default_branch(self) -> None:
+        # #196: a label, body or push event on a release PR (dev to main) posts no loop:approvals on it.
+        pr = lambda base: {"event_name": "pull_request_target", "actor": "owner",
+                           "event": {"pull_request": {"number": 17, "draft": False, "base": {"ref": base}}}}
+        queued = {"event_name": "workflow_run", "event": {"workflow_run": {
+            "name": "Approvals relay", "event": "merge_group", "conclusion": "success", "head_sha": "q1"}}}
+        for include_ci in (True, False):
+            for branch, other in (("main", "dev"), ("dev", "main")):
+                for merge_queue in (False, True) if include_ci else (False,):
+                    with self.subTest(include_ci=include_ci, default_branch=branch, merge_queue=merge_queue):
+                        project = render(include_ci=include_ci, default_branch=branch, merge_queue=merge_queue)
+                        approvals = yaml.safe_load((project / ".github/workflows/approvals.yml").read_text())
+                        on = approvals[True]  # PyYAML reads `on` as True
+                        condition = approvals["jobs"]["approvals"]["if"]
+                        # GitHub applies the trigger's branch filter to the PR's base before the job's condition.
+                        reaches = lambda github: (github["event_name"] != "pull_request_target"
+                                                  or github["event"]["pull_request"]["base"]["ref"] in on["pull_request_target"]["branches"]
+                                                  ) and bool(evaluate(condition, github))
+                        self.assertEqual([branch], on["pull_request_target"]["branches"])
+                        self.assertTrue(reaches(pr(branch)))
+                        self.assertFalse(reaches(pr(other)))
+                        if merge_queue:
+                            self.assertTrue(reaches(queued))
 
     def test_merge_queue_true_alone_renders_the_queue_rule_and_merge_group_triggers(self) -> None:
         # The default has no queue; answering true renders the queue rule and its triggers.

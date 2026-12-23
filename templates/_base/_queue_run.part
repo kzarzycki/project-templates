@@ -1,5 +1,0 @@
-# Sets queued to the URL of a passing merge_group run of this workflow on this commit, else to "". Fails open: any answer
-# but a found run, a failed lookup included, leaves it empty, since a wrong skip leaves the default branch untested.
-workflow="${GITHUB_WORKFLOW_REF%%@*}"; workflow="${workflow##*/}"
-queued="$(gh api "repos/${GITHUB_REPOSITORY:-}/actions/workflows/$workflow/runs?event=merge_group&status=success&head_sha=${GITHUB_SHA:-}" --jq '.workflow_runs[0].html_url // empty' 2>/dev/null)" || queued=""
-case "$queued" in *[[:space:]]*) queued="" ;; https://*) ;; *) queued="" ;; esac

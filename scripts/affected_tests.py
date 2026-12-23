@@ -44,7 +44,7 @@ EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_sl
 # Besides EVERY_TYPE, the modules that render one type: by its name, or as render()'s and template_repo()'s default.
 BY_TYPE = {
     "software/python": _tests("adopt_merge", "agent_mise_tasks", "cloud_environment_merge", "cloud_precommit_guards", "compiled_update",
-                              "existing_files", "loop_defaults", "pack_declared_lines", "python_selector", "seeds", "skills_installed", "worktree_agent_sync", "yaml_layout_e2e", "yaml_layout_migration"),
+                              "existing_files", "gate_rehearsal", "loop_defaults", "pack_declared_lines", "python_selector", "seeds", "skills_installed", "worktree_agent_sync", "yaml_layout_e2e", "yaml_layout_migration"),
     "software/node": _tests("agent_mise_tasks", "loop_defaults", "seeds"),
     "software/java": (),
     "data/dbt": _tests("seeds"),
@@ -139,6 +139,17 @@ SLOW: dict[str, float] = {
     "tests.test_copier_update_workflow.CopierUpdateWorkflowTest.test_every_leaf_renders_valid_copier_update_workflow": 7.0,
     "tests.test_copier_update_workflow.CopierUpdateWorkflowTest.test_workflow_does_not_clobber_human_resolution_on_rolling_branch": 3.2,
     "tests.test_existing_files.ExistingFilesTest.test_seeds_stay_the_repos_and_merge_files_keep_its_lines_after_adopt_and_update": 3.2,
+    # #387, measured in a cloud session with --durations 0
+    "tests.test_gate_rehearsal.CanaryTest.test_a_refused_approval_record_asks_for_a_re_run_before_any_revert": 26.0,
+    "tests.test_gate_rehearsal.CanaryTest.test_it_judges_an_open_pr_and_names_the_commit_to_revert": 24.1,
+    "tests.test_gate_rehearsal.IncidentTest.test_the_current_release_passes_on_a_missing_proof_and_writes_nothing": 23.7,
+    "tests.test_gate_rehearsal.IncidentTest.test_the_old_release_fails_with_the_gates_refusal": 19.7,
+    "tests.test_gate_rehearsal.RehearsalTest.test_a_refused_approval_record_is_named_with_the_way_out_and_a_refused_read_is_not": 30.0,
+    "tests.test_gate_rehearsal.RehearsalTest.test_an_unreadable_policy_fails_with_the_refusal": 23.4,
+    "tests.test_gate_rehearsal.RehearsalTest.test_each_path_of_the_gates_setup_is_rehearsed": 3.3,
+    "tests.test_gate_rehearsal.RehearsalTest.test_only_a_refused_write_behind_the_gates_error_gets_the_reason": 5.0,
+    "tests.test_gate_rehearsal.RehearsalTest.test_only_a_decision_passes": 2.6,
+    "tests.test_gate_rehearsal.RehearsalTest.test_removing_the_install_from_the_approvals_path_fails": 12.5,
     "tests.test_gate_slot.GateSlotGenerationTest.test_every_template_runs_check_unit_through_an_executable_gate_slot": 5.8,
     "tests.test_gate_slot.GateSlotTest.test_a_gate_that_waited_sizes_itself_to_the_load_when_it_starts": 2.1,
     "tests.test_gate_slot.GateSlotTest.test_a_slot_of_another_directory_does_not_count": 2.1,

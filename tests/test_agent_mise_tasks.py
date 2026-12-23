@@ -571,6 +571,35 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertNotIn("no unresolved patch", result.stdout)
                 self.assertEqual([], self.commands())
 
+    def test_python_tasks_ignore_a_project_script_named_like_a_standard_module(self) -> None:
+        self.use_project_without_fnox()
+        for name in ("json.py", "re.py"):
+            (self.project / "scripts" / name).write_text('if __name__ == "__main__":\n    pass\n')
+
+        for task in ("agent:intake", "lint:pack-lock"):
+            with self.subTest(task=task):
+                result = self.run_task(task)
+
+                self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_intake_without_python_explains_how_to_install_it(self) -> None:
+        self.use_project_without_fnox()
+        (self.bin / "sh").symlink_to("/bin/sh")
+        self.env["PATH"] = str(self.bin)
+
+        result = self.run_task("agent:intake")
+
+        self.assertEqual(127, result.returncode, result.stderr)
+        self.assertIn("error: python3 is required; run 'mise install'", result.stderr)
+
+    def test_intake_check_wins_over_refresh(self) -> None:
+        self.use_project_without_fnox()
+
+        result = self.run_task("agent:intake", "--refresh", "--check")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("apm update --yes", self.commands())
+
     def test_intake_refuses_a_lock_hash_line_it_cannot_read(self) -> None:
         self.use_project_without_fnox()
         self.drift(".claude/skills/wayfinder/SKILL.md")
