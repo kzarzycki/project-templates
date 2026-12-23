@@ -355,6 +355,14 @@ class CanaryTest(unittest.TestCase):
         self.assertIn(f"revert the one that broke it, each of which changed the gate's setup in this push: {second} {setup}\n",
                       done.stdout)
 
+    def test_a_force_push_that_takes_commits_away_names_the_tip(self) -> None:
+        project, base = self.stub_canary()
+        dropped = project.change(".gitignore")
+        project.git("reset", "-q", "--hard", base)
+        project.publish()
+        done = project.run("mise", "run", "--quiet", "ci:gate-canary", BEFORE=dropped, MISE_TASK_RUN_AUTO_INSTALL="false")
+        self.assertIn(f"the gate is broken on main: revert {base}\n", done.stdout, said(done))
+
     def test_it_names_the_merge_that_brought_the_setup_change(self) -> None:
         project, before = self.stub_canary()
         project.git("checkout", "-q", "-b", "topic")
@@ -392,6 +400,8 @@ class CanaryTest(unittest.TestCase):
             with self.subTest(ahead=ahead):
                 done = project.canary(before, GATE_FORGE_OPEN=json.dumps(skipped[:ahead] + eligible))
                 self.assertIn("judged PR 7\n", done.stderr, said(done))
+        done = project.canary(before, GATE_FORGE_OPEN=json.dumps(eligible[:1] + skipped[:150]))  # none further on
+        self.assertIn("judged PR 7\n", done.stderr, said(done))
         for listed in (100, 200):  # full pages and nothing after them
             done = project.canary(before, GATE_FORGE_OPEN=json.dumps(skipped[:listed]))
             self.assertEqual((0, True), (done.returncode, "::warning::" in done.stdout), said(done))
