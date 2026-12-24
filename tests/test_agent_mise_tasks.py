@@ -900,8 +900,13 @@ class AgentMiseTasksTest(unittest.TestCase):
         base = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.project, check=True, capture_output=True, text=True
         ).stdout.strip()
+        # the old tip of a rewritten branch: a commit here that shares no history with HEAD
+        rewritten = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+             "commit-tree", "HEAD^{tree}", "-m", "old"], cwd=self.project, check=True, capture_output=True, text=True
+        ).stdout.strip()
 
-        for ref, compared in ((base, base), ("0" * 40, None), ("main", None)):
+        for ref, compared in ((base, base), ("0" * 40, None), ("main", None), (rewritten, None)):
             with self.subTest(ref=ref):
                 self.log.unlink(missing_ok=True)
                 self.env["BASE_REF"] = ref

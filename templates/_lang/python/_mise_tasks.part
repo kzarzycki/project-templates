@@ -29,7 +29,8 @@ run = 'PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} $(uv run python scripts/testmon_data.
 description = "Runs test:unit in a host gate slot (gate-slot) with coverage, then fails on any changed line not covered (diff-cover; a file whose code is unchanged is left out)."
 run = '''
 scripts/gate-slot mise run --skip-tools test:unit -- --cov --cov-report=xml
-{% include "templates/_base/_diff_base.part" %}if git rev-parse -q --verify "$base^{commit}" >/dev/null; then uv run python scripts/diff_coverage.py "$base"; fi
+{% include "templates/_base/_diff_base.part" %}# A rewritten branch's old tip shares no history with HEAD: there is no diff to cover.
+if git merge-base "$base" HEAD >/dev/null 2>&1; then uv run python scripts/diff_coverage.py "$base"; fi
 '''
 
 [tasks."setup:dev"]

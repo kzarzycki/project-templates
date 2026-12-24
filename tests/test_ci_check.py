@@ -6,11 +6,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import ci_check  # noqa: E402
+import ci_check
 
 WANT = {("CI", "push"), ("CI", "pull_request")}
 
@@ -50,7 +51,7 @@ class VerdictTest(unittest.TestCase):
 
 
 class WaitTest(unittest.TestCase):
-    both = [workflow_run(1, event="push"), workflow_run(2)]
+    both: ClassVar = [workflow_run(1, event="push"), workflow_run(2)]
 
     def test_waits_for_a_run_that_another_one_starts(self):
         later = workflow_run(3, name="Approvals", event="workflow_run", conclusion="failure")
@@ -105,6 +106,24 @@ class PrClosedTest(unittest.TestCase):
         self.assertEqual(0, self.check({"return_value": [workflow_run(1)]}))
         self.assertEqual(1, self.check({"return_value": [workflow_run(1, conclusion="failure")]}))
         self.assertEqual(2, self.check({"side_effect": ci_check.Stop("the runs did not finish")}))
+
+
+class OptOutTest(unittest.TestCase):
+    def opted_out(self, text: str) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = Path(tmp) / ".gatekeeper.yml"
+            policy.write_text(text)
+            ci_check.opt_out(policy)
+            return policy.read_text()
+
+    def test_the_checks_pr_needs_no_loop_trail(self):
+        branch = "branches:\n  x:\n    land: {require_trail: false}\n"
+        self.assertEqual(branch + "land:\n  require_trail: false\n  # kept\n",
+                         self.opted_out(branch + "land:\n  # kept\n"))
+
+    def test_a_policy_it_cannot_opt_out_is_not_judged(self):
+        with self.assertRaisesRegex(ci_check.Stop, "no `land:` block"):
+            self.opted_out("select:\n")
 
 
 class ExpectedTest(unittest.TestCase):

@@ -94,6 +94,15 @@ def git(project: Path, *args: str) -> str:
     return run("git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args, cwd=project, env=AUTHOR)
 
 
+def opt_out(policy: Path) -> None:
+    """Let the check's PR, with no issue or review, pass Approvals: with `require_trail: false` the gate still runs, and
+    posts success for a PR outside the loop instead of refusing it and failing the run."""
+    text, found = re.subn(r"(?m)^land:\n", "land:\n  require_trail: false\n", policy.read_text())
+    if found != 1:
+        raise Stop(f"the render's {policy.name} has no `land:` block to opt the check's PR out in")
+    policy.write_text(text)
+
+
 def render(project: Path, repo: str, broken: bool) -> None:
     """Render ROOT into project as one commit on `main`."""
     data = [arg for key, value in {**ANSWERS, "github_repository": repo}.items() for arg in ("--data", f"{key}={value}")]
@@ -102,6 +111,7 @@ def render(project: Path, repo: str, broken: bool) -> None:
     for name in (".git", "uv.lock", "apm.lock.yaml", ".github/workflows/ci.yml", ".github/workflows/loop-ci.yml"):
         if not (project / name).exists():
             raise Stop(f"the render is incomplete: {name} is missing (a post-generation step failed)")
+    opt_out(project / ".gatekeeper.yml")
     answers = project / ".copier-answers.yml"
     answers.write_text(re.sub(r"(?m)^_src_path:.*$", f"_src_path: {SOURCE}", answers.read_text()))
     if broken:

@@ -16,7 +16,8 @@ run = "./gradlew test"
 description = "Runs test:unit in a host gate slot (gate-slot) with coverage (JaCoCo), then fails on any changed line not covered (diff-cover)."
 run = '''
 scripts/gate-slot mise run --skip-tools test:unit
-{% include "templates/_base/_diff_base.part" %}if git rev-parse -q --verify "$base^{commit}" >/dev/null; then
+{% include "templates/_base/_diff_base.part" %}# A rewritten branch's old tip shares no history with HEAD: there is no diff to cover.
+if git merge-base "$base" HEAD >/dev/null 2>&1; then
   report=build/reports/jacoco/test/jacocoTestReport.xml
   [ -f "$report" ] || report=target/site/jacoco/jacoco.xml
   diff-cover "$report" --compare-branch="$base" --fail-under=100

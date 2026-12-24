@@ -517,7 +517,10 @@ class RenderedProjectTest(unittest.TestCase):
     def test_without_a_base_git_can_resolve_every_test_runs(self) -> None:
         change(self.project, "docs/notes.md")
         everything = {"tests/test_smoke.py", "tests/my unit/test_unit.py", "tests/test_tripwire.py"}
-        for env in ({}, {"GATE_BASE": "0" * 40}):  # no GATE_BASE and no origin/main yet; a base that is no commit
+        # the old tip of a rewritten branch: a commit that shares no history with HEAD
+        rewritten = git(self.project, "commit-tree", "HEAD^{tree}", "-m", "old")
+        # no GATE_BASE and no origin/main yet; a base that is no commit; a base with no merge base
+        for env in ({}, {"GATE_BASE": "0" * 40}, {"GATE_BASE": rewritten}):
             with self.subTest(**env):
                 done = self.affected(**env)
                 self.assertEqual(0, done.returncode, done.stdout + done.stderr)
