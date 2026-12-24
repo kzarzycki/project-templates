@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -10,7 +11,9 @@ import yaml
 
 from tests.test_agent_layer_generation import mise_config, render
 
-HOOK_TYPES = "-t pre-commit -t commit-msg -t pre-push"
+CLONE_HOOK_TYPES = "-t pre-commit -t commit-msg -t pre-push"  # what every clone gets: nothing a clone itself runs
+HOOK_TYPES = f"{CLONE_HOOK_TYPES} -t post-checkout"
+TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 
 class CloudPrecommitGuardsTest(unittest.TestCase):
@@ -22,13 +25,46 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
                 self.assertFalse((project / ".claude" / "claude-cloud-setup.sh").exists())
                 script = (project / ".agents" / "scripts" / "cloud-setup.sh").read_text()
                 self.assertIn('git config --global init.templateDir "$HOME/.git-template"', script)
-                self.assertIn(f'mise exec -- pre-commit init-templatedir "$HOME/.git-template" {HOOK_TYPES}', script)
-                self.assertIn(f"mise exec -- pre-commit install {HOOK_TYPES}", script)
+                self.assertIn(f'mise exec -- pre-commit init-templatedir "$HOME/.git-template" {CLONE_HOOK_TYPES}\n', script)
+                self.assertIn(f"mise exec -- pre-commit install {CLONE_HOOK_TYPES}\n", script)
+                self.assertIn("mise exec -- pre-commit install --allow-missing-config -t post-checkout\n", script)
                 self.assertLess(script.index("mise install"), script.index("init.templateDir"))
 
     def test_setup_dev_installs_all_hook_types(self) -> None:
         task = mise_config(render())["tasks"]["setup:dev"]
         self.assertIn(f"pre-commit install --allow-missing-config --install-hooks {HOOK_TYPES}", task["run"])
+
+    def test_every_project_type_installs_post_checkout(self) -> None:
+        configs = list(TEMPLATES.glob("*/*/.pre-commit-config.yaml.jinja"))
+        self.assertGreater(len(configs), 8)
+        for config in configs:
+            with self.subTest(config):
+                self.assertIn("{% if include_mise %}, post-checkout{% endif %}]", next(l for l in config.read_text().splitlines() if "default_install_hook_types" in l))
+        tasks = [*TEMPLATES.glob("_lang/*/_mise_tasks.part"), *TEMPLATES.glob("*/*/mise.toml.jinja")]
+        installs = [line for path in tasks for line in path.read_text().splitlines() if "pre-commit install -" in line]
+        self.assertGreater(len(installs), 7)
+        for line in installs:
+            self.assertIn(HOOK_TYPES, line)
+
+    def test_documented_installs_pass_a_checkout_and_refuse_a_commit_without_the_config(self) -> None:
+        # without mise, where the README shows pre-commit directly; ai/skills shows it either way
+        for project_type, answers in (("software/python", {"include_mise": False}), ("ai/skills", {}), ("authoring/content", {"include_mise": False})):
+            with self.subTest(project_type):
+                project = render(project_type, **answers)
+                installs = [line for line in (project / "README.md").read_text().splitlines() if line.startswith("pre-commit install")]
+                self.assertTrue(installs)
+                env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT_"))}
+                env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e")
+
+                def run(command: str) -> int:
+                    return subprocess.run(command, shell=True, cwd=project, env=env, capture_output=True).returncode
+
+                self.assertEqual(0, run("git init -q && git commit -q --allow-empty -m init"))
+                for line in installs:
+                    self.assertEqual(0, run(line), line)
+                (project / ".pre-commit-config.yaml").unlink()
+                self.assertEqual(0, run("git checkout -q -b other"))
+                self.assertNotEqual(0, run("git commit -q --allow-empty -m x"))
 
     def _hooks(self, **answers: object) -> dict[str, dict]:
         config = yaml.safe_load((render(**answers) / ".pre-commit-config.yaml").read_text())
