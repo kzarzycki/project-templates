@@ -122,7 +122,8 @@ run = '{{ scripts_dir }}/files-or-repo --only "^\.github/workflows/[^/]+\.ya?ml$
 
 [tasks."lint:zizmor"]
 description = "Checks the workflows for security mistakes."
-run = '{{ scripts_dir }}/files-or-repo --only "^\.github/(workflows/[^/]+|dependabot)\.ya?ml$" zizmor --'
+# A Claude cloud session's GitHub token is a stand-in that github.com refuses (401): without it zizmor runs offline.
+run = 'if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then unset GH_TOKEN GITHUB_TOKEN; fi; {{ scripts_dir }}/files-or-repo --only "^\.github/(workflows/[^/]+|dependabot)\.ya?ml$" zizmor --'
 
 [tasks."lint:ghalint"]
 description = "Checks the workflows against ghalint's policies, among them a timeout-minutes on every job."
