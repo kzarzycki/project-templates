@@ -3,7 +3,7 @@
   "network": {
     "access": "default"
   },
-  "variables": {},
+  "variables": { "ZIZMOR_OFFLINE": "true" },
   "registries": [],
   "proof": [
     "copier --version",

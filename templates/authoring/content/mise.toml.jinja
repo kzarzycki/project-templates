@@ -1,15 +1,8 @@
 [tools]
 "aqua:lycheeverse/lychee" = "0.24.2"
-node = "24"  # runs markdownlint
-"npm:markdownlint-cli" = "0.49.1"
 {% include "templates/_base/_mise_tools.part" -%}
 {% include "templates/_base/_mise_agent_tasks.part" %}
 {% include "templates/_base/_mise_tasks.part" %}
-
-[tasks."lint:markdownlint"]
-alias = "markdownlint"
-description = "Lints Markdown with markdownlint; fixes what it can in place."
-run = 'scripts/files-or-repo --fixer --only "\.md$" --skip "${APM_MANAGED:-}" markdownlint --fix --'
 
 [tasks."test:fast"]
 alias = "test"

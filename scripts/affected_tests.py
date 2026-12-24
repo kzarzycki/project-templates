@@ -45,14 +45,14 @@ EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_sl
 BY_TYPE = {
     "software/python": _tests("adopt_merge", "agent_mise_tasks", "cloud_environment_merge", "cloud_precommit_guards", "compiled_update",
                               "existing_files", "gate_rehearsal", "loop_defaults", "pack_declared_lines", "python_selector", "seeds", "skills_installed", "worktree_agent_sync", "yaml_layout_e2e", "yaml_layout_migration"),
-    "software/node": _tests("agent_mise_tasks", "loop_defaults", "seeds"),
-    "software/java": (),
-    "data/dbt": _tests("seeds"),
+    "software/node": _tests("agent_mise_tasks", "cloud_precommit_guards", "loop_defaults", "seeds"),
+    "software/java": _tests("cloud_precommit_guards"),
+    "data/dbt": _tests("cloud_precommit_guards", "seeds"),
     "authoring/content": _tests("cloud_precommit_guards", "loop_defaults", "seeds"),
     "ai/skills": _tests("cloud_precommit_guards"),
-    "ai/mcp": _tests("seeds"),
+    "ai/mcp": _tests("cloud_precommit_guards", "seeds"),
     "infra/terraform": _tests("agent_mise_tasks", "seeds"),
-    "apple/xcode": _tests("seeds"),
+    "apple/xcode": _tests("cloud_precommit_guards", "seeds"),
 }
 # Every module that renders the template, or reads its files: what a change to a part every type shares can break.
 RENDERS = tuple(sorted({*EVERY_TYPE, *(module for modules in BY_TYPE.values() for module in modules)}))
@@ -118,6 +118,7 @@ SLOW: dict[str, float] = {
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_renders_need_no_fix_from_the_first_commits_fixers": 6.5,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_setup_dev_hooks_skip_a_worktree_without_the_config": 5.4,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_swift_keeps_four_space_indentation_in_every_leaf": 5.9,
+    "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_the_generic_linters_are_one_definition_with_mise_or_without": 12.0,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_the_default_branch_answer_replaces_main_everywhere_the_loop_names_a_branch": 16.1,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_the_loops_pr_workflows_run_only_for_prs_into_the_default_branch": 5.0,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_the_rendered_loop_line_is_the_pinned_packs_line_word_for_word": 6.1,
@@ -130,7 +131,7 @@ SLOW: dict[str, float] = {
     "tests.test_agent_layer_generation.PackVersionOwnershipTest.test_a_project_generated_from_the_template_that_set_the_ref_keeps_its_ref_through_update": 3.0,
     "tests.test_agent_layer_generation.PackVersionOwnershipTest.test_a_projects_own_pin_and_preset_line_survive_a_template_update_to_those_files": 2.8,
     "tests.test_agent_layer_generation.PackVersionOwnershipTest.test_an_update_moves_a_next_pinned_projects_preset_after_the_merge": 2.8,
-    "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_check_passes_in_a_generated_python_project_without_pre_commit": 9.1,
+    "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_check_passes_in_a_generated_python_project_and_check_lint_fails_on_what_a_hook_finds": 287.6,  # a developer machine, with the hooks' installs
     "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_ci_parts_selects_parts_by_the_files_changed_since_the_merge_base": 2.4,
     "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_setup_github_requires_loop_check_and_loop_lint_for_a_fresh_and_a_pristine_updated_project": 4.6,
     "tests.test_agent_mise_tasks.AgentMiseTasksTest.test_setup_github_requires_the_bare_checks_of_a_ci_yml_the_update_could_not_move": 5.4,

@@ -29,6 +29,7 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
                 self.assertIn(f"mise exec -- pre-commit install {CLONE_HOOK_TYPES}\n", script)
                 self.assertIn("mise exec -- pre-commit install --allow-missing-config -t post-checkout\n", script)
                 self.assertLess(script.index("mise install"), script.index("init.templateDir"))
+                self.assertIn("mise exec -- pre-commit install-hooks", script)  # the snapshot holds the hooks' tools
 
     def test_setup_dev_installs_all_hook_types(self) -> None:
         task = mise_config(render())["tasks"]["setup:dev"]
@@ -47,9 +48,12 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
             self.assertIn(HOOK_TYPES, line)
 
     def test_documented_installs_pass_a_checkout_and_refuse_a_commit_without_the_config(self) -> None:
-        # without mise, where the README shows pre-commit directly; ai/skills shows it either way
-        for project_type, answers in (("software/python", {"include_mise": False}), ("ai/skills", {}), ("authoring/content", {"include_mise": False})):
-            with self.subTest(project_type):
+        # without mise, where the README shows pre-commit directly; ai/skills and data/dbt show it either way
+        without = {"include_mise": False}
+        for project_type, answers in (("software/python", without), ("software/node", without), ("software/java", without),
+                                      ("authoring/content", without), ("apple/xcode", without), ("ai/mcp", without),
+                                      ("ai/skills", without), ("data/dbt", without), ("ai/skills", {}), ("data/dbt", {})):
+            with self.subTest(project_type, **answers):
                 project = render(project_type, **answers)
                 installs = [line for line in (project / "README.md").read_text().splitlines() if line.startswith("pre-commit install")]
                 self.assertTrue(installs)
@@ -62,6 +66,8 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
                 self.assertEqual(0, run("git init -q && git commit -q --allow-empty -m init"))
                 for line in installs:
                     self.assertEqual(0, run(line), line)
+                # the post-checkout hook is mise's agent:sync: none without mise
+                self.assertEqual(answers != without, (project / ".git/hooks/post-checkout").is_file())
                 (project / ".pre-commit-config.yaml").unlink()
                 self.assertEqual(0, run("git checkout -q -b other"))
                 self.assertNotEqual(0, run("git commit -q --allow-empty -m x"))

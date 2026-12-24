@@ -3,6 +3,7 @@ worktree (#381). Real git, pre-commit and mise; a fake apm."""
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 import tempfile
@@ -20,7 +21,15 @@ echo "$@" >> "$APM_CALLS"
 [ -z "${APM_FAILS:-}" ] || exit 1
 for tree in .agents .claude; do mkdir -p $tree/skills/demo && touch $tree/skills/demo/SKILL.md; done
 mkdir -p .claude/hooks && touch .claude/hooks/demo.sh
+# apm's merged Codex hooks, which the lock does not list
+mkdir -p .codex && echo '{}' > .codex/hooks.json && echo '{}' > .codex/apm-hooks.json
 """
+
+
+DEPLOYED = (".agents/skills/demo/SKILL.md", ".claude/skills/demo/SKILL.md", ".claude/hooks/demo.sh")
+# as apm writes it: each deployed file, here empty, with its sha256
+LOCK = "lockfile_version: '1'\ndependencies:\n- deployed_file_hashes:\n" + "".join(
+    f"    {path}: sha256:{hashlib.sha256(b'').hexdigest()}\n" for path in DEPLOYED)
 
 
 class WorktreeAgentSyncTest(unittest.TestCase):
@@ -48,7 +57,7 @@ class WorktreeAgentSyncTest(unittest.TestCase):
             MISE_TASK_RUN_AUTO_INSTALL="false",
         )
         self.run_in(self.project, "git", "init", "-qb", "main")
-        (self.project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        (self.project / "apm.lock.yaml").write_text(LOCK)
         commit_project(self.project, "render")
         self.run_in(self.project, "pre-commit", "install")
 
@@ -66,6 +75,7 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         self.assertTrue((self.worktree / ".claude/hooks/demo.sh").is_file(), output)
         self.assertIn("install --frozen", self.calls.read_text())
         self.assertEqual(1, self.installs())
+        self.assertTrue((self.worktree / "apm_modules/.installed-lock").is_file(), "agent:sync stamps what it installed")
         self.run_in(self.worktree, "git", "switch", "-qc", "other")
         self.assertEqual(1, self.installs(), "the skills are there")
         # git hands a linked worktree's hook GIT_DIR, which worktree add itself does not
@@ -73,6 +83,147 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         self.run_in(self.worktree, "git", "switch", "-q", "work")
         self.assertEqual(2, self.installs())
         self.assertTrue((self.worktree / ".agents/skills/demo/SKILL.md").is_file())
+
+    def add_worktree(self, branch: str = "", **env: str) -> str:
+        args = (str(self.worktree), branch) if branch else ("-b", "work", str(self.worktree))
+        return self.run_in(self.project, "git", "worktree", "add", *args, **env)
+
+    def install_in_main(self) -> None:
+        self.run_in(self.project, "sh", ".agents/scripts/install-packs.sh")
+        self.assertEqual(1, self.installs())
+
+    def test_matching_pins_are_copied_from_the_main_checkout_without_apm(self) -> None:
+        self.install_in_main()
+        (self.project / ".codex").mkdir(exist_ok=True)
+        (self.project / ".codex/.env").write_text("secret")
+        self.add_worktree()
+        self.assertEqual(1, self.installs())
+        for path in (*DEPLOYED, ".codex/hooks.json", ".codex/apm-hooks.json", "apm_modules/.installed-lock"):
+            self.assertTrue((self.worktree / path).is_file(), path)
+            self.assertFalse((self.worktree / path).is_symlink(), path)
+        self.assertFalse((self.worktree / ".codex/.env").exists(), "only pack outputs are copied")
+        (self.worktree / DEPLOYED[0]).write_text("edited")
+        self.assertEqual("", (self.project / DEPLOYED[0]).read_text())
+
+    def test_the_hook_installs_into_the_new_worktree_whatever_claude_project_dir_names(self) -> None:
+        self.install_in_main()
+        self.add_worktree(CLAUDE_PROJECT_DIR=str(self.project))
+        self.assertTrue((self.worktree / DEPLOYED[0]).is_file())
+
+    def check_installs_instead(self) -> None:
+        self.add_worktree()
+        self.assertEqual(2, self.installs())
+
+    def test_a_file_missing_from_the_main_checkout_installs(self) -> None:
+        self.install_in_main()
+        (self.project / ".claude/hooks/demo.sh").unlink()
+        self.check_installs_instead()
+
+    def test_a_file_edited_in_the_main_checkout_installs(self) -> None:
+        self.install_in_main()
+        (self.project / DEPLOYED[0]).write_text("edited")
+        self.check_installs_instead()
+
+    def test_a_manifest_changed_since_the_last_install_installs(self) -> None:
+        self.install_in_main()
+        with (self.project / "apm.yml").open("a") as manifest:
+            manifest.write("# changed\n")
+        commit_project(self.project, "manifest")
+        self.check_installs_instead()
+
+    def test_a_lock_changed_since_the_last_install_installs(self) -> None:
+        self.install_in_main()
+        with (self.project / "apm.lock.yaml").open("a") as lock:
+            lock.write("# changed\n")
+        commit_project(self.project, "lock")
+        self.check_installs_instead()
+
+    def test_a_codex_file_edited_or_missing_in_the_main_checkout_installs(self) -> None:
+        self.install_in_main()
+        (self.project / ".codex/hooks.json").unlink()
+        self.check_installs_instead()
+
+    def test_a_copy_failing_halfway_leaves_no_partial_tree(self) -> None:
+        self.install_in_main()
+        fake_cp = self.calls.parent / "bin/cp"
+        # copies the skills, then fails on apm_modules/, the last tree
+        fake_cp.write_text(f'#!/bin/sh\ncase "$*" in *apm_modules*) exit 1 ;; esac\nexec {shutil.which("cp")} "$@"\n')
+        fake_cp.chmod(0o755)
+        self.add_worktree(APM_FAILS="1")
+        self.assertEqual(2, self.installs())
+        for path in (*DEPLOYED, ".codex/hooks.json"):
+            self.assertFalse((self.worktree / path).exists(), path)
+
+    def commit_on_branch(self, path: str, content: str) -> None:
+        self.run_in(self.project, "git", "switch", "-qc", "own", CI="1")  # no post-checkout install
+        (self.project / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.project / path).write_text(content)
+        self.run_in(self.project, "git", "add", "-f", path)
+        commit_project(self.project, "own")
+        self.run_in(self.project, "git", "switch", "-q", "main", CI="1")  # no post-checkout install
+
+    def test_a_tracked_file_keeps_its_content(self) -> None:
+        self.commit_on_branch(".claude/hooks/demo.sh", "own")
+        self.install_in_main()
+        self.add_worktree("own")
+        self.assertEqual("own", (self.worktree / ".claude/hooks/demo.sh").read_text())
+        self.assertEqual(1, self.installs())
+
+    def test_the_copy_never_writes_through_a_tracked_folder_link(self) -> None:
+        self.run_in(self.project, "git", "switch", "-qc", "linked", CI="1")  # no post-checkout install
+        (self.project / "own").mkdir()
+        (self.project / "own/keep").touch()
+        (self.project / ".claude").mkdir(exist_ok=True)
+        shutil.rmtree(self.project / ".claude/hooks", ignore_errors=True)
+        (self.project / ".claude/hooks").symlink_to("../own")
+        self.run_in(self.project, "git", "add", "-f", "own", ".claude/hooks")
+        commit_project(self.project, "link")
+        self.run_in(self.project, "git", "switch", "-q", "main", CI="1")  # no post-checkout install
+        self.install_in_main()
+        self.add_worktree("linked")
+        self.assertEqual("", self.run_in(self.worktree, "git", "status", "--porcelain"))
+
+    def test_a_leftover_of_other_pins_installs(self) -> None:
+        self.install_in_main()
+        self.add_worktree()
+        shutil.rmtree(self.worktree / ".agents/skills")
+        (self.worktree / DEPLOYED[1]).write_text("older")
+        self.run_in(self.worktree, "git", "switch", "-qc", "other")
+        self.assertEqual(2, self.installs())
+
+    def test_a_failed_copy_installs(self) -> None:
+        self.install_in_main()
+        fake_cp = self.calls.parent / "bin/cp"
+        fake_cp.write_text("#!/bin/sh\nexit 1\n")
+        fake_cp.chmod(0o755)
+        self.check_installs_instead()
+
+    def test_other_pins_than_the_main_checkouts_are_installed(self) -> None:
+        for name in ("apm.yml", "apm.lock.yaml"):
+            with self.subTest(name):
+                self.setUp()
+                self.install_in_main()
+                self.run_in(self.project, "git", "switch", "-qc", "bumped", CI="1")  # no post-checkout install
+                with (self.project / name).open("a") as pins:
+                    pins.write("# bumped\n")
+                commit_project(self.project, "bump")
+                self.run_in(self.project, "git", "switch", "-q", "main", CI="1")  # no post-checkout install
+                self.add_worktree("bumped")
+                self.assertEqual(2, self.installs())
+
+    def test_a_tracked_dangling_link_survives_the_checkout(self) -> None:
+        self.install_in_main()
+        link = self.project / ".claude/skills/demo"
+        self.run_in(self.project, "git", "switch", "-qc", "linked", CI="1")  # no post-checkout install
+        shutil.rmtree(link)
+        link.symlink_to("../../missing")
+        self.run_in(self.project, "git", "add", "-f", str(link))
+        commit_project(self.project, "link")
+        self.run_in(self.project, "git", "switch", "-q", "main", CI="1")  # no post-checkout install
+        link.mkdir(parents=True)
+        (link / "SKILL.md").touch()
+        self.run_in(self.project, "git", "worktree", "add", str(self.worktree), "linked", APM_FAILS="1")
+        self.assertTrue((self.worktree / ".claude/skills/demo").is_symlink())
 
     def test_ci_and_a_file_checkout_install_nothing(self) -> None:
         self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree), CI="true")

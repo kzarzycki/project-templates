@@ -1,7 +1,3 @@
-[tasks."lint:biome"]
-description = "Lints and formats JavaScript, TypeScript and JSON with biome; fixes in place."
-run = 'scripts/files-or-repo --fixer --only "\.(js|mjs|cjs|jsx|ts|mts|cts|tsx|json|jsonc)$" --skip "${APM_MANAGED:-}" node_modules/.bin/biome check --write --no-errors-on-unmatched --'
-
 [tasks."lint:tsc"]
 description = "Type-checks the TypeScript project (tsc --noEmit)."
 # The whole project from tsconfig.json, so no hook passes it files.

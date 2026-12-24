@@ -106,7 +106,7 @@ dependencies, and coding-agent-specific additions.
 Native CLI authentication stays native; a working `gh auth login` does not need a
 copied token.
 
-Every project with mise gets its checks as mise tasks: `mise run check` (lint and unit tests) before a push, `mise run check:all` for every part CI runs, one `lint:<tool>` task per linter that the commit hooks call.
+Every project with mise gets its checks as mise tasks: `mise run check` (lint and unit tests) before a push, `mise run check:all` for every part CI runs, and `mise run check:lint` for the linters, which are the hooks in `.pre-commit-config.yaml`.
 With `loop=true` the scaffold also turns the engineering loop on
 and seeds `.gatekeeper.yml` (the policy), `.agents/loop.yml`, `.agents/loop.md` and `docs/coding-standards.md`
 for the owner to fill in.

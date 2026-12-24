@@ -1,8 +1,3 @@
-[tasks."lint:spotless"]
-description = "Checks the Java formatting with Spotless (google-java-format); ./gradlew spotlessApply fixes it."
-# Spotless checks the whole project from its Gradle config, so the hook passes it no files.
-run = "./gradlew spotlessCheck"
-
 [tasks."test:fast"]
 alias = "test"
 description = "Runs the fast tier: every JUnit test."

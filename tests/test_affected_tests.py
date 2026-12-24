@@ -89,7 +89,7 @@ class SelectTests(unittest.TestCase):
 
     def test_a_template_types_file_runs_the_modules_that_render_that_type(self):
         java = modules(["templates/software/java/build.gradle.kts.jinja"])
-        self.assertEqual(java, sorted(at.EVERY_TYPE))
+        self.assertEqual(java, sorted({*at.EVERY_TYPE, *at.BY_TYPE["software/java"]}))
         python = modules(["templates/software/python/AGENTS.md.jinja"])
         self.assertEqual(python, sorted({*at.EVERY_TYPE, *at.BY_TYPE["software/python"]}))
         self.assertIn("tests.test_seeds", python)

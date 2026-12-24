@@ -140,25 +140,20 @@ class VersionContractTest(unittest.TestCase):
         self.assertIn("rev: v0.15.22", python)
         self.assertIn("rev: v0.49.1", authoring)
 
-    def test_mise_hooks_pin_each_tool_once_in_mise(self) -> None:
-        # With mise, a hook names no remote repo and no rev: each tool's one version is in
-        # mise.toml [tools] (or the toolchain's lock file), and the hook calls its lint: task.
+    def test_each_linter_is_pinned_once_and_gitleaks_alike_in_both_places(self) -> None:
+        # A linter's version is its hook repo's rev; mise.toml pins only the tools a task or a local hook runs. gitleaks is
+        # both: the hook reads files, check:secrets the branch's history.
         tools = self.text("templates/_base/_mise_tools.part")
-        hooks = self.text("templates/_base/_precommit_hooks.yml.jinja")
+        shared = self.text("templates/_base/_precommit.yml.jinja")
+        own = self.text("templates/_base/_precommit_hooks.yml.jinja")
 
-        for tool, version in (
-            ('"pipx:pre-commit-hooks"', "6.0.0"),
-            ('"pipx:detect-secrets"', "1.5.0"),
-            ('"pipx:conventional-pre-commit"', "4.4.0"),
-            ("gitleaks", "8.30.1"),
-            ("actionlint", "1.7.12"),
-            ("zizmor", "1.27.0"),
-            ("ghalint", "1.6.0"),
-        ):
-            self.assertEqual(1, tools.count(f'{tool} = "{version}"'), tool)
-            self.assertNotIn(version, hooks)
-        self.assertNotIn("rev:", hooks)
-        self.assertEqual(["local"], re.findall(r"repo: (\S+)", hooks))
+        for tool in ("pre-commit-hooks", "detect-secrets", "conventional-pre-commit", "actionlint", "zizmor"):
+            self.assertNotRegex(tools, rf'(?m)^"?(pipx:)?{tool}"? = ', tool)
+        self.assertEqual(1, tools.count('ghalint = "1.6.0"'))  # it ships no hook
+        self.assertEqual(1, tools.count('gitleaks = "8.30.1"'))
+        self.assertIn("repo: https://github.com/gitleaks/gitleaks\n    rev: v8.30.1\n", shared)
+        self.assertNotIn("rev: v", own)
+        self.assertEqual(["local"], re.findall(r"repo: (\S+)", own))
 
     def test_java_build_uses_current_qualified_releases(self) -> None:
         build = self.text("templates/_lang/java/_build.gradle.kts.jinja")

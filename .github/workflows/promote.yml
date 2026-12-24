@@ -46,8 +46,9 @@ jobs:
     if: ${{ needs.pick.outputs.dev != '' }}
     # apple/xcode's check:all runs its gate script (swift test), which needs Xcode: macOS.
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
-    # As ci.yml's generate job: ~2x the slowest recent successful run (1.4 min), rounded up.
-    timeout-minutes: 3
+    # As ci.yml's generate job. The slowest leg, apple/xcode on macOS, takes 141-182 s, so a 3 minute limit cancels a
+    # slow runner's run and no stable tag is made (#395).
+    timeout-minutes: 10
     permissions:
       contents: read
     strategy:

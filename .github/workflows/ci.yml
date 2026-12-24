@@ -120,6 +120,12 @@ jobs:
         if: ${{ steps.select.outputs.tests != '' }}
         with:
           install: false
+      # A generated project's hook environments: one test installs them, and building gitleaks and actionlint takes minutes
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ steps.select.outputs.tests != '' }}
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-slow-${{ hashFiles('templates/**/*precommit*.jinja', 'templates/**/.pre-commit-config.yaml.jinja') }}
       - name: Install root test tools
         if: ${{ steps.select.outputs.tests != '' }}
         run: uv tool install copier==9.17.0 && uv tool install pre-commit==4.6.0
@@ -137,8 +143,9 @@ jobs:
   generate:
     # apple/xcode's check:all runs its gate script (swift test), which needs Xcode: macOS.
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
-    # ~2x the slowest recent successful run (1.4 min), rounded up.
-    timeout-minutes: 3
+    # The slowest run before the hooks installed their own tools took 1.4 min; with an empty cache, building gitleaks
+    # and actionlint adds a few. Re-measure: ~2x the slowest successful run, rounded up.
+    timeout-minutes: 10
     permissions:
       contents: read
     strategy:
@@ -173,6 +180,11 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           install: false
+      # The generated project's hook environments, keyed by the files that pin them
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ matrix.type }}-${{ hashFiles('templates/**/*precommit*.jinja', 'templates/**/.pre-commit-config.yaml.jinja') }}
       - name: Install copier + pre-commit
         run: uv tool install copier==9.17.0 && uv tool install pre-commit==4.6.0
       - name: Generate a ${{ matrix.type }} project from the local checkout
@@ -223,7 +235,9 @@ jobs:
           ! grep -rq 'merge_group' .github/workflows/
           ! grep -q '"merge_queue"' .github/rulesets/loop-merge-queue.json
           test ! -e .github/workflows/gate.yml
-          grep -Eq '^ *(- )?(repo: [^l]|rev:)' .pre-commit-config.yaml && exit 1
+          grep -q 'repo: https://github.com/gitleaks/gitleaks' .pre-commit-config.yaml
+          grep -q 'mise run lint:eof' .pre-commit-config.yaml && exit 1
+          test ! -e scripts/files-or-repo
           python3 -m json.tool .github/rulesets/loop-merge-queue.json >/dev/null
           test -f .gatekeeper.yml
           test -f .agents/loop.yml

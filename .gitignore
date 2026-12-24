@@ -7,3 +7,6 @@
 /.superpowers/
 /.workflow/
 __pycache__/
+
+# One checkout's own settings under .agents/
+.agents/*.local.yml

@@ -1,5 +1,7 @@
-      - id: lint:spotless
-        name: lint:spotless
-        entry: mise run lint:spotless --
+      # Spotless checks the whole project from its Gradle config (google-java-format), so the hook passes it no
+      # files; ./gradlew spotlessApply fixes what it names.
+      - id: spotless
+        name: spotless check
+        entry: mise exec -- ./gradlew spotlessCheck
         language: system
         pass_filenames: false
