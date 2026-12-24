@@ -320,6 +320,31 @@ class AgentMiseTasksTest(unittest.TestCase):
             self.commands(),
         )
 
+    def test_sync_default_drops_apm_modules_only_when_the_pins_changed(self) -> None:
+        # A gitignored apm_modules/ filled before a pulled pack bump makes plain apm refuse or redeploy the old release (#376).
+        lock = self.project / "apm.lock.yaml"
+        lock.write_text("lockfile_version: '1'\n")
+        cached = self.project / "apm_modules/owner/pack/apm.yml"
+
+        def sync_over_a_cache(**env: str) -> bool:
+            """Puts a package in apm_modules/, runs plain sync and says whether the package is still there."""
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            cached.write_text("version: 0.0.1\n")
+            self.env.update(env)
+            result = self.run_task("agent:sync")
+            self.assertEqual(int(env.get("FAKE_APM_AUDIT_EXIT", "0")), result.returncode, result.stderr)
+            return cached.exists()
+
+        self.assertFalse(sync_over_a_cache(), "a cache without a stamp counts as changed")
+        self.assertTrue(sync_over_a_cache(), "unchanged pins keep the cache")
+        lock.write_text("lockfile_version: '2'\n")
+        self.assertFalse(sync_over_a_cache(), "a changed lock drops it")
+        manifest = self.project / "apm.yml"
+        manifest.write_text(manifest.read_text() + "# another pin\n")
+        self.assertFalse(sync_over_a_cache(), "a changed manifest drops it")
+        sync_over_a_cache(FAKE_APM_AUDIT_EXIT="1")
+        self.assertFalse(sync_over_a_cache(FAKE_APM_AUDIT_EXIT="0"), "a failed sync leaves no stamp")
+
     def test_sync_frozen_clears_a_stale_apm_modules_before_installing(self) -> None:
         # A gitignored apm_modules/ left by an older pack makes apm --frozen read its stale apm.yml (#334).
         (self.project / "apm.lock.yaml").touch()

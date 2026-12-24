@@ -81,8 +81,6 @@ if [ -n "$(ls -A .agent-intake 2>/dev/null)" ]; then
   echo "error: .agent-intake holds a pending skill edit (or its patch): run 'mise run agent:intake' and resolve it, or delete the folder, then sync again" >&2
   exit 1
 fi
-# the stamp install-packs.sh reads, written again once this sync succeeds
-rm -f apm_modules/.installed-lock
 {% else -%}
 # The deployed skills are committed files anyone may edit: an install would silently revert an
 # edit, so sync refuses until agent:intake has taken each one in.
@@ -97,6 +95,12 @@ if [ "$mode" = frozen ]; then
     exit 1
   fi
 fi
+# apm_modules/ is gitignored cache that survives a pull of a pack bump: filled from other pins, it makes apm refuse to
+# resolve, or redeploy the old release's files (#376). The stamp names the pins it was filled from; it is written again
+# once this sync succeeds, so a cache without one (a failed sync) is dropped too.
+stamp=apm_modules/.installed-lock
+if [ "$(cat "$stamp" 2>/dev/null)" != "$(cat apm.yml apm.lock.yaml 2>/dev/null | cksum)" ]; then rm -rf apm_modules; fi
+rm -f "$stamp"
 case "$mode" in
   default) apm install --target "$agent_targets" ;;
   refresh)
@@ -186,7 +190,9 @@ fi
 # Every edit was ported or dropped and sync converged: the intake state goes only now, so a failed
 # sync keeps it.
 rm -rf .agent-intake
+# what apm_modules/ was filled from, so the next sync keeps it
+if [ -f apm.lock.yaml ]; then mkdir -p apm_modules && cat apm.yml apm.lock.yaml | cksum > apm_modules/.installed-lock; fi
 {%- if skills == 'installed' %}
-# what this checkout now holds, so a session start installs nothing and a new worktree can copy it
-if [ -f apm.lock.yaml ]; then mkdir -p apm_modules && cat apm.yml apm.lock.yaml | cksum > apm_modules/.installed-lock; cat .codex/apm-hooks.json .codex/config.toml .codex/hooks.json 2>/dev/null | cksum > apm_modules/.installed-codex; fi
+# with that stamp, what this checkout now holds: a session start installs nothing and a new worktree can copy it
+if [ -f apm.lock.yaml ]; then cat .codex/apm-hooks.json .codex/config.toml .codex/hooks.json 2>/dev/null | cksum > apm_modules/.installed-codex; fi
 {%- endif %}
