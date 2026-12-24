@@ -103,6 +103,11 @@ class WorkflowShapeTest(unittest.TestCase):
     def test_it_renders_every_toolchain_the_generated_ci_is_checked_on(self) -> None:
         self.assertEqual(self.ci["jobs"]["generate"]["strategy"]["matrix"], self.promote["jobs"]["check"]["strategy"]["matrix"])
 
+    def test_the_render_job_allows_a_slow_macos_runner_and_never_less_time_than_ci(self) -> None:
+        limit = self.promote["jobs"]["check"]["timeout-minutes"]
+        self.assertGreaterEqual(limit, 10)
+        self.assertGreaterEqual(limit, self.ci["jobs"]["generate"]["timeout-minutes"])
+
     def test_only_the_last_job_writes_and_it_runs_after_a_red_check_to_say_why(self) -> None:
         jobs = self.promote["jobs"]
         self.assertEqual({"promote"}, {n for n, j in jobs.items() if j["permissions"].get("contents") == "write"})

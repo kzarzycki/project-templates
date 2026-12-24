@@ -12,10 +12,11 @@ set -eu
 default='{{ default_branch }}'
 cd "$(dirname "$0")/../.."
 
-# The gate's setup: the changes that can break the gate for every later PR.
+# The gate's setup: the changes that can break the gate for every later PR. .agents/skills is where the gate's skills run
+# from, all of it since the gatekeeper imports from its sibling skills; git sees it only where skills are committed.
 on_setup() {
   "$@" -- .github/workflows .gatekeeper.yml ':(glob).agents/loop.*' .gitignore \
-    apm.yml apm.lock.yaml mise.toml .mise/conf.d .agents/scripts .claude/settings.json .claude/apm-hooks.json .codex/hooks.json
+    apm.yml apm.lock.yaml mise.toml .mise/conf.d .agents/scripts .agents/skills .claude/settings.json .claude/apm-hooks.json .codex/hooks.json
 }
 untouched() { on_setup git diff --quiet "$1" HEAD; }
 
