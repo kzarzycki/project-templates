@@ -1,8 +1,16 @@
-      - id: lint:ruff
-        name: lint:ruff
-        entry: mise run lint:ruff --
+      # ruff from the project's environment, not its hook repo: uv.lock pins the one version that this hook, an editor
+      # and `uv run ruff` all use, where a `rev:` beside it would drift.
+      - id: ruff-check
+        name: ruff check
+        entry: mise exec -- uv run ruff check --fix --exit-non-zero-on-fix
         language: system
-      - id: lint:ruff-format
-        name: lint:ruff-format
-        entry: mise run lint:ruff-format --
+        files: \.pyi?$
+        exclude: *apm_managed
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: mise exec -- uv run ruff format --exit-non-zero-on-format
         language: system
+        files: \.pyi?$
+        exclude: *apm_managed
+        require_serial: true

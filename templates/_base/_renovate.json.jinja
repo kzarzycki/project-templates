@@ -9,6 +9,7 @@
     ":semanticCommitTypeAll(chore)"
   ],
   "timezone": "UTC",
+  "pre-commit": { "enabled": true },
   "labels": ["dependencies"],
   "lockFileMaintenance": {
     "description": "Routine: refreshes the lock files once a week, so a package pinned only there (a transitive one in uv.lock) updates too.",
@@ -69,8 +70,8 @@
       "automerge": false
     },
     {
-      "description": "Critical: core runtime updates (python, uv, node, mise tools, base images) are never automerged and are rated critical.",
-      "matchManagers": ["mise", "dockerfile", "docker-compose", "pyenv", "nvm", "asdf"],
+      "description": "Critical: core runtime updates (python, uv, node, mise tools, pre-commit hooks, base images) are never automerged and are rated critical.",
+      "matchManagers": ["mise", "pre-commit", "dockerfile", "docker-compose", "pyenv", "nvm", "asdf"],
       "groupName": "core runtime",
       "schedule": ["* 0-5 * * 1"],
       "addLabels": ["verify", "risk:critical"],

@@ -2,7 +2,7 @@
 """Copier migration (copier.yml), after every update's merge (#265). Run with copier's own Python, from the project root.
 
 Copier refuses to update a repository with any change or untracked file, so HEAD is the project as it was before the
-update, and every difference from it is the update's. This does three jobs with that:
+update, and every difference from it is the update's. This does these jobs with that:
 
 - **Keep the seeds.** Copier deletes each file the old render had and the new one lacks, by name, without checking
   `_skip_if_exists`: answering `include_example=false` deletes the committed starter code, `include_ci=false` a
@@ -15,6 +15,10 @@ update, and every difference from it is the update's. This does three jobs with 
 - **Merge the cloud environment's hosts.** The project's `.claude/claude-cloud-environment.json` keeps its own hosts,
   `network.access` and every other key; the template's `allowed_hosts` are added to them, where the merge would drop
   the project's entries or stop on a conflict (#312). A host the template drops later stays in the project's list.
+- **Keep files-or-repo where the project calls it, and name what no longer exists.** The linters moved from `lint:` tasks
+  to pre-commit's own hooks, so the template no longer ships scripts/files-or-repo and the merge deletes it. A project
+  whose own tasks or hooks still call it gets HEAD's copy back. A mise config or workflow that names a `lint:` task
+  that is gone, or sets LINT_JSON_SKIP, which nothing reads now, is named with what replaces it.
 - **Check the merged TOML.** Each TOML file the merge modified must parse (a file the update adds is the template's
   render). A key set twice in one table, or a table
   declared twice, stops the update even where the two lines are the same, naming the file, the table and each key: the
@@ -47,6 +51,12 @@ def git(*arguments: str) -> str:
     return subprocess.run(["git", *arguments], capture_output=True, text=True, check=True).stdout
 
 
+def restore(*paths: str) -> None:
+    """HEAD's copy of each path, with no hook: git takes the post-checkout hook's exit status, and pre-commit's refuses
+    to run while the update leaves .pre-commit-config.yaml unstaged."""
+    git("-c", "core.hooksPath=/dev/null", "checkout", "-q", "HEAD", "--", *paths)
+
+
 def answers() -> dict[str, Any]:
     import yaml  # copier's own Python has PyYAML and Jinja2
 
@@ -75,7 +85,7 @@ def keep_seeds(root: Path) -> list[str]:
             if path and not Path(path).exists() and not Path(path).is_symlink()
             and (seed(path) or path.startswith(KEPT))]
     if gone:
-        subprocess.run(["git", "checkout", "-q", "HEAD", "--", *gone], check=True)
+        restore(*gone)
     return gone
 
 
@@ -264,6 +274,69 @@ def merge_cloud_environment(root: Path) -> bool:
     return True
 
 
+# ---- the lint: tasks that became pre-commit hooks ----------------------------------------------------------------
+
+FILES_OR_REPO = ("scripts/files-or-repo", "Scripts/files-or-repo")
+# Each lint: task the template once rendered and dropped, and the pre-commit hook that replaced it.
+HOOK_OF = {
+    "eof": "end-of-file-fixer", "whitespace": "trailing-whitespace", "yaml": "check-yaml", "toml": "check-toml",
+    "json": "check-json", "merge-conflict": "check-merge-conflict", "large-files": "check-added-large-files",
+    "env": "env-untracked", "gitleaks": "gitleaks", "detect-secrets": "detect-secrets", "actionlint": "actionlint",
+    "zizmor": "zizmor", "ghalint": "ghalint", "symlinks": "check-symlinks", "ruff": "ruff-check",
+    "ruff-format": "ruff-format", "biome": "biome-check", "spotless": "spotless", "markdownlint": "markdownlint",
+    "sqlfluff": "sqlfluff-fix", "terraform-fmt": "terraform-fmt", "tflint": "tflint",
+}
+
+
+def callers() -> dict[str, str]:
+    """The files that can call a task or script of the template's, as the merge left them: name and text."""
+    found = {}
+    for pattern in ("*mise*.toml", ".mise/**/*.toml", ".config/mise/**/*.toml", ".github/workflows/*.y*ml",
+                    ".pre-commit-config.yaml", ".gatekeeper.yml", "[sS]cripts/**/*"):
+        for path in Path().glob(pattern):
+            if path.is_file() and str(path) not in FILES_OR_REPO:
+                found[str(path)] = path.read_text(errors="replace")
+    # a script of the project's can live anywhere: any tracked file that names one, prose aside
+    grep = ["git", "grep", "-zlIE", r"[sS]cripts/files-or-repo|mise .*lint:|LINT_JSON_SKIP|APM_MANAGED",
+            "--", ".", ":!*.md", ":!*.mdx"]
+    done = subprocess.run(grep, capture_output=True, text=True, check=False)  # exit 1 is "no match"
+    for name in filter(None, done.stdout.split("\0")):
+        if name not in FILES_OR_REPO and Path(name).is_file():
+            found[name] = Path(name).read_text(errors="replace")
+    return found
+
+
+def defined_tasks(files: dict[str, str]) -> set[str]:
+    """Each lint: task a `[tasks."lint:x"]` header still defines, the project's own or one it kept."""
+    return {name for text in files.values() for name in re.findall(r"""(?m)^\[tasks\.["']lint:([\w-]+)["']\]""", text)}
+
+
+def lint_leftovers() -> list[str]:
+    """One line per thing of the project's that still leans on a lint: task or script the template dropped."""
+    files, said = callers(), []
+    for script in FILES_OR_REPO:
+        users = sorted(name for name, text in files.items() if script in text)
+        if users and not Path(script).exists() and at_head(script) is not None:
+            restore(script)
+            said.append(f"kept {script}, which {', '.join(users)} calls: the template no longer ships it, so it is the "
+                        "project's now; pre-commit's `files` and `exclude` do its job")
+    defined = defined_tasks(files)
+    for name, text in sorted(files.items()):
+        gone = sorted({task for task in re.findall(r"(?<![\w:-])lint:([\w-]+)", text) if task in HOOK_OF} - defined)
+        if gone:
+            named = ", ".join(f"lint:{task} (now the hook {HOOK_OF[task]})" for task in gone)
+            # a conflict shows the template's own old lines beside the new ones, so the names may be only those
+            where = " has a conflict whose lines name" if "<<<<<<< " in text else " names"
+            said.append(f"{name}{where} {named}: run a hook with `pre-commit run <hook> --all-files`")
+        if "LINT_JSON_SKIP" in text:
+            said.append(f"{name} names LINT_JSON_SKIP, which nothing reads now: move its pattern to `exclude` of the hook "
+                        "check-json in .pre-commit-config.yaml")
+        if "APM_MANAGED" in text and not any(re.search(r"(?m)^APM_MANAGED\s*=", other) for other in files.values()):
+            said.append(f"{name} names APM_MANAGED, which the template no longer sets: set it under [env] in mise.toml to "
+                        r"'^(\.agents|\.claude|\.codex)/', or a fixer of yours rewrites the files APM deployed")
+    return said
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
@@ -274,6 +347,8 @@ def main(argv: list[str]) -> int:
         print(f"  → skipped {CHECK_PATHS}: mise.toml has no ci:parts task, so the project's own CI never reads it")
     if merge_cloud_environment(Path(argv[1])):
         print(f"  → merged the template's allowed_hosts into {CLOUD_ENVIRONMENT}, keeping the project's hosts and settings")
+    for line in lint_leftovers():
+        print(f"  → {line}")
     if problems := check_toml():
         for problem in problems:
             print(f"_post_merge.py: {problem}", file=sys.stderr)

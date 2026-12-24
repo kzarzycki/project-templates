@@ -1,8 +1,3 @@
-[tasks."lint:spotless"]
-description = "Checks the Java formatting with Spotless (google-java-format); ./gradlew spotlessApply fixes it."
-# Spotless checks the whole project from its Gradle config, so the hook passes it no files.
-run = "./gradlew spotlessCheck"
-
 [tasks."test:fast"]
 alias = "test"
 description = "Runs the fast tier: every JUnit test."
@@ -31,4 +26,4 @@ fi
 [tasks."setup:dev"]
 alias = "bootstrap"
 description = "Installs the dependencies and the git hooks on a fresh checkout."
-run = "./gradlew classes testClasses && pre-commit install --allow-missing-config --install-hooks -t pre-commit -t commit-msg -t pre-push"
+run = "./gradlew classes testClasses && pre-commit install --allow-missing-config --install-hooks -t pre-commit -t commit-msg -t pre-push -t post-checkout"

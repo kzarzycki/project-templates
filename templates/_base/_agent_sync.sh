@@ -81,6 +81,8 @@ if [ -n "$(ls -A .agent-intake 2>/dev/null)" ]; then
   echo "error: .agent-intake holds a pending skill edit (or its patch): run 'mise run agent:intake' and resolve it, or delete the folder, then sync again" >&2
   exit 1
 fi
+# the stamp install-packs.sh reads, written again once this sync succeeds
+rm -f apm_modules/.installed-lock
 {% else -%}
 # The deployed skills are committed files anyone may edit: an install would silently revert an
 # edit, so sync refuses until agent:intake has taken each one in.
@@ -184,3 +186,7 @@ fi
 # Every edit was ported or dropped and sync converged: the intake state goes only now, so a failed
 # sync keeps it.
 rm -rf .agent-intake
+{%- if skills == 'installed' %}
+# what this checkout now holds, so a session start installs nothing and a new worktree can copy it
+if [ -f apm.lock.yaml ]; then mkdir -p apm_modules && cat apm.yml apm.lock.yaml | cksum > apm_modules/.installed-lock; cat .codex/apm-hooks.json .codex/config.toml .codex/hooks.json 2>/dev/null | cksum > apm_modules/.installed-codex; fi
+{%- endif %}

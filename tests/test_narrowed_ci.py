@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from tests.test_agent_layer_generation import mise_config, LEAVES, MISE, ROOT, evaluate, render
+from tests.test_agent_layer_generation import mise_config, linter_tool, LEAVES, MISE, ROOT, evaluate, render
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import affected_tests as root_selector  # noqa: E402
@@ -590,11 +590,10 @@ class NarrowedCiTest(unittest.TestCase):
     def test_a_rendered_workflow_passes_actionlint_and_zizmor(self) -> None:
         # The caller and the workflow it calls together: actionlint checks the call against the called file.
         project = render("software/python")
-        tools = mise_config(project)["tools"]
         for linter, args in (("actionlint", ()), ("zizmor", ("--offline",))):
             with self.subTest(linter=linter):
                 result = subprocess.run(
-                    [MISE, "exec", f"{linter}@{tools[linter]}", "--", linter, *args, *CI_PAIR],
+                    [MISE, "exec", linter_tool(project, linter), "--", linter, *args, *CI_PAIR],
                     cwd=project, capture_output=True, text=True,
                 )
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -607,12 +606,11 @@ class NarrowedCiTest(unittest.TestCase):
             if not (project / ".github/workflows/ci.yml").exists():
                 continue
             seen.add(project_type)
-            tools = mise_config(project)["tools"]
             for linter, args in (("actionlint", ()), ("zizmor", ("--offline",))):
                 with self.subTest(template=project_type, linter=linter):
                     pair = [path for path in CI_PAIR if (project / path).exists()]
                     result = subprocess.run(
-                        [MISE, "exec", f"{linter}@{tools[linter]}", "--", linter, *args, *pair],
+                        [MISE, "exec", linter_tool(project, linter), "--", linter, *args, *pair],
                         cwd=project, capture_output=True, text=True,
                     )
                     self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -654,36 +652,46 @@ class LintFloorTests(unittest.TestCase):
                 filters = yaml.safe_load((render(project_type, **answers) / ".github/check-paths.yml").read_text())
                 self.assertNotIn("check:lint", filters)
 
-    def test_files_or_repo_lints_only_files_changed_since_the_base(self) -> None:
-        project = render("software/python")
-        script = project / "scripts/files-or-repo"
-        # No user config: an init.templateDir hook must not run `uv` and leave a uv.lock in the repo under test.
+    def test_check_lint_lints_only_files_changed_since_the_base(self) -> None:
+        # a stand-in pre-commit logs its arguments: which files a range or --all-files names is pre-commit's own business
+        project = render("software/python", include_agent_layer=False)
         env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
-        def git(*args: str) -> None:
-            subprocess.run(["git", *args], cwd=project, env=env, check=True, capture_output=True)
+        def git(*args: str) -> str:
+            return subprocess.run(["git", *args], cwd=project, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
         git("-c", "init.templateDir=", "init", "-q", "-b", "main")
-        (project / "old.txt").write_text("old\n")
-        (project / "gone.txt").write_text("gone\n")
         git("add", "-A")
-        git("commit", "-q", "--no-verify", "-m", "base")
+        git("commit", "-q", "--no-verify", "-m", "chore: base")
+        base = git("rev-parse", "HEAD")
         git("checkout", "-qb", "topic")
-        (project / "new.txt").write_text("new\n")
-        git("rm", "-q", "gone.txt")
-        git("add", "-A")
-        git("commit", "-q", "--no-verify", "-m", "change")
+        git("commit", "-q", "--no-verify", "--allow-empty", "-m", "chore: change")
+        git("checkout", "-q", "main")
+        git("commit", "-q", "--no-verify", "--allow-empty", "-m", "chore: main moved on")
+        git("checkout", "-q", "topic")
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp, "log")
+            stub = Path(tmp, "pre-commit")
+            stub.write_text('#!/bin/sh\necho "$*" >> "$LOG"\ncase "$*" in *commit-msg*) ;; *) exit "${STUB_EXIT:-0}" ;; esac\n')
+            stub.chmod(0o755)
 
-        def seen(base: str | None) -> set[str]:
-            out = subprocess.run(
-                [str(script), "sh", "-c", 'printf "%s\\n" "$@"', "x", "--"],
-                cwd=project, capture_output=True, text=True, check=True, env={**env, **({"LINT_BASE": base} if base else {})},
-            ).stdout
-            return set(out.split())
+            def lint(base: str | None, code: str = "0") -> tuple[int, list[str]]:
+                log.unlink(missing_ok=True)
+                done = subprocess.run(
+                    [MISE, "run", "--skip-tools", "check:lint"], cwd=project, capture_output=True, text=True,
+                    env={**env, "PATH": f"{tmp}:{env['PATH']}", "LOG": str(log), "STUB_EXIT": code, "MISE_DISABLE_TOOLS": "pre-commit",
+                         "MISE_TRUSTED_CONFIG_PATHS": str(project), **({"LINT_BASE": base} if base else {})})
+                return done.returncode, log.read_text().splitlines()
 
-        self.assertEqual({"new.txt"}, seen("main"))  # a deleted file is not linted either
-        self.assertIn("old.txt", seen(None))  # no base: the whole repo, as a local run
-        self.assertIn("old.txt", seen("0" * 40))  # a base git can't resolve: the whole repo
+            whole = "run --all-files"
+            code, calls = lint("main")
+            self.assertEqual((0, f"run --from-ref {base} --to-ref HEAD"), (code, calls[0]))  # the merge base, not main's tip
+            self.assertIn("conventional-pre-commit", calls[1])  # then the lint: tasks, here the branch's commit messages
+            self.assertEqual((0, whole), (lint(None)[0], lint(None)[1][0]))  # no base: the whole repo, as a local run
+            self.assertEqual(whole, lint("0" * 40)[1][0])  # a base git can't resolve: the whole repo
+            self.assertEqual(1, lint("main", "1")[0])  # a failed hook fails the range run too
+            code, calls = lint(None, "1")
+            self.assertEqual((1, 2), (code, len(calls)))  # a failed hook fails it, after the lint: tasks ran
 
 
 class RootCiTiersTest(unittest.TestCase):

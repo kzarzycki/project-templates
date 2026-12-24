@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from tests.test_agent_layer_generation import LEAVES, MISE, ROOT, mise_config, render
+from tests.test_agent_layer_generation import LEAVES, MISE, ROOT, linter_tool, mise_config, render
 from tests.test_loop_switch import LOOP_TEXT
 
 FORMS = ".github/ISSUE_TEMPLATE"
@@ -170,11 +170,10 @@ class LoopFormsTest(unittest.TestCase):
     def test_the_workflow_passes_actionlint_and_zizmor(self) -> None:
         project = self.projects[0][2]
         workflow = project / ".github/workflows/issue-lint.yml"
-        tools = mise_config(project)["tools"]
         for tool, command in (("actionlint", ["actionlint", str(workflow)]),
                               ("zizmor", ["zizmor", "--offline", "--no-progress", str(workflow)])):
             with self.subTest(tool=tool):
-                done = subprocess.run([MISE, "exec", f"{tool}@{tools[tool]}", "--", *command], capture_output=True, text=True)
+                done = subprocess.run([MISE, "exec", linter_tool(project, tool), "--", *command], capture_output=True, text=True)
                 if done.returncode and ("No such file" in done.stderr + done.stdout or "failed to install" in done.stderr):
                     self.skipTest(f"{tool} cannot be installed here: {done.stderr.strip()[-200:]}")
                 self.assertEqual(0, done.returncode, done.stdout + done.stderr)

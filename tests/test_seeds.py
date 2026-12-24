@@ -283,10 +283,10 @@ class MiseMergeTest(unittest.TestCase):
     the update stops, naming each, and leaves both lines for the owner to choose from."""
 
     def test_a_tool_pinned_twice_by_the_merge_stops_the_update_naming_the_keys(self) -> None:
-        # The project's own pins after the last line of [tools]; the template pins both now (authoring/content's node
-        # runs markdownlint), at other lines. gitleaks' two lines are the same: it stops all the same. Each [[entry]] of
+        # The project's own pins after the last line of [tools]; the template pins both now (uv installs
+        # the pipx: tools), at other lines. gitleaks' two lines are the same: it stops all the same. Each [[entry]] of
         # an array of tables, and a line inside a task's run string, sets nothing twice.
-        own = 'node = "22"\ngitleaks = "8.30.1"\n'
+        own = 'uv = "0.10.0"\ngitleaks = "8.30.1"\n'
         entries = '[[ours]]\nname = "a"\n\n[[ours]]\nname = "b"\n\n'
 
         def pin(project: Path) -> None:
@@ -301,11 +301,11 @@ class MiseMergeTest(unittest.TestCase):
         message = [line for line in result.stderr.splitlines() if line.startswith("_post_merge.py: mise.toml")]
         self.assertEqual(1, len(message), result.stderr)
         self.assertTrue(message[0].startswith("_post_merge.py: mise.toml is not valid TOML: Cannot overwrite a value"), message)
-        self.assertIn("; the merge set these twice: [tools] sets node twice; [tools] sets gitleaks twice. Keep one of each",
+        self.assertIn("; the merge set these twice: [tools] sets uv twice; [tools] sets gitleaks twice. Keep one of each",
                       message[0])
         lines = (project / "mise.toml").read_text().splitlines()
-        self.assertIn('node = "22"', lines)  # the project's
-        self.assertEqual(1, sum(line.startswith('node = "24"') for line in lines))  # the template's
+        self.assertIn('uv = "0.10.0"', lines)  # the project's
+        self.assertEqual(1, sum(line.startswith('uv = "0.11.29"') for line in lines))  # the template's
         self.assertEqual(2, lines.count('gitleaks = "8.30.1"'))
 
     def test_a_table_declared_twice_by_the_merge_stops_the_update_naming_it(self) -> None:
@@ -334,7 +334,7 @@ class MiseMergeTest(unittest.TestCase):
         # twice. TOML reads the file, so the names are TOML's.
         def write_differently(project: Path) -> None:
             mise = project / "mise.toml"
-            pin = '# our pins: """ see below\n"node" = { version = "22" }\n'
+            pin = '# our pins: """ see below\n"uv" = { version = "0.10.0" }\n'
             text = mise.read_text().replace('fnox = "1.30.0"\n', f'fnox = "1.30.0"\n{pin}', 1)
             script = "[tasks.'lint:pack-lock']\nrun = '''\npython3 - <<'EOF'\n\"\"\"Our check.\nx = 1\nx = 2\n\"\"\"\nEOF\n'''\n"
             script += 'description = "ours"\ndescription = "still ours"\n\n'
@@ -352,7 +352,7 @@ class MiseMergeTest(unittest.TestCase):
         self.assertEqual(['[ours] sets name twice', '[tasks."lint:pack-lock"] sets description twice',
                           '[tasks.mine.run] sets wait twice', '[tasks.mine] sets run twice', '[tasks.ours] sets "a=b" twice',
                           '[tasks.ours] sets run twice',
-                          '[tools] sets node twice', 'table [tasks."lint:pack-lock"] is declared twice'], sorted(named))
+                          '[tools] sets uv twice', 'table [tasks."lint:pack-lock"] is declared twice'], sorted(named))
 
     def test_a_file_with_conflict_markers_is_left_to_the_owner(self) -> None:
         # The same table at the end of the file, where the template adds its own last tasks: the merge marks a conflict,

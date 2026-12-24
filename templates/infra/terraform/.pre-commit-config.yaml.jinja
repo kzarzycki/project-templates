@@ -1,26 +1,26 @@
 # Managed by Copier — edit the template, then `copier update`.
-default_install_hook_types: [pre-commit, commit-msg, pre-push]
-{% if include_mise -%}
+# Run on the whole repo: {% if include_mise %}mise run check:lint{% else %}pre-commit run --all-files{% endif %}   ·   Update pins: pre-commit autoupdate
+default_install_hook_types: [pre-commit, commit-msg, pre-push{% if include_mise %}, post-checkout{% endif %}]
 # A hook runs at the pre-commit stage unless it names its stage.
 default_stages: [pre-commit]
 repos:
-{% include "templates/_base/_precommit_hooks.yml.jinja" %}
-      - id: lint:terraform-fmt
-        name: lint:terraform-fmt
-        entry: mise run lint:terraform-fmt --
+{% include "templates/_base/_precommit.yml.jinja" %}
+{% if include_mise -%}
+{% include "templates/_base/_precommit_hooks.yml.jinja" %}      # The terraform and tflint mise.toml pins. terraform validate needs `terraform init` with provider
+      # downloads, too heavy for a commit: mise run check:lint runs it (lint:terraform-validate).
+      - id: terraform-fmt
+        name: terraform fmt
+        entry: mise exec -- terraform fmt
         language: system
-      # tflint lints the modules from their directories, so the hook passes it no files. terraform
-      # validate needs `terraform init` with provider downloads, too heavy for a commit: CI runs it.
-      - id: lint:tflint
-        name: lint:tflint
-        entry: mise run lint:tflint --
+        files: \.(tf|tfvars|tftest\.hcl)$
+        require_serial: true
+      # tflint lints the modules from their directories, so the hook passes it no files.
+      - id: tflint
+        name: tflint
+        entry: mise exec -- sh -c 'tflint --init && tflint --recursive'
         language: system
         pass_filenames: false
-{% else -%}
-# Run locally: pre-commit run --all-files   ·   Update pins: pre-commit autoupdate
-repos:
-{% include "templates/_base/_precommit.yml.jinja" %}
-  # terraform_validate is intentionally omitted — it needs `terraform init` with
+{% else %}  # terraform_validate is intentionally omitted — it needs `terraform init` with
   # provider downloads, too heavy/fragile for a commit hook. CI runs it.
   - repo: https://github.com/antonbabenko/pre-commit-terraform
     rev: v1.108.0

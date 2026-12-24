@@ -59,6 +59,9 @@ REWRITTEN = {
     # (keyed with their comments, which code() reads before it drops comments: the plan job's own lines stay compared)
     "actions: read # a narrowed PR's test part, test:affected, downloads the default branch's testmon data": "",
     "GH_TOKEN: ${{ github.token }} # gh lists the testmon data for test:affected": "",
+    # the part and lint jobs gained a cache of the pre-commit hooks' tools
+    "- uses: actions/cache": "",
+    """with: { path: ~/.cache/pre-commit, key: "pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}" }""": "",
 }
 # `pre-commit run` in a step, and the same run through mise (mise exec / mise x), which installs its tools
 PRE_COMMIT_RUN = re.compile(r"(?<![\w-])pre-commit\s+run(?![\w-])")
@@ -72,11 +75,10 @@ def code(lines: list[str]) -> list[str]:
     Text the template once wrote reads as the text that replaced it (REWRITTEN)."""
     found = []
     for line in lines:
-        line = line.rstrip("\n")
+        line = re.sub(r"(uses: [^@\s]+)@\S+", r"\1", line.rstrip("\n"))
         for old, new in REWRITTEN.items():
             line = line.replace(old, new)
         line = re.sub(r"(^|\s+)#( .*)?$", "", line)
-        line = re.sub(r"(uses: [^@\s]+)@\S+", r"\1", line)
         if line.strip():
             found.append(line)
     indent = lambda line: len(line) - len(line.lstrip())

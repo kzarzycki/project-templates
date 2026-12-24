@@ -7,6 +7,9 @@
 ```bash
 uv tool install pre-commit    # if not already installed
 pre-commit install            # enable git hooks
+{% if include_mise -%}
+pre-commit install -t post-checkout --allow-missing-config   # a checkout without the config still passes
+{% endif -%}
 python3 scripts/validate-skill.py   # validate the skill package
 ```
 

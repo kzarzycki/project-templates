@@ -8,6 +8,9 @@
 uv sync                       # install dbt-core + adapter
 uv tool install pre-commit    # if not already installed
 pre-commit install            # enable git hooks
+{% if include_mise -%}
+pre-commit install -t post-checkout --allow-missing-config   # a checkout without the config still passes
+{% endif -%}
 uv run dbt deps               # install dbt packages
 uv run dbt parse              # validate the project (no warehouse needed)
 ```

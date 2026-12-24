@@ -57,29 +57,45 @@ template, or any `copier update`) it installs no hooks and leaves the repo's own
 
 ## The checks: `mise run check`
 
-With `include_mise=true` every check is a mise task, and each tool's version
-lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
+Linters are pre-commit hooks, with mise or without. `.pre-commit-config.yaml` is
+the one list of them, and pre-commit does what a linter needs around it: it picks
+the files, installs the tool at the hook's `rev:` and runs it on a commit's staged
+files or, with `--all-files`, on the repo.
 
-- `lint:<tool>` is one task per linter or formatter. Run with no files it
-  checks the whole repo; the commit hook passes the staged files. A fixer task
-  rewrites the files and fails when it changed one.
-  `lint:json` skips the paths matching `LINT_JSON_SKIP`, an ERE the project
-  sets under `[env]` in `mise.toml`, for files with a `.json` name that hold no JSON.
-- `lint:ghalint` runs [ghalint](https://github.com/suzuki-shunsuke/ghalint) on
-  `.github/workflows/`. Among its policies, `job_timeout_minutes_is_required`
+- A linter that ships a hook runs from its own repo: the `pre-commit-hooks` checks,
+  gitleaks, detect-secrets, actionlint, zizmor, the Conventional Commit check and
+  markdownlint. `mise run deps:renovate` moves each `rev:`.
+- A linter the project's lock file pins (ruff, biome, spotless) is a `repo: local`
+  hook that runs the locked version, so the hook, an editor and `uv run ruff` agree.
+  Without mise ruff comes from its own hook repo.
+- The project's own checks are `repo: local` hooks too: a tracked `.env`, broken
+  symlinks and, with mise, [ghalint](https://github.com/suzuki-shunsuke/ghalint) (it ships no hook)
+  and the pre-push checks. Among ghalint's policies, `job_timeout_minutes_is_required`
   ([012](https://github.com/suzuki-shunsuke/ghalint/blob/main/docs/policies/012.md))
   fails a job with no `timeout-minutes`, so a hung job stops at its limit and
-  not at GitHub's 6 hours. It runs in `mise run check` and the commit hook, so it
-  costs no Actions minutes.
-- `check:lint` (aliases `lint`, `fmt`) runs every `lint:` task, with or
-  without pre-commit installed.
+  not at GitHub's 6 hours.
+- To leave a file out of a hook, add it to that hook's `exclude`: `check-json`
+  already leaves out `.jsonc`, and the rewriting hooks the folders APM manages.
+- The gitleaks hook scans the files it is given (`scripts/gitleaks-files`), where
+  gitleaks' own entry reads staged changes only and so finds nothing in CI.
+
+With `include_mise=true` every check is reached through a mise task:
+
+- `check:lint` (aliases `lint`, `fmt`) runs every pre-commit hook on the whole
+  repo, then each `lint:` task. A fixer rewrites the files and fails the run when
+  it changed one. One hook alone: `pre-commit run <hook> --all-files`.
+- A `lint:` task is a check that is not about a list of files: `lint:commit-msg`
+  (the branch's commit messages), `lint:pack-lock`, `lint:loop-config`, and a
+  type's own `lint:tsc` or `lint:terraform-validate`. A project adds its own the same way.
 - The rendered CI also has a `lint` job (the check `loop / lint`, which `setup:github` requires
   under the name `ci.yml` gives it) that runs `check:lint` on every PR push (and each queue entry) with
   no tests and no build, whatever the project does to the rest of its gate, such
   as gating only in the merge queue. It sets `LINT_BASE` to the change's base, so
-  `files-or-repo` lints only the files changed since the merge base, and the
+  `check:lint` runs the hooks only on the files changed since the merge base, and on the
   whole repo when the base can't be resolved. `check:lint` has no path filter in
-  `.github/check-paths.yml`. Cost: about 1 minute (0.5 to 2) per push.
+  `.github/check-paths.yml`. Cost: about 1 minute (0.5 to 2) per push. The hooks'
+  tools are cached per `.pre-commit-config.yaml`; the first run after a change to that file
+  builds gitleaks and actionlint from source, which adds some minutes.
 - `check:unit` runs the tests through `scripts/gate-slot`, which holds one of the
   host's `GATE_SLOTS` (default 1) so parallel agents' gates queue instead of
   overloading one machine, and exports `GATE_JOBS` (the free cores; every core under `CI=true`; a value the caller set is kept) for a
@@ -97,10 +113,6 @@ lives once, in `mise.toml` `[tools]` or the toolchain's lock file:
 A task's `run` is one command or a few lines. A longer program is a script in `scripts/` (`Scripts/` in an Apple
 project), which `copier update` keeps current: `agent-sync` (`agent:sync`), `agent_intake.py` (`agent:intake`),
 `pack_lock.py` (`lint:pack-lock`) and `ci_parts.py` (`ci:parts`).
-
-`.pre-commit-config.yaml` holds only `repo: local` hooks with
-`language: system`; each hook's entry is `mise run lint:<tool> --`, so pre-commit
-only stashes unstaged changes and passes the staged files.
 
 Generated CI runs the same tasks. A `plan` job runs `mise run ci:parts`, which
 lists the `check:` parts (all but `check:all`) this change needs. It lists the
@@ -264,6 +276,11 @@ hundreds of vendored files.
   install and prints the error into the session when the install fails. It is
   committed because a pack can't ship it: the pack isn't there before the
   install. Claude Code on the web runs it too.
+- A new worktree gets the packs by itself: a `post-checkout` hook runs
+  `.agents/scripts/install-packs.sh checkout` when a branch checkout has no installed skill. It copies the main
+  checkout's installed trees (copy-on-write where the filesystem has it) when that checkout installed the same
+  `apm.yml` and `apm.lock.yaml`, else runs `mise run agent:sync -- --frozen`, and only prints the command if that fails. A project generated earlier installs the hook with
+  `mise run setup:dev` after `copier update`.
 - Codex cloud has no SessionStart hook: add `apm install --frozen` to the
   environment's setup script in the Codex UI.
 - `loop-ci.yml`, `loop-checks.yml` and `issue-lint.yml` install the packs before
@@ -429,7 +446,7 @@ is installed or configured is first tried on the next PR. Two jobs of `loop-ci.y
 (with `include_ci`) try it earlier; both run `.agents/scripts/gate-check.sh`, and
 both act only on a change to `.github/workflows/`, `.gatekeeper.yml`,
 `.agents/loop.*`, `.gitignore`, `apm.yml`, `apm.lock.yaml`, `mise.toml`,
-`.mise/conf.d/`, `.agents/scripts/`, `.claude/settings.json`, `.claude/apm-hooks.json` or
+`.mise/conf.d/`, `.agents/scripts/`, `.agents/skills/`, `.claude/settings.json`, `.claude/apm-hooks.json` or
 `.codex/hooks.json`. The `rehearsal` job, part of `loop-check`, clones the PR's
 merge result as the default branch, installs and judges the PR there with
 `.agents/scripts/gate-judge.sh` (which `ci:approvals` calls too), and fails when the
@@ -921,6 +938,23 @@ An update past `v0.31.0-dev.4` moves the programs of `agent:sync`, `agent:intake
 of `mise.toml` into `scripts/` (`agent-sync`, `agent_intake.py`, `pack_lock.py`, `ci_parts.py`). The tasks keep their
 names, flags and output. A project that edited one of those `run` strings gets a conflict there: move the edit to the script.
 
+The same update makes pre-commit the owner of the linters. With mise on, `.pre-commit-config.yaml` called one
+`lint:<tool>` task per linter; now it names each linter's own hook, and those tasks, their tool pins in `mise.toml` and
+`scripts/files-or-repo` are gone. `check:lint` stays the entry point and CI's check names stay as they are.
+
+- A project with its own hooks in `.pre-commit-config.yaml` may get a conflict there: take the template's list and add yours.
+- A `lint:` task of the project's own still runs in `check:lint`. If it calls `files-or-repo`, the update keeps that script and
+  says so; a hook with `files` and `exclude` does the same job.
+- `LINT_JSON_SKIP` is no longer read: move its pattern to the `exclude` of the hook `check-json`. The update names
+  each file that sets it or that calls a `lint:` task that is gone.
+- `APM_MANAGED` is no longer set: a fixer task of yours that skips it needs it under `[env]` again. The update says so.
+- Renovate now bumps the hooks' `rev:` lines too. A loop project's `.gatekeeper.yml` is its own, so add
+  `.pre-commit-config.yaml` to `bot_lanes.renovate.paths` there by hand.
+- Run `mise run setup:dev` once: it installs the hooks' tools. Building gitleaks and actionlint takes some minutes the
+  first time and nothing after that.
+- The hooks also check more than before when mise is off: the secret scan, the merge-conflict and the 1 MB checks now read the
+  whole repo in CI, where they passed unread.
+
 Updating to v0.10.0 moved the pack to `^0.21.0` (a caret on 0.x:
 `^0.18.0` never takes 0.19.0, nor `^0.20.0` 0.21.0); run
 `mise run agent:intake -- --refresh`, then `agent:sync`, and commit what they
@@ -1271,7 +1305,7 @@ git commit -m "chore: set up the adopted repo"
 - `git add -u` stages only files git already tracks, so nothing untracked lands in the commit.
 - `mise run setup:dev` installs the dependencies and the git hooks that `--skip-tasks` skipped. `mise run
   check:all` runs every check CI runs, and passes before the adoption is done. The template's linters now run on
-  the repo's own code too, so expect findings there: a file the formatter would rewrite fails `lint:ruff-format`.
+  the repo's own code too, so expect findings there: a file the formatter would rewrite fails the `ruff-format` hook.
   A repo with no tests yet adds one first, because `check:unit` runs pytest, which exits 5 when it collects none.
 - The last commit records what the setup and the checks left behind: the lock file `setup:dev` writes (`uv.lock`,
   or `package-lock.json` on node) and the test and fixes `check:all` asked for. Step 4 needs it, because

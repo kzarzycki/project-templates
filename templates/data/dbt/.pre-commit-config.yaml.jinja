@@ -1,19 +1,19 @@
 # Managed by Copier — edit the template, then `copier update`.
-default_install_hook_types: [pre-commit, commit-msg, pre-push]
-{% if include_mise -%}
+# Run on the whole repo: {% if include_mise %}mise run check:lint{% else %}pre-commit run --all-files{% endif %}   ·   Update pins: pre-commit autoupdate
+default_install_hook_types: [pre-commit, commit-msg, pre-push{% if include_mise %}, post-checkout{% endif %}]
 # A hook runs at the pre-commit stage unless it names its stage.
 default_stages: [pre-commit]
 repos:
-{% include "templates/_base/_precommit_hooks.yml.jinja" %}
-      - id: lint:sqlfluff
-        name: lint:sqlfluff
-        entry: mise run lint:sqlfluff --
-        language: system
-{% else -%}
-# Run locally: pre-commit run --all-files   ·   Update pins: pre-commit autoupdate
-repos:
 {% include "templates/_base/_precommit.yml.jinja" %}
-  - repo: https://github.com/sqlfluff/sqlfluff
+{% if include_mise -%}
+{% include "templates/_base/_precommit_hooks.yml.jinja" %}      # sqlfluff from the project's environment: uv.lock pins it, and it needs the project's dbt to render the models.
+      - id: sqlfluff-fix
+        name: sqlfluff fix
+        entry: mise exec -- uv run sqlfluff fix
+        language: system
+        files: \.sql$
+        require_serial: true
+{% else %}  - repo: https://github.com/sqlfluff/sqlfluff
     rev: 4.2.2
     hooks:
       - id: sqlfluff-lint

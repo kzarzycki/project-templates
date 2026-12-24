@@ -5,10 +5,6 @@ tflint = "0.63.1"
 {% include "templates/_base/_mise_agent_tasks.part" %}
 {% include "templates/_base/_mise_tasks.part" %}
 
-[tasks."lint:terraform-fmt"]
-description = "Formats the Terraform files (terraform fmt); fixes in place."
-run = 'scripts/files-or-repo --fixer --only "\.(tf|tfvars|tftest\.hcl)$" terraform fmt --'
-
 [tasks."lint:terraform-validate"]
 alias = "validate"
 description = "Validates every root module offline (no backend; init fetches only the providers it declares)."
@@ -26,10 +22,6 @@ for dir in $roots; do
   TF_DATA_DIR=.terraform/offline terraform -chdir="$dir" validate || exit 1
 done
 '''
-
-[tasks."lint:tflint"]
-description = "Lints the Terraform modules with tflint."
-run = "tflint --init && tflint --recursive"
 
 [tasks."test:fast"]
 alias = "test"
@@ -61,7 +53,7 @@ run = "scripts/gate-slot mise run --skip-tools test:unit"
 [tasks."setup:dev"]
 alias = "bootstrap"
 description = "Installs the git hooks on a fresh checkout."
-run = "pre-commit install --allow-missing-config --install-hooks -t pre-commit -t commit-msg -t pre-push"
+run = "pre-commit install --allow-missing-config --install-hooks -t pre-commit -t commit-msg -t pre-push -t post-checkout"
 
 {% if include_fnox -%}
 # Provider credentials come from the fnox profile "infra" (see fnox.toml), so a coding

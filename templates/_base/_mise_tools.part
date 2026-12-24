@@ -3,12 +3,6 @@ pre-commit = "4.6.0"
 {% if not leaf_pins_uv -%}
 uv = "0.11.29"  # mise installs the pipx: tools with uv
 {% endif -%}
-# The lint: tasks' tools; each version lives only here.
-"pipx:pre-commit-hooks" = "6.0.0"
-"pipx:detect-secrets" = "1.5.0"
-"pipx:conventional-pre-commit" = "4.4.0"
 "pipx:copier" = "9.17.0"  # deps:renovate applies template updates with it
 gitleaks = "8.30.1"
-actionlint = "1.7.12"
-zizmor = "1.27.0"
-ghalint = "1.6.0"  # job timeouts and other workflow policies
+ghalint = "1.6.0"  # job timeouts and other workflow policies; gitleaks runs check:secrets. The other linters' versions are in .pre-commit-config.yaml
