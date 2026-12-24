@@ -15,7 +15,7 @@ mise run check                # the lints + {{ gate_script }}, as CI runs them
 {% else -%}
 ```bash
 uv tool install pre-commit    # if not already installed
-pre-commit install --allow-missing-config   # enable git hooks
+pre-commit install            # enable git hooks
 ./{{ gate_script }}  # the merge check
 ```
 {% endif %}
