@@ -27,6 +27,7 @@ question cannot choose it, which is why the choice lives in a script.
 
 - **stable** (`vX.Y.Z`): a dev tag that rendered and passed every toolchain's checks. The scheduled
   `promote.yml` run tags it, nothing by hand.
+  Before a promotion, run the generated workflows on GitHub ([docs/releasing.md](docs/releasing.md)).
 - **dev** (`vX.Y.0-dev.N`): every green `main`, tagged by `release-next.yml`.
 
 Plain `copier copy` renders the newest stable tag, so it works without the script:
