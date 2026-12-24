@@ -432,7 +432,7 @@ is installed or configured is first tried on the next PR. Two jobs of `loop-ci.y
 (with `include_ci`) try it earlier; both run `.agents/scripts/gate-check.sh`, and
 both act only on a change to `.github/workflows/`, `.gatekeeper.yml`,
 `.agents/loop.*`, `.gitignore`, `apm.yml`, `apm.lock.yaml`, `mise.toml`,
-`.mise/conf.d/`, `.agents/scripts/`, `.claude/settings.json`, `.claude/apm-hooks.json` or
+`.mise/conf.d/`, `.agents/scripts/`, `.agents/skills/`, `.claude/settings.json`, `.claude/apm-hooks.json` or
 `.codex/hooks.json`. The `rehearsal` job, part of `loop-check`, clones the PR's
 merge result as the default branch, installs and judges the PR there with
 `.agents/scripts/gate-judge.sh` (which `ci:approvals` calls too), and fails when the

@@ -85,4 +85,4 @@ jobs:
 {% if merge_queue %}          QUEUE_HEAD: {% raw %}${{ github.event.workflow_run.head_sha }}{% endraw %}
 {% endif %}          RUN_URL: {% raw %}${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}{% endraw %}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: mise run ci:approvals # installs the packs and judges: .agents/scripts/gate-judge.sh
+        run: mise run ci:approvals # {% if include_agent_layer and skills == 'installed' %}installs the packs and judges{% else %}judges with the committed skills{% endif %}: .agents/scripts/gate-judge.sh
