@@ -3,6 +3,7 @@ worktree (#381). Real git, pre-commit and mise; a fake apm."""
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,12 @@ echo "$@" >> "$APM_CALLS"
 for tree in .agents .claude; do mkdir -p $tree/skills/demo && touch $tree/skills/demo/SKILL.md; done
 mkdir -p .claude/hooks && touch .claude/hooks/demo.sh
 """
+
+
+DEPLOYED = (".agents/skills/demo/SKILL.md", ".claude/skills/demo/SKILL.md", ".claude/hooks/demo.sh")
+# as apm writes it: each deployed file, here empty, with its sha256
+LOCK = "lockfile_version: '1'\ndependencies:\n- deployed_file_hashes:\n" + "".join(
+    f"    {path}: sha256:{hashlib.sha256(b'').hexdigest()}\n" for path in DEPLOYED)
 
 
 class WorktreeAgentSyncTest(unittest.TestCase):
@@ -48,7 +55,7 @@ class WorktreeAgentSyncTest(unittest.TestCase):
             MISE_TASK_RUN_AUTO_INSTALL="false",
         )
         self.run_in(self.project, "git", "init", "-qb", "main")
-        (self.project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        (self.project / "apm.lock.yaml").write_text(LOCK)
         commit_project(self.project, "render")
         self.run_in(self.project, "pre-commit", "install")
 
@@ -75,26 +82,92 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         self.assertEqual(2, self.installs())
         self.assertTrue((self.worktree / ".agents/skills/demo/SKILL.md").is_file())
 
-    def test_matching_pins_are_copied_from_the_main_checkout_without_apm(self) -> None:
+    def add_worktree(self, *args: str, **env: str) -> str:
+        return self.run_in(self.project, "git", "worktree", "add", *(args or ("-b", "work")), str(self.worktree), **env)
+
+    def install_in_main(self) -> None:
         self.run_in(self.project, "sh", ".agents/scripts/install-packs.sh")
         self.assertEqual(1, self.installs())
-        (self.project / ".agents/skills/demo/SKILL.md").write_text("the main checkout's")
-        self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree))
+
+    def test_matching_pins_are_copied_from_the_main_checkout_without_apm(self) -> None:
+        self.install_in_main()
+        (self.project / ".codex").mkdir(exist_ok=True)
+        (self.project / ".codex/.env").write_text("secret")
+        self.add_worktree()
         self.assertEqual(1, self.installs())
-        copied = self.worktree / ".agents/skills/demo/SKILL.md"
-        self.assertEqual("the main checkout's", copied.read_text())
-        self.assertFalse(copied.is_symlink())
-        for path in (".claude/skills/demo/SKILL.md", ".claude/hooks/demo.sh", "apm_modules/.installed-lock"):
+        for path in (*DEPLOYED, "apm_modules/.installed-lock"):
             self.assertTrue((self.worktree / path).is_file(), path)
+            self.assertFalse((self.worktree / path).is_symlink(), path)
+        self.assertFalse((self.worktree / ".codex/.env").exists(), "only pack outputs are copied")
+        (self.worktree / DEPLOYED[0]).write_text("edited")
+        self.assertEqual("", (self.project / DEPLOYED[0]).read_text())
+
+    def test_the_hook_installs_into_the_new_worktree_whatever_claude_project_dir_names(self) -> None:
+        self.install_in_main()
+        self.add_worktree(CLAUDE_PROJECT_DIR=str(self.project))
+        self.assertTrue((self.worktree / DEPLOYED[0]).is_file())
+
+    def check_installs_instead(self) -> None:
+        self.add_worktree()
+        self.assertEqual(2, self.installs())
+
+    def test_a_file_missing_from_the_main_checkout_installs(self) -> None:
+        self.install_in_main()
+        (self.project / ".claude/hooks/demo.sh").unlink()
+        self.check_installs_instead()
+
+    def test_a_file_edited_in_the_main_checkout_installs(self) -> None:
+        self.install_in_main()
+        (self.project / DEPLOYED[0]).write_text("edited")
+        self.check_installs_instead()
+
+    def test_a_manifest_changed_since_the_last_install_installs(self) -> None:
+        self.install_in_main()
+        with (self.project / "apm.yml").open("a") as manifest:
+            manifest.write("# changed\n")
+        commit_project(self.project, "manifest")
+        self.check_installs_instead()
+
+    def test_a_lock_changed_since_the_last_install_installs(self) -> None:
+        self.install_in_main()
+        with (self.project / "apm.lock.yaml").open("a") as lock:
+            lock.write("# changed\n")
+        commit_project(self.project, "lock")
+        self.check_installs_instead()
+
+    def test_a_failed_copy_installs(self) -> None:
+        self.install_in_main()
+        fake_cp = self.calls.parent / "bin/cp"
+        fake_cp.write_text("#!/bin/sh\nexit 1\n")
+        fake_cp.chmod(0o755)
+        self.check_installs_instead()
 
     def test_other_pins_than_the_main_checkouts_are_installed(self) -> None:
-        self.run_in(self.project, "sh", ".agents/scripts/install-packs.sh")
-        self.run_in(self.project, "git", "switch", "-qc", "bumped")
-        (self.project / "apm.lock.yaml").write_text("lockfile_version: '1'\n# bumped\n")
-        commit_project(self.project, "bump")
+        for name in ("apm.yml", "apm.lock.yaml"):
+            with self.subTest(name):
+                self.setUp()
+                self.install_in_main()
+                self.run_in(self.project, "git", "switch", "-qc", "bumped")
+                with (self.project / name).open("a") as pins:
+                    pins.write("# bumped\n")
+                commit_project(self.project, "bump")
+                self.run_in(self.project, "git", "switch", "-q", "main")
+                self.run_in(self.project, "git", "worktree", "add", str(self.worktree), "bumped")
+                self.assertEqual(2, self.installs())
+
+    def test_a_tracked_dangling_link_survives_the_checkout(self) -> None:
+        self.install_in_main()
+        link = self.project / ".claude/skills/demo"
+        self.run_in(self.project, "git", "switch", "-qc", "linked")
+        shutil.rmtree(link)
+        link.symlink_to("../../missing")
+        self.run_in(self.project, "git", "add", "-f", str(link))
+        commit_project(self.project, "link")
         self.run_in(self.project, "git", "switch", "-q", "main")
-        self.run_in(self.project, "git", "worktree", "add", str(self.worktree), "bumped")
-        self.assertEqual(2, self.installs())
+        link.mkdir(parents=True)
+        (link / "SKILL.md").touch()
+        self.run_in(self.project, "git", "worktree", "add", str(self.worktree), "linked", APM_FAILS="1")
+        self.assertTrue((self.worktree / ".claude/skills/demo").is_symlink())
 
     def test_ci_and_a_file_checkout_install_nothing(self) -> None:
         self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree), CI="true")

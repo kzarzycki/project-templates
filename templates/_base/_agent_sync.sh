@@ -188,5 +188,5 @@ fi
 rm -rf .agent-intake
 {%- if skills == 'installed' %}
 # what this checkout now holds, so a session start installs nothing and a new worktree can copy it
-if [ -f apm.lock.yaml ]; then mkdir -p apm_modules && cksum < apm.lock.yaml > apm_modules/.installed-lock; fi
+if [ -f apm.lock.yaml ]; then mkdir -p apm_modules && cat apm.yml apm.lock.yaml | cksum > apm_modules/.installed-lock; fi
 {%- endif %}
