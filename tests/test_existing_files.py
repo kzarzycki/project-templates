@@ -241,10 +241,15 @@ class LintLeftoversTest(unittest.TestCase):
         self.assertIn(".github/workflows/own.yml names lint:ruff (now the hook ruff-check)", said[0])
         self.assertIn("mise.toml names LINT_JSON_SKIP", said[1])  # lint:yaml is the project's own: not named
 
-    def test_a_nested_script_of_the_projects_own_keeps_files_or_repo(self) -> None:
-        said, project = self.leftovers({"scripts/lint/own": "scripts/files-or-repo check-yaml --\n"})
-        self.assertTrue((project / "scripts/files-or-repo").is_file())
-        self.assertIn("which scripts/lint/own calls", said[0])
+    def test_a_script_of_the_projects_own_keeps_files_or_repo_wherever_it_lives(self) -> None:
+        for script in ("scripts/lint/own", "tools/lint/own"):
+            with self.subTest(script):
+                said, project = self.leftovers({script: "scripts/files-or-repo true -- && mise run --skip-tools lint:yaml\n",
+                                                "docs/how.md": "scripts/files-or-repo\n"})
+                self.assertTrue((project / "scripts/files-or-repo").is_file())
+                self.assertIn(f"which {script} calls", said[0])
+                self.assertIn(f"{script} names lint:yaml (now the hook check-yaml)", said[1])
+                self.assertEqual(2, len(said), said)
 
     def test_a_conflicted_file_still_names_the_dropped_tasks(self) -> None:
         [said] = self.leftovers({"mise.toml": '<<<<<<< before updating\nrun = "mise run lint:eof -- # mine"\n=======\n>>>>>>> after updating\n'})[0]

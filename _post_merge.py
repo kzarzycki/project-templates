@@ -290,6 +290,13 @@ def callers() -> dict[str, str]:
         for path in Path().glob(pattern):
             if path.is_file() and str(path) not in FILES_OR_REPO:
                 found[str(path)] = path.read_text(errors="replace")
+    # a script of the project's can live anywhere: any tracked file that names one, prose aside
+    grep = ["git", "grep", "-zlIE", r"[sS]cripts/files-or-repo|mise .*lint:|LINT_JSON_SKIP|APM_MANAGED",
+            "--", ".", ":!*.md", ":!*.mdx"]
+    done = subprocess.run(grep, capture_output=True, text=True, check=False)  # exit 1 is "no match"
+    for name in filter(None, done.stdout.split("\0")):
+        if name not in FILES_OR_REPO and Path(name).is_file():
+            found[name] = Path(name).read_text(errors="replace")
     return found
 
 
