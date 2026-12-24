@@ -231,6 +231,18 @@ class SkillsInstalledTest(unittest.TestCase):
             self.assertNotIn(".claude/skills/", (project / ".gitignore").read_text())
             commit(project, "updated")
 
+        # a project that answered `installed` keeps it on a later update
+        for flags in (("-d", "skills=installed"), ()):
+            copier("update", "--trust", "--defaults", "--skip-tasks", *flags, cwd=project)
+            self.assertEqual("installed", yaml.safe_load((project / ".copier-answers.yml").read_text())["skills"])
+            self.assertIn(".claude/skills/", (project / ".gitignore").read_text())
+            commit(project, "switched")
+
+    @mock.patch.dict(os.environ)
+    def test_skills_default_ignores_nothing_in_a_project_without_mise(self) -> None:
+        del os.environ["COPIER_SETTINGS_PATH"]
+        self.assertNotIn(".claude/skills", (render(include_mise=False) / ".gitignore").read_text())
+
     def test_installed_lets_git_add_the_projects_own_skill_symlink_and_ignores_vendor_skills(self) -> None:
         project = render(skills="installed", own_skills=["review"])
         subprocess.run(["git", "init", "-q"], cwd=project, check=True)

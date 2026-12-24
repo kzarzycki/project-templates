@@ -71,7 +71,8 @@ include_engineering_workflow:
 
 skills:
   type: str
-  default: installed
+  # a project without mise or the agent layer has nothing to install, so it must not ignore the trees (the question is hidden there)
+  default: "{{ 'installed' if include_mise and include_agent_layer else 'committed' }}"
   choices: [committed, installed]
   when: "{{ include_mise and include_agent_layer }}"
   help: "installed commits only apm.yml and apm.lock.yaml (plus the hook files apm merges into): a SessionStart hook and CI run `apm install --frozen` to deploy the pinned packs. committed keeps each deployed skill tree in the repo."
