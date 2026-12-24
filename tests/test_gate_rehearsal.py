@@ -1,5 +1,5 @@
-"""The gate rehearsal and canary (#387): .agents/scripts/gate-check.sh and gate-judge.sh in a rendered project with
-git-ignored packs. The install, mise, apm and the gatekeeper are the real ones; only the forge is fake
+"""The gate rehearsal and canary (#387): .agents/scripts/gate-check.sh and gate-judge.sh in a rendered project, with
+git-ignored packs and, in CommittedSkillsTest (#400), committed ones. The install, mise, apm and the gatekeeper are the real ones; only the forge is fake
 (tests/fixtures/gate_forge.py). IncidentTest is acceptance/387/rehearsal.sh."""
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from tests.test_agent_layer_generation import PACK_REF, ROOT, pin_pack, render
 OLD_PACK_REF = "engineering-v0.37.95-dev"
 CHECK = ".agents/scripts/gate-check.sh"
 JUDGE = ".agents/scripts/gate-judge.sh"
+GATEKEEPER = ".agents/skills/gatekeeper/scripts/gatekeeper.py"
 REASON = "::error::the reason: this job's read-only token refused a write"
 POLICY = ".gatekeeper.yml"
 
@@ -26,8 +27,8 @@ POLICY = ".gatekeeper.yml"
 class Project:
     """A rendered project as its default branch holds it, with one commit on top: the PR's merge result."""
 
-    def __init__(self, test: unittest.TestCase, ref: str | None = None) -> None:
-        self.path = render(skills="installed")
+    def __init__(self, test: unittest.TestCase, ref: str | None = None, skills: str = "installed") -> None:
+        self.path = render(skills=skills)
         scratch = Path(tempfile.mkdtemp(prefix="gate-rehearsal-"))
         test.addCleanup(shutil.rmtree, scratch, True)
         (scratch / "bin").mkdir()
@@ -224,7 +225,7 @@ class RehearsalTest(unittest.TestCase):
         project.commit("a judge that only says it ran")
         for name in (".github/workflows/approvals.yml", POLICY, ".agents/loop.yml", ".agents/loop.md", ".gitignore",
                      "apm.yml", "apm.lock.yaml", "mise.toml", ".mise/conf.d/loop.toml", ".agents/scripts/other.sh", ".claude/settings.json",
-                     ".claude/apm-hooks.json", ".codex/hooks.json"):
+                     ".claude/apm-hooks.json", ".codex/hooks.json", GATEKEEPER, ".agents/skills/github-tracker/scripts/other.py"):
             with self.subTest(name=name):
                 (project.path / name).parent.mkdir(parents=True, exist_ok=True)
                 with (project.path / name).open("a") as out:
@@ -469,6 +470,38 @@ class CanaryTest(unittest.TestCase):
         self.assertEqual((0, True), (done.returncode, "::warning::" in done.stdout), said(done))
 
 
+class CommittedSkillsTest(unittest.TestCase):
+    """The gate runs the committed copy of the gatekeeper, so a change to it is a change to the gate's setup."""
+
+    def committed(self) -> Project:
+        project = Project(self, PACK_REF, skills="committed")
+        self.assertEqual(GATEKEEPER, project.git("ls-files", GATEKEEPER))
+        return project
+
+    def test_a_deleted_gatekeeper_script_fails_the_rehearsal_and_the_canary(self) -> None:
+        project = self.committed()
+        before = project.git("rev-parse", "HEAD")
+        project.git("rm", "-q", GATEKEEPER)
+        project.commit("delete only the gatekeeper script")
+        for name, done in (("rehearsal", project.rehearse()), ("canary", project.canary(before))):
+            with self.subTest(name=name):
+                self.assertEqual(1, done.returncode, said(done))
+                self.assertNotIn("skipped", done.stdout)
+                self.assertIn("the gatekeeper skill is not installed", done.stderr)
+                self.assertIn("::error::the gate could not judge", done.stdout)
+
+    def test_a_change_to_the_gatekeepers_scripts_alone_is_judged_and_a_source_change_is_skipped(self) -> None:
+        project = self.committed()
+        for changed, expected in (("src/agent_layer_test/more.py", "skipped"),
+                                  (GATEKEEPER, "the gate reached a decision on PR #5")):
+            before = project.git("rev-parse", "HEAD")
+            project.change(changed)
+            for name, done in (("rehearsal", project.rehearse()), ("canary", project.canary(before))):
+                with self.subTest(changed=changed, name=name):
+                    self.assertEqual(0, done.returncode, said(done))
+                    self.assertIn(expected, done.stdout)
+
+
 class InstallTest(unittest.TestCase):
     """gate-judge.sh's install against a fake mise: which apm command it runs, and that a failed one exits 2."""
 
@@ -498,6 +531,21 @@ class InstallTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_the_install_comments_render_only_where_the_install_does(self) -> None:
+        for skills, installs in (("installed", True), ("committed", False)):
+            with self.subTest(skills=skills):
+                project = render(skills=skills)
+                judge = (project / JUDGE).read_text()
+                head = judge[: judge.index("set -eu")]
+                [step] = [line for line in (project / ".github/workflows/approvals.yml").read_text().splitlines()
+                          if "run: mise run ci:approvals" in line]
+                self.assertEqual(installs, "apm install" in judge)
+                self.assertEqual(installs, "install the packs, then judge" in head)
+                self.assertEqual(installs, "a failed install exits 2" in head)
+                self.assertEqual(installs, "# installs the packs and judges:" in step)
+                self.assertEqual(not installs, "judge the PR with the committed skills" in head)
+                self.assertEqual(not installs, "# judges with the committed skills:" in step)
+
     def test_the_pack_install_has_one_body(self) -> None:
         for name in ("templates/_base/_ci_install_packs.part", "templates/_loop/scripts/gate_judge.sh.jinja"):
             text = (ROOT / name).read_text()
