@@ -1,11 +1,3 @@
-[tasks."lint:ruff"]
-description = "Lints Python with ruff; fixes what it can in place."
-run = 'scripts/files-or-repo --only "\.pyi?$" --skip "${APM_MANAGED:-}" uv run ruff check --fix --exit-non-zero-on-fix --'
-
-[tasks."lint:ruff-format"]
-description = "Formats Python with ruff; fixes in place."
-run = 'scripts/files-or-repo --only "\.pyi?$" --skip "${APM_MANAGED:-}" uv run ruff format --exit-non-zero-on-format --'
-
 [tasks."test:fast"]
 alias = "test"
 description = "Runs the fast tier (the pyproject default selection)."

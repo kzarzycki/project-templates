@@ -66,6 +66,17 @@ def mise_config(project: Path) -> dict:
     return config
 
 
+def precommit_hooks(project: Path) -> dict[str, dict]:
+    """Each hook of the project's .pre-commit-config.yaml by its id, with its repo's `repo` and `rev` beside its own keys."""
+    config = yaml.safe_load((project / ".pre-commit-config.yaml").read_text())
+    return {hook["id"]: {**hook, "repo": repo["repo"], "rev": repo.get("rev")} for repo in config["repos"] for hook in repo["hooks"]}
+
+
+def linter_tool(project: Path, linter: str) -> str:
+    """The mise tool at the version the project's hook of the same name pins, e.g. actionlint@1.7.12."""
+    return f"{linter}@{precommit_hooks(project)[linter]['rev'].removeprefix('v')}"
+
+
 def render(project_type: str = "software/python", existing: dict[str, bytes] | None = None, **answers: object) -> Path:
     scratch = Path(tempfile.mkdtemp(prefix="project-template-test-"))
     atexit.register(shutil.rmtree, scratch, True)
@@ -1276,7 +1287,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 self.assertIn("apm prune", sync)
                 self.assertEqual("@AGENTS.md\n", (project / "CLAUDE.md").read_text())
                 self.assertIn(".agent-intake/", (project / ".gitignore").read_text().splitlines())
-                managed = re.compile(mise_config(project)["env"]["APM_MANAGED"])
+                managed = re.compile(precommit_hooks(project)["end-of-file-fixer"]["exclude"])
                 for path in (".agents/skills/wayfinder/SKILL.md", ".claude/skills/wayfinder/SKILL.md", ".codex/config.toml"):
                     self.assertRegex(path, managed)
                 for path in ("CLAUDE.md", "AGENTS.md", ".github/instructions/project.instructions.md"):
@@ -1490,7 +1501,9 @@ class AgentLayerGenerationTest(unittest.TestCase):
         tasks = mise["tasks"]
         self.assertEqual(["check:lint", "check:unit"], tasks["check"]["depends"])
         self.assertEqual(["check:*"], tasks["check:all"]["depends"])
-        self.assertEqual("mise run --skip-tools --jobs 1 --continue-on-error 'lint:*'", tasks["check:lint"]["run"])
+        lint = tasks["check:lint"]["run"]
+        self.assertIn("pre-commit run --all-files", lint)
+        self.assertIn("mise run --skip-tools --jobs 1 --continue-on-error 'lint:*'", lint)  # the checks with no file list
         ci = yaml.safe_load((project / ".github/workflows/ci.yml").read_text())
         self.assertEqual(["loop"], list(ci["jobs"]))
         workflow = (project / ".github/workflows/loop-checks.yml").read_text()
@@ -1627,7 +1640,8 @@ class AgentLayerGenerationTest(unittest.TestCase):
                     "branch": "renovate/",
                     "verifier": "required",
                     "waive": ["issue", "evidence"],
-                    "paths": ["uv.lock", "package-lock.json", "pyproject.toml", "package.json", "mise.toml", ".github/workflows/*.yml"],
+                    "paths": ["uv.lock", "package-lock.json", "pyproject.toml", "package.json", "mise.toml",
+                              ".pre-commit-config.yaml", ".github/workflows/*.yml"],
                 },
             },
             bot,
@@ -1777,11 +1791,17 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 self.assertTrue(rules["pull_request"]["required_review_thread_resolution"])  # an open thread blocks the merge
                 self.assertEqual([], ruleset["bypass_actors"])
 
-                # Hooks: one local repo, no rev; each commit hook calls its own lint: task.
-                config = yaml.safe_load((project / ".pre-commit-config.yaml").read_text())
-                self.assertEqual(["local"], [repo["repo"] for repo in config["repos"]])
-                self.assertNotIn("rev", config["repos"][0])
-                for hook in config["repos"][0]["hooks"]:
+                # Hooks: the generic linters from their own repos, each at a rev; a hook of the project's own runs through
+                # mise, which puts its tool on PATH whatever shell the commit is made from.
+                hooks = precommit_hooks(project)
+                self.assertLessEqual({"end-of-file-fixer", "trailing-whitespace", "check-yaml", "check-toml", "check-json",
+                                      "check-merge-conflict", "check-added-large-files", "detect-secrets", "gitleaks",
+                                      "conventional-pre-commit", "actionlint", "zizmor"},
+                                     {name for name, hook in hooks.items() if hook["repo"] != "local" and hook["rev"]})
+                self.assertLessEqual({"env-untracked", "check-symlinks", "ghalint", "test:changed", "check:secrets"}, set(hooks))
+                for hook in hooks.values():
+                    if hook["repo"] != "local" or hook["language"] in ("fail", "script"):
+                        continue
                     self.assertEqual("system", hook["language"], hook["id"])
                     if hook["id"] in ("push_merge_guard", "hold_guard"):  # the pack's push guards: a script, not a task (#229)
                         self.assertEqual(["pre-push"], hook["stages"])
@@ -1789,16 +1809,21 @@ class AgentLayerGenerationTest(unittest.TestCase):
                         self.assertEqual(UNSET_GIT_ENV + "mise run test:changed'", hook["entry"])
                     elif hook.get("stages") == ["pre-push"]:
                         self.assertEqual(f"mise run {hook['id']}", hook["entry"])
-                    else:
-                        self.assertTrue(hook["id"].startswith("lint:"), hook["id"])
+                    elif hook["id"].startswith("lint:"):
                         self.assertEqual(f"mise run {hook['id']} --", hook["entry"])
                         self.assertIn(hook["id"], tasks)
-                # The tasks' helper scripts exist at the path they call, in the case they call it.
-                scripts = (project / tasks["lint:symlinks"]["run"]).parent
+                    else:
+                        self.assertTrue(hook["entry"].startswith("mise exec -- "), hook["id"])
+                # The scripts the hooks and tasks run exist at the path they call, in the case they call it.
+                scripts = (project / hooks["check-symlinks"]["entry"]).parent
                 self.assertIn(scripts.name, {path.name for path in project.iterdir()})
-                self.assertTrue(os.access(scripts / "files-or-repo", os.X_OK))
-                self.assertTrue(os.access(scripts / "check-symlinks.sh", os.X_OK))
-                self.assertIn(f"run = '{scripts.name}/files-or-repo ", (project / "mise.toml").read_text())
+                for called in (hooks["check-symlinks"]["entry"], hooks["gitleaks"]["entry"], tasks["agent:sync"]["run"]):
+                    self.assertTrue(os.access(project / called, os.X_OK), called)
+                for task in ("agent:intake", "lint:pack-lock", "ci:parts"):
+                    script = re.search(r"^python3 -I (\S+\.py)", tasks[task]["run"], re.M)[1]
+                    self.assertEqual(scripts, (project / script).parent)
+                    self.assertTrue((project / script).is_file(), script)
+                self.assertFalse((scripts / "files-or-repo").exists())
 
     def test_ci_skips_a_push_the_queue_tested_whether_or_not_the_queue_was_answered(self) -> None:
         # Only a merge_group run on the commit skips it, so a repo without a queue still tests every push to main.
@@ -2071,11 +2096,10 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 self.assertEqual("approvals-17" if runs else f"approvals-skipped-{name}", group)
 
         # The project's own workflow linters, at its pinned versions, pass the rendered workflow.
-        tools = mise_config(project)["tools"]
         for linter in ("actionlint", "zizmor"):
             with self.subTest(linter=linter):
                 result = subprocess.run(
-                    [MISE, "exec", f"{linter}@{tools[linter]}", "--", linter, ".github/workflows/approvals.yml"],
+                    [MISE, "exec", linter_tool(project, linter), "--", linter, ".github/workflows/approvals.yml"],
                     cwd=project, capture_output=True, text=True,
                 )
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -2139,6 +2163,21 @@ class AgentLayerGenerationTest(unittest.TestCase):
 
         off = render("authoring/content", include_mise=False)
         self.assertIn("lychee-action", (off / ".github/workflows/ci.yml").read_text())
+
+    def test_the_generic_linters_are_one_definition_with_mise_or_without(self) -> None:
+        def shared(project: Path) -> list[dict]:
+            repos = yaml.safe_load((project / ".pre-commit-config.yaml").read_text())["repos"]
+            return repos[:1 + next(i for i, repo in enumerate(repos) if repo["hooks"][0]["id"] == "env-untracked")]
+
+        expected = shared(render())
+        for project_type, answers in LEAVES:
+            for mise in (True, False):
+                with self.subTest(project_type=project_type, mise=mise, **answers):
+                    project = render(project_type, include_mise=mise, **answers)
+                    scripts = "Scripts" if project_type == "apple/xcode" else "scripts"
+                    repos = json.loads(json.dumps(shared(project)).replace("Scripts/", "scripts/"))
+                    self.assertEqual(expected, repos)
+                    self.assertTrue(os.access(project / scripts / "gitleaks-files", os.X_OK))
 
     def test_ci_without_mise_keeps_the_per_step_gate(self) -> None:
         project = render(include_mise=False)
@@ -2561,21 +2600,22 @@ class AgentLayerGenerationTest(unittest.TestCase):
         # APM hash-tracks every file it deploys, so a hook that rewrites one
         # produces drift that only surfaces later as a --frozen failure.
         for project_type, fixers in (
-            ("authoring/content", ("lint:eof", "lint:whitespace", "lint:markdownlint")),
-            ("software/python", ("lint:eof", "lint:whitespace", "lint:ruff", "lint:ruff-format")),
-            ("software/node", ("lint:eof", "lint:whitespace", "lint:biome")),
+            ("authoring/content", ("end-of-file-fixer", "trailing-whitespace", "markdownlint")),
+            ("software/python", ("end-of-file-fixer", "trailing-whitespace", "ruff-check", "ruff-format")),
+            ("software/node", ("end-of-file-fixer", "trailing-whitespace", "biome-check")),
         ):
             with self.subTest(project_type=project_type):
-                mise = mise_config(render(project_type=project_type))
-                managed = re.compile(mise["env"]["APM_MANAGED"])
-                for task in fixers:
-                    self.assertIn('--skip "${APM_MANAGED:-}"', mise["tasks"][task]["run"], task)
-                self.assertNotIn("APM_MANAGED", mise["tasks"]["lint:gitleaks"]["run"])
+                hooks = precommit_hooks(render(project_type=project_type))
+                managed = re.compile(hooks["end-of-file-fixer"]["exclude"])
+                for fixer in fixers:
+                    self.assertEqual(managed.pattern, hooks[fixer]["exclude"], fixer)
+                self.assertNotIn("exclude", hooks["gitleaks"])
                 # The lockfile is generated hashes, so it cannot carry an inline
                 # pragma; everything else — vendored skills included — is scanned.
-                secrets = re.search(r'--skip "([^"]+)"', mise["tasks"]["lint:detect-secrets"]["run"])
-                self.assertRegex("apm.lock.yaml", secrets.group(1))
-                self.assertNotRegex(".agents/skills/wayfinder/SKILL.md", secrets.group(1))
+                secrets = hooks["detect-secrets"]["exclude"]
+                self.assertRegex("apm.lock.yaml", secrets)
+                self.assertRegex(".copier-answers.yml", secrets)
+                self.assertNotRegex(".agents/skills/wayfinder/SKILL.md", secrets)
 
         for path in (
             ".agents/skills/wayfinder/SKILL.md",
@@ -2764,9 +2804,8 @@ class RenovateGenerationTest(unittest.TestCase):
                 self.assertFalse((render(**answers) / workflow).exists())
         for linter, args in (("actionlint", ()), ("zizmor", ("--offline",))):
             with self.subTest(linter=linter):
-                tools = mise_config(project)["tools"]
                 result = subprocess.run(
-                    [MISE, "exec", f"{linter}@{tools[linter]}", "--", linter, *args, workflow],
+                    [MISE, "exec", linter_tool(project, linter), "--", linter, *args, workflow],
                     cwd=project, capture_output=True, text=True,
                 )
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)

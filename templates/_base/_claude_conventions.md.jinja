@@ -3,7 +3,7 @@
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`). Optional scope: `feat(api):`.
 - **Branches:** `feat/<kebab-case>`, `fix/<kebab-case>`.
 {% if include_mise -%}
-- **Before committing:** show the diff and the message. Hooks run each `lint:` task on the staged files on commit; `mise run check` runs the lints and the unit tests, `mise run check:all` every check CI runs, and `mise tasks` lists the rest.
+- **Before committing:** show the diff and the message. The hooks in `.pre-commit-config.yaml` lint the staged files on commit; `mise run check` runs the lints and the unit tests, `mise run check:all` every check CI runs, and `mise tasks` lists the rest.
 {% else -%}
 - **Before committing:** show the diff and the message. Hooks run on commit; run `pre-commit run --all-files` to check everything.
 {% endif -%}

@@ -13,6 +13,7 @@ if [ -n "$repo" ]; then
   git config --global init.templateDir "$HOME/.git-template"
   mise exec -- pre-commit init-templatedir "$HOME/.git-template" -t pre-commit -t commit-msg -t pre-push
   mise exec -- pre-commit install -t pre-commit -t commit-msg -t pre-push
+  mise exec -- pre-commit install-hooks  # their tools, so the snapshot holds them
   # Only the checkout hook passes without a config: a partial checkout may lack it, and a commit must still refuse.
   mise exec -- pre-commit install --allow-missing-config -t post-checkout
 fi

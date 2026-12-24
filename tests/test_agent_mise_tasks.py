@@ -4,6 +4,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -576,7 +577,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         for name in ("json.py", "re.py"):
             (self.project / "scripts" / name).write_text('if __name__ == "__main__":\n    pass\n')
 
-        for task in ("agent:intake", "lint:pack-lock"):
+        for task in ("agent:intake", "lint:pack-lock", "ci:parts"):
             with self.subTest(task=task):
                 result = self.run_task(task)
 
@@ -598,7 +599,16 @@ class AgentMiseTasksTest(unittest.TestCase):
         result = self.run_task("agent:intake", "--refresh", "--check")
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertNotIn("apm update --yes", self.commands())
+        self.assertEqual([], self.commands())
+
+    def test_intake_without_apm_names_the_pinned_release(self) -> None:
+        self.use_project_without_fnox()
+        (self.bin / "apm").unlink()
+
+        result = self.run_task("agent:intake")
+
+        self.assertEqual(127, result.returncode, result.stderr)
+        self.assertIn("error: apm 0.33.0 is required; run 'mise install'", result.stderr)
 
     def test_intake_refuses_a_lock_hash_line_it_cannot_read(self) -> None:
         self.use_project_without_fnox()
@@ -1682,17 +1692,6 @@ class AgentMiseTasksTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(["check:lint", "check:secrets", "check:unit"], json.loads(result.stdout))
 
-    def test_lint_json_skips_the_paths_lint_json_skip_names(self) -> None:
-        fake_executable(self.bin, "check-json")
-        for name in ("a.json", "modify_b.json"):
-            (self.project / name).write_text("{}")
-        self.env["LINT_JSON_SKIP"] = "(^|/)modify_"
-
-        result = self.run_task("lint:json", "a.json", "modify_b.json")
-
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([f"{self.bin}/check-json a.json"], self.commands())
-
     def test_ci_check_passes_only_when_plan_and_parts_passed_and_names_a_failed_part(self) -> None:
         self.fake_github(failed_jobs=["loop / check:unit", "loop / test:affected", "loop / plan"])  # ci.yml's job `loop` calls them
         self.env.update({"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"})
@@ -1806,44 +1805,73 @@ class AgentMiseTasksTest(unittest.TestCase):
         _, queued = self.approvals_run(2, EVENT="merge_group", QUEUE_HEAD="q1", PR="")
         self.assertEqual([("q1", "success")] * 2, [(s["sha"], s["state"]) for s in queued["statuses"]])
 
-    def test_check_passes_in_a_generated_python_project_without_pre_commit(self) -> None:
-        # Real toolchain: the project's mise tools, installed. pre-commit is hidden from mise and
-        # a fake one that fails is first on PATH, so check:lint proves it never calls pre-commit.
+    def test_check_passes_in_a_generated_python_project_and_check_lint_fails_on_what_a_hook_finds(self) -> None:
+        # Real toolchain: the project's mise tools and its hooks' own environments, installed.
         project = render()
-        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=project, check=True)
-        commit = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit"]
-        subprocess.run([*commit, "--no-verify", "-qm", "chore: scaffold"], cwd=project, check=True)
+        git = lambda *args: subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                                           cwd=project, check=True, capture_output=True, text=True).stdout
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "--no-verify", "-qm", "chore: scaffold")
         # The skill agent:sync vendors for lint:loop-config, which fails naming agent:sync without it in a repo with
         # .gatekeeper.yml (#246, #252): the pinned pack's loop_config.py then checks the seeded .gatekeeper.yml and
         # .agents/loop.yml. Left untracked, so the whole-repo lints read only the project's own files.
         shutil.copytree(pinned_pack() / "omnigent/skills/omnigent-agents", project / ".agents/skills/omnigent-agents",
                         ignore=shutil.ignore_patterns("__pycache__", "tests"))
-        fake = Path(tempfile.mkdtemp(prefix="no-pre-commit-"))
-        (fake / "pre-commit").write_text('#!/bin/sh\necho called >> "$0.log"\nexit 99\n')
-        (fake / "pre-commit").chmod(0o755)
-        env = {**os.environ, "MISE_TRUSTED_CONFIG_PATHS": str(project), "MISE_DISABLE_TOOLS": "pre-commit",
-               "PATH": f"{fake}:{os.environ['PATH']}"}
-        subprocess.run([MISE, "install"], cwd=project, env=env, check=True, capture_output=True)
+        # zizmor's online audits need GitHub's API, which a test should not
+        env = {**os.environ, "MISE_TRUSTED_CONFIG_PATHS": str(project), "ZIZMOR_OFFLINE": "true"}
+        run = lambda *args: subprocess.run([MISE, *args], cwd=project, env=env, capture_output=True, text=True)
+        installed = run("install")
+        self.assertEqual(0, installed.returncode, installed.stderr)
 
-        result = subprocess.run([MISE, "run", "check"], cwd=project, env=env, capture_output=True, text=True)
-
+        result = run("run", "check")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertFalse((fake / "pre-commit.log").exists())
-        self.assertIn("[lint:eof]", result.stderr)
+        self.assertRegex(result.stdout, r"fix end of files\.+Passed")
+        self.assertRegex(result.stdout, r"Detect hardcoded secrets\.+Passed")
 
-        # A fixer hook fails the commit and leaves the file fixed.
-        env.pop("MISE_DISABLE_TOOLS")
-        env["PATH"] = os.environ["PATH"]
-        subprocess.run([MISE, "exec", "--", "pre-commit", "install"], cwd=project, env=env, check=True,
-                       capture_output=True)
+        # Each of these is committed, so nothing is staged and nobody is inside a merge, as in CI.
+        secret = "gh" + "p_" + hashlib.sha256(b"no real key").hexdigest()[:36]
+        managed = ".claude/skills/vendored/notes.txt"
+        for name, text, failing in (("notes.txt", "no final newline", "end-of-file-fixer"),
+                                    ("spaces.txt", "trailing \n", "trailing-whitespace"),
+                                    ("bad.json", "{,}\n", "check-json"),
+                                    ("merge.txt", "<<<<<<< ours\n", "check-merge-conflict"),
+                                    ("large.txt", "x\n" * 600_000, "check-added-large-files"),
+                                    (managed, f"no newline {secret} ", "gitleaks")):  # vendored: scanned, never rewritten
+            with self.subTest(hook=failing):
+                (project / name).parent.mkdir(parents=True, exist_ok=True)
+                (project / name).write_text(text)
+                git("add", "-f", name)
+                git("commit", "--no-verify", "-qm", "chore: a file a hook refuses")
+                failed = run("run", "check:lint")
+                self.assertNotEqual(0, failed.returncode, failed.stdout)
+                found = re.findall(r"^- hook id: (\S+)", failed.stdout, re.M)
+                self.assertIn(failing, found)
+                self.assertLessEqual(set(found), {failing, "detect-secrets"})
+                git("reset", "-q", "--hard", "HEAD~1")
+
+        # CI's lint job sets LINT_BASE: a change that removes only a link's target still fails.
+        (project / "target.txt").write_text("x\n")
+        (project / "link.txt").symlink_to("target.txt")
+        git("add", "target.txt", "link.txt")
+        git("commit", "--no-verify", "-qm", "chore: a link")
+        base = git("rev-parse", "HEAD").strip()
+        git("rm", "-q", "target.txt")
+        git("commit", "--no-verify", "-qm", "chore: remove the target")
+        ranged = subprocess.run([MISE, "run", "check:lint"], cwd=project, env={**env, "LINT_BASE": base}, capture_output=True, text=True)
+        self.assertNotEqual(0, ranged.returncode, ranged.stdout)
+        self.assertIn("dangling symlink: link.txt", ranged.stdout + ranged.stderr)
+        git("reset", "-q", "--hard", "HEAD~2")
+
+        # On a commit the fixer hook fails it and leaves the file fixed.
+        run("exec", "--", "pre-commit", "install")
         (project / "notes.txt").write_text("no final newline")
-        subprocess.run(["git", "add", "notes.txt"], cwd=project, check=True)
-        hooked = subprocess.run([*commit, "-qm", "docs: notes"], cwd=project, env=env, capture_output=True, text=True)
+        git("add", "notes.txt")
+        hooked = subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "docs: notes"],
+                                cwd=project, env=env, capture_output=True, text=True)
         self.assertNotEqual(0, hooked.returncode)
-        self.assertIn("lint:eof", hooked.stdout + hooked.stderr)
+        self.assertIn("end-of-file-fixer", hooked.stdout + hooked.stderr)
         self.assertEqual("no final newline\n", (project / "notes.txt").read_text())
-
 
 
 class TerraformMiseTasksTest(unittest.TestCase):
@@ -1900,45 +1928,26 @@ class TerraformMiseTasksTest(unittest.TestCase):
                          self.run_task("apply", "stacks/a"))
 
 
-class FilesOrRepoTest(unittest.TestCase):
-    """scripts/files-or-repo picks the files every lint: task hands its linter (#74)."""
+class GitleaksFilesTest(unittest.TestCase):
+    """scripts/gitleaks-files, the gitleaks hook's entry, scans the files it is given and only those."""
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.project = render("software/python")
-        cls.script = cls.project / "scripts/files-or-repo"
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        (cls.project / "blob.bin").write_bytes(b"\0\1\2")
-        (cls.project / "skipped.md").write_text("x\n")
-        subprocess.run(["git", "init", "-q", "--template="], cwd=cls.project, env=env, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=cls.project, env=env, check=True)
-        cls.tracked = set(subprocess.run(["git", "ls-files"], cwd=cls.project, env=env, check=True,
-                                         capture_output=True, text=True).stdout.split())
-
-    def picked(self, *args: str) -> list[str]:
-        record = Path(tempfile.mkdtemp()) / "args"
-        linter = f"printf '%s\\n' \"$@\" >> {record}"
-        subprocess.run([str(self.script), *args, "sh", "-c", linter, "linter", "--"] + list(self.files),
-                       cwd=self.project, check=True)
-        return sorted(record.read_text().split()) if record.exists() else []
-
-    def test_given_files_it_passes_those_filtered(self) -> None:
-        self.files = ["README.md", "skipped.md", "pyproject.toml", "missing.md"]
-        self.assertEqual(["README.md", "skipped.md"], self.picked("--only", r"\.md$"))
-        self.assertEqual(["README.md"], self.picked("--only", r"\.md$", "--skip", "^skipped"))
-
-    def test_given_none_it_passes_the_tracked_files(self) -> None:
-        self.files = []
-        self.assertEqual(sorted(self.tracked), self.picked())
-        self.assertEqual(sorted(self.tracked - {"blob.bin"}), self.picked("--text"))
-
-    def test_a_fixer_that_changes_a_file_fails(self) -> None:
-        target = self.project / "skipped.md"
-        before = target.read_text()
-        self.addCleanup(target.write_text, before)
-        changed = subprocess.run([str(self.script), "--fixer", "sh", "-c", 'echo y >> "$1"', "fixer", "--", "skipped.md"],
-                                 cwd=self.project, capture_output=True, text=True)
-        self.assertEqual(1, changed.returncode, changed.stderr)
+    def test_it_hands_gitleaks_a_tree_of_the_given_files_and_keeps_its_verdict(self) -> None:
+        project = render(include_mise=False)
+        for name in ("a b.txt", "sub/c.txt", "ignored.txt"):
+            (project / name).parent.mkdir(exist_ok=True)
+            (project / name).write_text(name)
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp, "gitleaks")
+            fake.write_text('#!/bin/sh\nfind . -type f | sort\necho "$*"\nexit 7\n')
+            fake.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
+            scan = lambda *files: subprocess.run([str(project / "scripts/gitleaks-files"), *files], cwd=project, env=env,
+                                                 capture_output=True, text=True)
+            found = scan("a b.txt", "sub/c.txt")
+            self.assertEqual(7, found.returncode, found.stderr)
+            self.assertEqual(["./a b.txt", "./sub/c.txt",
+                              f"dir . --redact --verbose --no-banner --config {project.resolve()}/.gitleaks.toml"], found.stdout.splitlines())
+            self.assertEqual((0, ""), (scan().returncode, scan().stdout))
 
 
 if __name__ == "__main__":

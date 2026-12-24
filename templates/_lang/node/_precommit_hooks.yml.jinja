@@ -1,4 +1,8 @@
-      - id: lint:biome
-        name: lint:biome
-        entry: mise run lint:biome --
+      # biome from node_modules: package-lock.json pins its one version.
+      - id: biome-check
+        name: biome check
+        entry: mise exec -- npx --no-install -- @biomejs/biome check --write --no-errors-on-unmatched
         language: system
+        files: \.(js|mjs|cjs|jsx|ts|mts|cts|tsx|json|jsonc)$
+        exclude: *apm_managed
+        require_serial: true

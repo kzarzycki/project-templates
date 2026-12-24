@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from tests.test_adopt_merge import NEXT, OWN, TAG, Flow, adopt, commit, git, resolve_toward_the_repo, section_after_intro
-from tests.test_agent_layer_generation import ROOT, retag_template, template_repo
+from tests.test_agent_layer_generation import ROOT, render, retag_template, template_repo
 from tests.test_loop_switch import scratch
 
 LOOP = "templates/_loop"
@@ -200,6 +200,72 @@ class CheckPathsSeedTest(unittest.TestCase):
         # the step is _post_merge.py's, which copier runs after every update's merge
         self.assertIn("drop_unread_check_paths()", (ROOT / "_post_merge.py").read_text().split("def main(", 1)[1])
         self.assertIn("_post_merge.py' '{{ _copier_conf.src_path }}'", (ROOT / "copier.yml").read_text())
+
+
+class LintLeftoversTest(unittest.TestCase):
+    """An update drops the lint: tasks that became pre-commit hooks, and scripts/files-or-repo: what of the project's
+    own still leans on them is kept or named."""
+
+    def leftovers(self, files: dict[str, str]) -> tuple[list[str], Path]:
+        """The step's lines in a project that committed `files` and files-or-repo, which the update then deleted."""
+        project = scratch() / "project"
+        project.mkdir()
+        git(project, "init", "-q")
+        for name, text in {"scripts/files-or-repo": "#!/bin/sh\n", **files}.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(text)
+        commit(project, "the project before the update")
+        hook = project / ".git/hooks/post-checkout"  # as pre-commit's, which refuses mid-update
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        (project / "scripts/files-or-repo").unlink()
+        here = os.getcwd()
+        os.chdir(project)
+        self.addCleanup(os.chdir, here)
+        return post_merge().lint_leftovers(), project
+
+    def test_a_projects_own_lint_task_keeps_files_or_repo(self) -> None:
+        said, project = self.leftovers({"mise.toml": '[tasks."lint:sh"]\nrun = "scripts/files-or-repo --only x shellcheck --"\n'})
+        self.assertTrue((project / "scripts/files-or-repo").is_file())
+        self.assertEqual(1, len(said), said)
+        self.assertIn("kept scripts/files-or-repo, which mise.toml calls", said[0])
+
+    def test_a_projects_own_fixer_that_skips_apm_managed_hears_that_it_is_unset(self) -> None:
+        task = '[tasks."lint:sh"]\nrun = "shfmt --skip ${APM_MANAGED:-}"\n'
+        [said] = self.leftovers({"mise.toml": task})[0]
+        self.assertIn("mise.toml names APM_MANAGED, which the template no longer sets", said)
+        self.assertEqual([], self.leftovers({"mise.toml": f"[env]\nAPM_MANAGED = 'x'\n{task}"})[0])
+
+    def test_a_dropped_task_and_lint_json_skip_are_named_with_what_replaces_them(self) -> None:
+        said, project = self.leftovers({"mise.toml": '[env]\nLINT_JSON_SKIP = "x"\n[tasks."lint:yaml"]\nrun = "mine"\n[tasks.a]\ndepends = ["lint:yaml"]\n',
+                                        ".github/workflows/own.yml": "run: mise run lint:ruff\n"})
+        self.assertFalse((project / "scripts/files-or-repo").exists())
+        self.assertEqual(2, len(said), said)
+        self.assertIn(".github/workflows/own.yml names lint:ruff (now the hook ruff-check)", said[0])
+        self.assertIn("mise.toml names LINT_JSON_SKIP", said[1])  # lint:yaml is the project's own: not named
+
+    def test_a_script_of_the_projects_own_keeps_files_or_repo_wherever_it_lives(self) -> None:
+        for script in ("scripts/lint/own", "tools/lint/own"):
+            with self.subTest(script):
+                said, project = self.leftovers({script: "scripts/files-or-repo true -- && mise run --skip-tools lint:yaml\n",
+                                                "docs/how.md": "scripts/files-or-repo\n"})
+                self.assertTrue((project / "scripts/files-or-repo").is_file())
+                self.assertIn(f"which {script} calls", said[0])
+                self.assertIn(f"{script} names lint:yaml (now the hook check-yaml)", said[1])
+                self.assertEqual(2, len(said), said)
+
+    def test_a_conflicted_file_still_names_the_dropped_tasks(self) -> None:
+        [said] = self.leftovers({"mise.toml": '<<<<<<< before updating\nrun = "mise run lint:eof -- # mine"\n=======\n>>>>>>> after updating\n'})[0]
+        self.assertIn("mise.toml has a conflict whose lines name lint:eof (now the hook end-of-file-fixer)", said)
+
+    def test_a_project_on_the_templates_own_files_hears_nothing(self) -> None:
+        project = render()
+        git(project, "init", "-q")
+        commit(project, "a render")
+        here = os.getcwd()
+        os.chdir(project)
+        self.addCleanup(os.chdir, here)
+        self.assertEqual([], post_merge().lint_leftovers())
 
 
 if __name__ == "__main__":
