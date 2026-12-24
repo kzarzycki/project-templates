@@ -910,9 +910,9 @@ class AgentMiseTasksTest(unittest.TestCase):
 
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(f"{self.bin}/uv run pytest --cov --cov-report=xml", self.commands()[0])
-                diff_cover = [line for line in self.commands() if "diff-cover" in line]
+                diff_cover = [line for line in self.commands() if "diff_coverage" in line]
                 expected = [] if compared is None else [
-                    f"{self.bin}/uv run diff-cover coverage.xml --compare-branch={compared} --fail-under=100"
+                    f"{self.bin}/uv run python scripts/diff_coverage.py {compared}"
                 ]
                 self.assertEqual(expected, diff_cover)
 
