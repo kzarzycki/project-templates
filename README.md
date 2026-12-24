@@ -247,8 +247,9 @@ files.
 
 #### Installed skills (`skills: installed`)
 
-The copier question `skills` (`committed` by default, so a project keeps what it
-has) can be `installed`. The repo then commits `apm.yml` and `apm.lock.yaml`
+The copier question `skills` defaults to `installed`. A project that answered it
+keeps its answer, and `copier update` records `committed` for one that never did,
+so an update removes no tracked file. With `installed` the repo commits `apm.yml` and `apm.lock.yaml`
 and none of the deployed trees: `.gitignore` lists `.agents/skills/`,
 `.claude/skills/`, `.claude/hooks/` and `.codex/`, and the lock's
 `resolved_commit` pins each pack. A pack bump shows as a lock diff, not
@@ -273,7 +274,7 @@ hundreds of vendored files.
   list, decide how a bump is reviewed.
 - `agent:sync` no longer refuses on an edited skill file (there is no committed
   copy to protect; it still refuses while `.agent-intake` holds a pending edit), and `agent:sync -- --frozen` with `apm audit --ci` is the
-  drift check. Switch an existing project with `copier update`, then
+  drift check. Switch an existing project with `copier update -d skills=installed`, then
   `git rm -r --cached` the trees.
 
 #### Committed skills (`skills: committed`)

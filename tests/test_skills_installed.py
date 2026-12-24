@@ -13,10 +13,12 @@ from pathlib import Path
 import yaml
 
 from tests.test_agent_layer_generation import MISE, commit_project, isolated_agent_env, render, run_agent_sync
+from tests.test_loop_switch import IGNORE, ROOT, commit, copier, publish, scratch
 
 INSTALL = "apm install --frozen"
 HOOK = ".agents/scripts/install-packs.sh"
 TREES = (".agents/skills", ".claude/skills", ".claude/hooks", ".codex")
+WITHOUT_SKILLS = "v0.29.0-dev.2"  # a release from before copier asked `skills`
 
 
 def fake_apm(directory: Path, exit_code: int) -> Path:
@@ -192,16 +194,37 @@ class SkillsInstalledTest(unittest.TestCase):
         for row in policy["risk"]["levels"]:
             self.assertFalse(pins & set(row.get("when", {}).get("paths", [])), f"risk.levels {row['name']}: a pin change waits for the owner")
         self.assertEqual(pins, pins & set(policy["bot_lanes"]["pack-bump"]["paths"]), "the pack-bump lane owns the pins")
-        default, explicit = render(), render(skills="committed")
-        for project in (default, explicit):
-            answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
-            self.assertNotIn("skills", answers, "the default is not a new answer")
-        installed = render(skills="installed")
-        self.assertEqual("installed", yaml.safe_load((installed / ".copier-answers.yml").read_text())["skills"])
+        default = render(skills="committed")
         lane = policy["bot_lanes"]["pack-bump"]["paths"]
         self.assertEqual(["apm.yml", "apm.lock.yaml", ".claude/settings.json", ".claude/apm-hooks.json"], lane)
         self.assertIn(".claude/**", yaml.safe_load((default / ".gatekeeper.yml").read_text())["bot_lanes"]["pack-bump"]["paths"])
-        self.assertEqual((default / ".gatekeeper.yml").read_bytes(), (explicit / ".gatekeeper.yml").read_bytes())
+
+    def test_skills_default_installed_for_a_new_project(self) -> None:
+        project = render()
+        self.assertEqual("installed", yaml.safe_load((project / ".copier-answers.yml").read_text())["skills"])
+        self.assertIn(".claude/skills/", (project / ".gitignore").read_text())
+
+    def test_skills_default_stays_committed_for_a_project_without_the_answer(self) -> None:
+        directory = scratch()
+        old = directory / "old"
+        old.mkdir()
+        archive = subprocess.run(["git", "archive", WITHOUT_SKILLS], cwd=ROOT, check=True, capture_output=True).stdout
+        subprocess.run(["tar", "x", "-C", str(old)], input=archive, check=True)
+        template = publish(old, directory / "template", WITHOUT_SKILLS)
+        project = directory / "project"
+        copier("copy", "--trust", "--defaults", "--skip-tasks", "-d", "project_name=skills", "-d", "project_type=software/python", str(template), str(project))
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        commit(project, "from the release without the question")
+        shutil.rmtree(template / "templates")
+        shutil.copytree(ROOT, template, ignore=IGNORE, dirs_exist_ok=True)
+        commit(template, "this tree")
+        subprocess.run(["git", "tag", "v0.99.0"], cwd=template, check=True)
+
+        for _ in range(2):  # the second update finds the recorded answer
+            copier("update", "--trust", "--defaults", "--skip-tasks", cwd=project)
+            self.assertEqual("committed", yaml.safe_load((project / ".copier-answers.yml").read_text())["skills"])
+            self.assertNotIn(".claude/skills/", (project / ".gitignore").read_text())
+            commit(project, "updated")
 
     def test_installed_lets_git_add_the_projects_own_skill_symlink_and_ignores_vendor_skills(self) -> None:
         project = render(skills="installed", own_skills=["review"])

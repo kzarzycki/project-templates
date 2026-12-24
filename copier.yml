@@ -71,10 +71,10 @@ include_engineering_workflow:
 
 skills:
   type: str
-  default: committed
+  default: installed
   choices: [committed, installed]
   when: "{{ include_mise and include_agent_layer }}"
-  help: "committed keeps each deployed skill tree in the repo. installed commits only apm.yml and apm.lock.yaml (plus the hook files apm merges into): a SessionStart hook and CI run `apm install --frozen` to deploy the pinned packs."
+  help: "installed commits only apm.yml and apm.lock.yaml (plus the hook files apm merges into): a SessionStart hook and CI run `apm install --frozen` to deploy the pinned packs. committed keeps each deployed skill tree in the repo."
 
 # Existing projects answered this as engineering_loop; their answer is the default here, so nobody is asked again.
 loop:
@@ -257,6 +257,10 @@ _migrations:
     after:
       - "bash '{{ _copier_conf.src_path }}/_ruleset_keep.sh' restore"
 
+  # Every update, before the merge (#384): a project with no `skills` answer predates the `installed` default and keeps its
+  # trees committed. Copier re-reads the answers file after the before-migrations.
+  - command: "grep -q '^skills:' '{{ _copier_conf.answers_file }}' || echo 'skills: committed' >> '{{ _copier_conf.answers_file }}'"
+    when: "{{ _stage == 'before' }}"
   # Every update, before the merge: docs/agents/ becomes .gatekeeper.yml, .agents/loop.yml, .agents/loop.md and
   # docs/coding-standards.md (#252), since the merge deletes the old files, filled-in seeds included. It stops the update,
   # changing nothing, where a value can't be converted or an old file and its destination both hold the project's own
