@@ -41,7 +41,7 @@ def render(**answers: str) -> Path:
     subprocess.run(["copier", "copy", "--trust", "--defaults", "--skip-tasks", "--vcs-ref", "HEAD",
                     *(arg for name, value in data.items() for arg in ("--data", f"{name}={value}")),
                     str(ROOT), str(project)], check=True, capture_output=True, text=True)
-    write(project, {f"{PACKAGE}/legacy.py": LEGACY, f"{PACKAGE}/sub/__init__.py": "", f"{PACKAGE}/sub/legacy.py": LEGACY})
+    write(project, {f"{PACKAGE}/legacy.py": LEGACY, "legacy.py": LEGACY})
     git(project, "init", "-q", "-b", "main")
     subprocess.run(["uv", "lock", "-q"], cwd=project, check=True, capture_output=True, text=True, env=clean_env())
     git(project, "add", "-A")
@@ -93,11 +93,11 @@ class CheckUnitTest(Project):
         self.assertNotEqual(0, code, output)
         self.assertRegex(output, rf"{PACKAGE}/legacy\.py \(0(\.0)?%\): Missing lines 6\b")
 
-    def test_leaving_one_file_out_still_measures_another_of_the_same_name(self) -> None:
-        code, output = self.check_unit({f"{PACKAGE}/legacy.py": REWRAPPED, f"{PACKAGE}/sub/legacy.py": CHANGED})
+    def test_leaving_a_root_file_out_still_measures_another_of_the_same_name(self) -> None:
+        code, output = self.check_unit({"legacy.py": REWRAPPED, f"{PACKAGE}/legacy.py": CHANGED})
         self.assertNotEqual(0, code, output)
-        self.assertIn(f"{PACKAGE}/sub/legacy.py (0", output)
-        self.assertNotIn(f"{PACKAGE}/legacy.py (", output)
+        self.assertIn("left out, syntax tree unchanged:\n  legacy.py", output)
+        self.assertIn(f"{PACKAGE}/legacy.py (0", output)
 
     def test_a_file_that_cannot_be_parsed_is_not_left_out(self) -> None:
         broken = f"{PACKAGE}/legacy.py"
