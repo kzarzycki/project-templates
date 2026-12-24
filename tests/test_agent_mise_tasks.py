@@ -1945,17 +1945,18 @@ TASKS = Path(__file__).resolve().parents[1] / "templates/_base/_mise_tasks.part"
 
 
 class ZizmorCloudTokenTest(unittest.TestCase):
-    def test_lint_zizmor_drops_the_github_token_only_in_a_cloud_session(self):
+    def test_lint_zizmor_runs_offline_only_in_a_cloud_session(self):
         task = TASKS.read_text().split('[tasks."lint:zizmor"]', 1)[1]
         run = task.split("\nrun = '", 1)[1].split("'\n", 1)[0]
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp) / "files-or-repo"
-            stub.write_text('#!/bin/sh\necho "${GH_TOKEN-none} ${GITHUB_TOKEN-none}"\n')
+            stub.write_text('#!/bin/sh\necho "${ZIZMOR_OFFLINE-unset}"\n')
             stub.chmod(0o755)
             run = run.replace("{{ scripts_dir }}", tmp)
-            for remote, expected in (("true", "none none"), ("", "a b")):
-                env = {**os.environ, "CLAUDE_CODE_REMOTE": remote, "GH_TOKEN": "a", "GITHUB_TOKEN": "b"}
-                out = subprocess.run(["sh", "-c", run], env=env, capture_output=True, text=True, check=True)
+            env = {name: value for name, value in os.environ.items() if name != "ZIZMOR_OFFLINE"}
+            for remote, expected in (("true", "true"), ("", "unset")):
+                out = subprocess.run(["sh", "-c", run], env={**env, "CLAUDE_CODE_REMOTE": remote},
+                                     capture_output=True, text=True, check=True)
                 self.assertEqual(out.stdout.strip(), expected)
 
 
