@@ -44,7 +44,7 @@ EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_sl
 # Besides EVERY_TYPE, the modules that render one type: by its name, or as render()'s and template_repo()'s default.
 BY_TYPE = {
     "software/python": _tests("adopt_merge", "agent_mise_tasks", "cloud_environment_merge", "cloud_precommit_guards", "compiled_update",
-                              "existing_files", "gate_rehearsal", "loop_defaults", "pack_declared_lines", "python_selector", "seeds", "skills_installed", "worktree_agent_sync", "yaml_layout_e2e", "yaml_layout_migration"),
+                              "diff_cover_reformat", "existing_files", "gate_rehearsal", "loop_defaults", "pack_declared_lines", "python_selector", "seeds", "skills_installed", "worktree_agent_sync", "yaml_layout_e2e", "yaml_layout_migration"),
     "software/node": _tests("agent_mise_tasks", "cloud_precommit_guards", "loop_defaults", "seeds"),
     "software/java": _tests("cloud_precommit_guards"),
     "data/dbt": _tests("cloud_precommit_guards", "seeds"),
@@ -95,6 +95,7 @@ CRITICAL = ("copier.yml", "_post_gen.sh", "_ci_caller.py", "templates/_base/_ci_
 SLOW_AT = 2.0
 SLOW: dict[str, float] = {
     "tests.test_adopt_merge": 35.2,
+    "tests.test_diff_cover_reformat": 18.0,  # a cloud VM
     "tests.test_worktree_agent_sync": 7.1,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_a_named_repository_guards_every_workflow_job_and_an_empty_one_changes_nothing": 3.7,
     "tests.test_agent_layer_generation.AgentLayerGenerationTest.test_additional_agent_adapter_preserves_payload_and_dependency": 3.0,
