@@ -1,6 +1,6 @@
 # Managed by Copier — edit the template, then `copier update`.
 # Run on the whole repo: {% if include_mise %}mise run check:lint{% else %}pre-commit run --all-files{% endif %}   ·   Update pins: pre-commit autoupdate
-default_install_hook_types: [pre-commit, commit-msg, pre-push]
+default_install_hook_types: [pre-commit, commit-msg, pre-push{% if include_mise %}, post-checkout{% endif %}]
 # A hook runs at the pre-commit stage unless it names its stage.
 default_stages: [pre-commit]
 repos:
