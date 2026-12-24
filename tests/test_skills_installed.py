@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -199,12 +200,16 @@ class SkillsInstalledTest(unittest.TestCase):
         self.assertEqual(["apm.yml", "apm.lock.yaml", ".claude/settings.json", ".claude/apm-hooks.json"], lane)
         self.assertIn(".claude/**", yaml.safe_load((default / ".gatekeeper.yml").read_text())["bot_lanes"]["pack-bump"]["paths"])
 
+    @mock.patch.dict(os.environ)  # without the suite's committed default: what a new project gets
     def test_skills_default_installed_for_a_new_project(self) -> None:
+        del os.environ["COPIER_SETTINGS_PATH"]
         project = render()
         self.assertEqual("installed", yaml.safe_load((project / ".copier-answers.yml").read_text())["skills"])
         self.assertIn(".claude/skills/", (project / ".gitignore").read_text())
 
+    @mock.patch.dict(os.environ)
     def test_skills_default_stays_committed_for_a_project_without_the_answer(self) -> None:
+        del os.environ["COPIER_SETTINGS_PATH"]
         directory = scratch()
         old = directory / "old"
         old.mkdir()
