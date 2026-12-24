@@ -73,4 +73,6 @@
         name: reject broken and absolute symlinks
         entry: {{ scripts_dir | default("scripts") }}/check-symlinks.sh
         language: script
-        types: [symlink]
+        # every tracked link on every run: removing or renaming a target changes no link
+        always_run: true
+        pass_filenames: false

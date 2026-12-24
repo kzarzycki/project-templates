@@ -215,6 +215,9 @@ class LintLeftoversTest(unittest.TestCase):
             (project / name).parent.mkdir(parents=True, exist_ok=True)
             (project / name).write_text(text)
         commit(project, "the project before the update")
+        hook = project / ".git/hooks/post-checkout"  # as pre-commit's, which refuses mid-update
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
         (project / "scripts/files-or-repo").unlink()
         here = os.getcwd()
         os.chdir(project)

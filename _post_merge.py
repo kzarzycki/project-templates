@@ -51,6 +51,12 @@ def git(*arguments: str) -> str:
     return subprocess.run(["git", *arguments], capture_output=True, text=True, check=True).stdout
 
 
+def restore(*paths: str) -> None:
+    """HEAD's copy of each path, with no hook: git takes the post-checkout hook's exit status, and pre-commit's refuses
+    to run while the update leaves .pre-commit-config.yaml unstaged."""
+    git("-c", "core.hooksPath=/dev/null", "checkout", "-q", "HEAD", "--", *paths)
+
+
 def answers() -> dict[str, Any]:
     import yaml  # copier's own Python has PyYAML and Jinja2
 
@@ -79,7 +85,7 @@ def keep_seeds(root: Path) -> list[str]:
             if path and not Path(path).exists() and not Path(path).is_symlink()
             and (seed(path) or path.startswith(KEPT))]
     if gone:
-        subprocess.run(["git", "checkout", "-q", "HEAD", "--", *gone], check=True)
+        restore(*gone)
     return gone
 
 
@@ -311,7 +317,7 @@ def lint_leftovers() -> list[str]:
     for script in FILES_OR_REPO:
         users = sorted(name for name, text in files.items() if script in text)
         if users and not Path(script).exists() and at_head(script) is not None:
-            git("checkout", "-q", "HEAD", "--", script)
+            restore(script)
             said.append(f"kept {script}, which {', '.join(users)} calls: the template no longer ships it, so it is the "
                         "project's now; pre-commit's `files` and `exclude` do its job")
     defined = defined_tasks(files)

@@ -1850,6 +1850,19 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertLessEqual(set(found), {failing, "detect-secrets"})
                 git("reset", "-q", "--hard", "HEAD~1")
 
+        # CI's lint job sets LINT_BASE: a change that removes only a link's target still fails.
+        (project / "target.txt").write_text("x\n")
+        (project / "link.txt").symlink_to("target.txt")
+        git("add", "target.txt", "link.txt")
+        git("commit", "--no-verify", "-qm", "chore: a link")
+        base = git("rev-parse", "HEAD").strip()
+        git("rm", "-q", "target.txt")
+        git("commit", "--no-verify", "-qm", "chore: remove the target")
+        ranged = subprocess.run([MISE, "run", "check:lint"], cwd=project, env={**env, "LINT_BASE": base}, capture_output=True, text=True)
+        self.assertNotEqual(0, ranged.returncode, ranged.stdout)
+        self.assertIn("dangling symlink: link.txt", ranged.stdout + ranged.stderr)
+        git("reset", "-q", "--hard", "HEAD~2")
+
         # On a commit the fixer hook fails it and leaves the file fixed.
         run("exec", "--", "pre-commit", "install")
         (project / "notes.txt").write_text("no final newline")
