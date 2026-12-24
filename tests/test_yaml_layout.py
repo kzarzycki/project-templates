@@ -82,7 +82,7 @@ class YamlLayoutTest(unittest.TestCase):
                 self.assertTrue((project / ".agents/scripts/cloud-setup.sh").is_file())
                 self.assertFalse((project / ".claude/claude-cloud-setup.sh").exists())
                 ignored = (project / ".gitignore").read_text().splitlines()
-                self.assertIn(".agents/loop.local.yml", ignored)
+                self.assertIn(".agents/*.local.yml", ignored)
                 self.assertIn(".agents/loop.local.md", ignored)
                 # No principles section joins AGENTS.md (dropped from the spec).
                 self.assertNotRegex((project / "AGENTS.md").read_text(), r"(?im)^#+ .*principles")
