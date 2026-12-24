@@ -52,7 +52,10 @@ class CloudEnvironmentMergeTest(unittest.TestCase):
         self.assertIn("productionresultssa0.blob.core.windows.net", hosts)
         self.assertEqual(len(hosts), len(set(hosts)))
         self.assertEqual("custom", merged["network"]["access"])
-        self.assertEqual({k: v for k, v in OWN.items() if k != "network"}, {k: v for k, v in merged.items() if k != "network"})
+        # zizmor's online audits fail on a cloud session's stand-in token, so a project's own variables gain the switch
+        self.assertEqual({"ZIZMOR_OFFLINE": "true", **OWN["variables"]}, merged["variables"])
+        rest = lambda environment: {k: v for k, v in environment.items() if k not in ("network", "variables")}
+        self.assertEqual(rest(OWN), rest(merged))
         self.assertIn("merged the template's allowed_hosts", result.stdout)
 
     def test_a_second_update_changes_nothing(self) -> None:
@@ -69,6 +72,7 @@ class CloudEnvironmentMergeTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         merged = json.loads((project / ENVIRONMENT).read_text())
         self.assertEqual("default", merged["network"]["access"])
+        self.assertEqual({"ZIZMOR_OFFLINE": "true"}, merged["variables"])
         self.assertIn("new-template-host.example.net", merged["network"]["allowed_hosts"])
         self.assertEqual(["mise run check"], merged["proof"])
 

@@ -13,4 +13,4 @@
         if: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}
         env:
           BASE_REF: {% raw %}${{ github.base_ref }}{% endraw %}
-        run: uv run diff-cover coverage.xml --compare-branch="origin/$BASE_REF" --fail-under=100
+        run: uv run python scripts/diff_coverage.py "origin/$BASE_REF"

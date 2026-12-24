@@ -13,7 +13,7 @@ update, and every difference from it is the update's. This does these jobs with 
 - **Skip a seed nothing reads.** A .github/check-paths.yml the update adds is removed again when HEAD keeps its own
   ci.yml and HEAD's mise.toml has no `ci:parts` task, the only reader of the file (#303).
 - **Merge the cloud environment's hosts.** The project's `.claude/claude-cloud-environment.json` keeps its own hosts,
-  `network.access` and every other key; the template's `allowed_hosts` are added to them, where the merge would drop
+  `network.access` and every other key; the template's `allowed_hosts` and `variables` are added to them, where the merge would drop
   the project's entries or stop on a conflict (#312). A host the template drops later stays in the project's list.
 - **Keep files-or-repo where the project calls it, and name what no longer exists.** The linters moved from `lint:` tasks
   to pre-commit's own hooks, so the template no longer ships scripts/files-or-repo and the merge deletes it. A project
@@ -264,6 +264,9 @@ def merge_cloud_environment(root: Path) -> bool:
         return False
     have = hosts_of(project)
     network["allowed_hosts"] = [*have, *(host for host in dict.fromkeys(hosts_of(template)) if host not in have)]
+    own_variables, variables = project.get("variables", {}), template.get("variables", {})
+    if isinstance(own_variables, dict) and isinstance(variables, dict):
+        project["variables"] = {**variables, **own_variables}  # the project's value wins
     try:
         if json.loads(CLOUD_ENVIRONMENT.read_text()) == project:
             return False  # the merge already holds all of it, in the template's own layout
