@@ -10,6 +10,8 @@ cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}" || exit 1
 stamp=apm_modules/.installed-lock
 # what an install was made from, the same line _agent_sync.sh writes
 now=$(cat apm.yml apm.lock.yaml | cksum)
+# apm's merged Codex files, which the lock does not list: their sum at install time tells an edit or a loss
+codex_sum() (cd "$1" && cat .codex/apm-hooks.json .codex/config.toml .codex/hooks.json 2>/dev/null | cksum)
 
 # The post-checkout hook (`checkout`): a new worktree has no installed skill. It copies the main checkout's installed
 # trees when that one installed these very pins and still holds them unchanged, else installs. A failure prints the
@@ -22,53 +24,68 @@ if [ "${1:-}" = checkout ]; then
   copy_from_main() {
     cmp -s apm.yml "$main/apm.yml" && cmp -s apm.lock.yaml "$main/apm.lock.yaml" || return 1
     [ "$(cat "$main/$stamp" 2>/dev/null)" = "$now" ] || return 1
+    [ "$(codex_sum "$main")" = "$(cat "$main/apm_modules/.installed-codex" 2>/dev/null)" ] || return 1
     python3 - "$main" <<'PY'
 import hashlib, re, shutil, subprocess, sys
 from pathlib import Path
 
 main = Path(sys.argv[1])
-# the lock lists every file a pack deployed, with its sha256: only those are copied, and only unchanged ones
-listed = re.findall(r"""(?m)^ +['"]?([^'"\n]*?/[^'"\n]*?)['"]?: sha256:([0-9a-f]{64})$""", Path("apm.lock.yaml").read_text())
-for name, digest in listed:
-    source = main / name
-    if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != digest:
-        sys.exit(1)
+# the lock lists every file a pack deployed, with its sha256 (a long path as `? path` over two lines)
+listed = re.findall(r"""(?m)^ +(?:\? )?['"]?([^'"\n]*?/[^'"\n]*?)['"]?(?:\n +)?: sha256:([0-9a-f]{64})$""",
+                    Path("apm.lock.yaml").read_text())
 if not listed:
     sys.exit(1)
-# .codex/ is ignored and holds apm's merged settings, which the lock does not list
-names = [name for name, _ in listed] + [n for n in (".codex/config.toml", ".codex/hooks.json") if (main / n).is_file()]
-# only what this checkout lacks, so a tracked file or link stays
+tracked = set(subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0"))
+
+
+def matches(path, digest):
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+
+
 folders = {}
-for name in dict.fromkeys(names):
-    target = Path(name)
-    if not (target.exists() or target.is_symlink()):
-        folders.setdefault(target.parent, []).append(str(main / name))
+for name, digest in listed + [(n, None) for n in (".codex/apm-hooks.json", ".codex/config.toml", ".codex/hooks.json")]:
+    source, target = main / name, Path(name)
+    if digest is None and not source.is_file():
+        continue
+    if digest and not matches(source, digest):
+        sys.exit(1)
+    if target.exists() or target.is_symlink():
+        # only what this checkout lacks; a leftover of other pins means installing
+        if digest and name not in tracked and not matches(target, digest):
+            sys.exit(1)
+    elif not any(parent.is_symlink() for parent in target.parents):  # never write through a link
+        folders.setdefault(target.parent, []).append(str(source))
 made = []
 
 
-def copy(sources, target):
-    # copy-on-write where the filesystem has it: cp -c (macOS), --reflink=auto (GNU)
-    for flags in (["-cR"], ["-R", "--reflink=auto"], ["-R"]):
-        if subprocess.run(["cp", *flags, *sources, str(target)], capture_output=True).returncode == 0:
-            return
-    raise OSError(f"cp failed: {target}")
-
-
-try:
-    modules = Path("apm_modules")
-    if not modules.exists():
-        made.append(modules)
-        copy([str(main / modules)], modules)
-    for folder, sources in folders.items():
-        folder.mkdir(parents=True, exist_ok=True)
-        made += [folder / Path(source).name for source in sources]
-        copy(sources, folder)
-except OSError:
-    for path in made:  # a half copy would look installed
+def remove(paths):
+    for path in paths:
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path, ignore_errors=True)
         else:
             path.unlink(missing_ok=True)
+
+
+def copy(sources, target, creates):
+    made.extend(creates)
+    # copy-on-write where the filesystem has it: cp -c (macOS), --reflink=auto (GNU)
+    for flags in (["-cR"], ["-R", "--reflink=auto"], ["-R"]):
+        if subprocess.run(["cp", *flags, *sources, str(target)], capture_output=True).returncode == 0:
+            return
+        remove(creates)  # the next attempt would copy into what this one left
+    raise OSError(f"cp failed: {target}")
+
+
+try:
+    for folder, sources in folders.items():
+        folder.mkdir(parents=True, exist_ok=True)
+        copy(sources, folder, [folder / Path(source).name for source in sources])
+    # last: it holds the stamp, so an interrupted copy installs at the next session start
+    modules = Path("apm_modules")
+    if not modules.exists():
+        copy([str(main / modules)], modules, [modules])
+except BaseException:
+    remove(made)  # a half copy would look installed
     sys.exit(1)
 PY
   }
@@ -87,7 +104,7 @@ log=$(mktemp)
 # apm_modules/ is cache that survives a pack bump; --frozen reads its stale apm.yml instead of the lock's commit and refuses it
 rm -rf apm_modules
 if $run install --frozen >"$log" 2>&1; then
-  mkdir -p apm_modules && echo "$now" > "$stamp"
+  mkdir -p apm_modules && echo "$now" > "$stamp" && codex_sum . > apm_modules/.installed-codex
   rm -f "$log"
   exit 0
 fi
