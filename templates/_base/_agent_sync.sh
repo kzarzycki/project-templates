@@ -97,7 +97,8 @@ if [ "$mode" = frozen ]; then
 fi
 # apm_modules/ is gitignored cache that survives a pull of a pack bump: filled from other pins, it makes apm refuse to
 # resolve, or redeploy the old release's files (#376). The stamp names the pins it was filled from; it is written again
-# once this sync succeeds, so a cache without one (a failed sync) is dropped too.
+# once this sync succeeds, so a cache without one (a failed sync, or agent:intake --refresh) is dropped too.
+# ponytail: a hand-run `apm update` that is then reverted keeps the stamp; fingerprint the cache if that shows up.
 stamp=apm_modules/.installed-lock
 if [ "$(cat "$stamp" 2>/dev/null)" != "$(cat apm.yml apm.lock.yaml 2>/dev/null | cksum)" ]; then rm -rf apm_modules; fi
 rm -f "$stamp"

@@ -353,6 +353,9 @@ if mode == "refresh":
     # locked release cannot be installed once apm.yml's ref is ahead of the lock.
     if edits:
         save({path: {"edit": content(Path(path)), "deployed": None} for path in edits})
+    # The update refills apm_modules/ with another release, so sync's stamp of the pins it holds no longer holds: without
+    # this, reverting the bump makes the stamp match again and agent:sync keeps the new release's cache.
+    Path("apm_modules/.installed-lock").unlink(missing_ok=True)
     try:
         updated = subprocess.run(["apm", "update", "--yes"]).returncode == 0
     except KeyboardInterrupt:
