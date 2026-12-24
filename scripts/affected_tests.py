@@ -45,14 +45,14 @@ EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_sl
 BY_TYPE = {
     "software/python": _tests("adopt_merge", "agent_mise_tasks", "cloud_environment_merge", "cloud_precommit_guards", "compiled_update",
                               "existing_files", "gate_rehearsal", "loop_defaults", "pack_declared_lines", "python_selector", "seeds", "skills_installed", "worktree_agent_sync", "yaml_layout_e2e", "yaml_layout_migration"),
-    "software/node": _tests("agent_mise_tasks", "loop_defaults", "seeds"),
-    "software/java": (),
-    "data/dbt": _tests("seeds"),
+    "software/node": _tests("agent_mise_tasks", "cloud_precommit_guards", "loop_defaults", "seeds"),
+    "software/java": _tests("cloud_precommit_guards"),
+    "data/dbt": _tests("cloud_precommit_guards", "seeds"),
     "authoring/content": _tests("cloud_precommit_guards", "loop_defaults", "seeds"),
     "ai/skills": _tests("cloud_precommit_guards"),
-    "ai/mcp": _tests("seeds"),
+    "ai/mcp": _tests("cloud_precommit_guards", "seeds"),
     "infra/terraform": _tests("agent_mise_tasks", "seeds"),
-    "apple/xcode": _tests("seeds"),
+    "apple/xcode": _tests("cloud_precommit_guards", "seeds"),
 }
 # Every module that renders the template, or reads its files: what a change to a part every type shares can break.
 RENDERS = tuple(sorted({*EVERY_TYPE, *(module for modules in BY_TYPE.values() for module in modules)}))
