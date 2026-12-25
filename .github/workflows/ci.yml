@@ -21,9 +21,9 @@ jobs:
   # The root tests run in two tiers (scripts/affected_tests.py): this job the fast one, verify-slow the tests SLOW marks.
   verify:
     runs-on: ubuntu-latest
-    # This job with the fast tier of every module took 3.7 to 5.8 min (one-type PRs 3.1 to 4.0, run 48573866690):
-    # ~1.7x the slowest, rounded up. A hung job stops here, not at GitHub's 6 hours.
-    timeout-minutes: 10
+    # Recent successful runs took 6.0 to 9.9 min (362 to 594 s, run 51576900856), and slow runners were cancelled at the
+    # old 10 min limit (615 s, run 51770667654): ~1.7x that, rounded up. A hung job stops here, not at GitHub's 6 hours.
+    timeout-minutes: 18
     permissions:
       contents: read
     steps:
