@@ -87,6 +87,9 @@ def code(lines: list[str]) -> list[str]:
         line = re.sub(r"(^|\s+)#( .*)?$", "", line)
         if line.strip() and not PR_TITLE.fullmatch(line):
             found.append(line)
+    for i in range(len(found) - 1, 0, -1):  # a step whose `env:` held only PR_TITLE is the `- run:` it was
+        if found[i - 1].strip() == "- env:" and found[i].strip() == "run: mise run check:lint":
+            found[i - 1 : i + 1] = [found[i - 1].replace("env:", "run: mise run check:lint")]
     indent = lambda line: len(line) - len(line.lstrip())
     kept, i = [], 0
     while i < len(found):

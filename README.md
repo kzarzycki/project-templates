@@ -91,8 +91,8 @@ With `include_mise=true` every check is reached through a mise task:
 - On a squash-merged PR the title is the message that lands, so CI passes it as `PR_TITLE` and
   `lint:commit-msg` checks it instead of the branch's commits: a bad commit already pushed needs no
   force push, and fixing a bad title re-runs CI (`ci.yml` listens to `edited`; an update adds it only
-  to an unchanged `types:` line, so add it by hand otherwise). CI does this for the loop's PRs into the
-  default branch, and elsewhere only in a repository that allows neither merge commits nor rebase
+  to an unchanged `types:` line, so add it by hand otherwise). CI does this for PRs into the default
+  branch of a repo with the loop's ruleset file, and elsewhere only in a repository that allows neither merge commits nor rebase
   merges. By default GitHub titles a one-commit PR's squash with the commit's subject, not the PR
   title: `setup:github` sets the squash title to the PR title; without it, set
   Settings → General → "Default commit message" to the pull request title.

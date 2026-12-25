@@ -63,17 +63,20 @@ class LintCommitMessageTest(unittest.TestCase):
 
 class WorkflowTest(unittest.TestCase):
     TITLE = "fix: a title"
+    RULESET = ".github/rulesets/loop-merge-queue.json"
 
-    def title_passed(self, expression: str, base: str = "main", **merge_methods: bool) -> object:
+    def title_passed(self, expression: str, base: str = "main", files: tuple[str, ...] = (), **merge_methods: bool) -> object:
         pull = {"title": self.TITLE, "base": {"repo": merge_methods}}
-        return evaluate(expression, {"base_ref": base, "event": {"pull_request": pull}})
+        return evaluate(expression, {"base_ref": base, "event": {"pull_request": pull}}, files)
 
     def expressions(self, **answers: object) -> list[str]:
         project = render("software/python", **answers)
         jobs = yaml.safe_load((project / ".github/workflows/loop-checks.yml").read_text())["jobs"]
         # the two jobs that run check:lint: `lint`, and the matrix's `part`
-        [part] = [step for step in jobs["part"]["steps"] if step.get("run") == 'mise run "$PART"']
-        return [jobs["lint"]["env"]["PR_TITLE"], part["env"]["PR_TITLE"]]
+        steps = [step for job in ("lint", "part") for step in jobs[job]["steps"]
+                 if step.get("run") in ("mise run check:lint", 'mise run "$PART"')]
+        self.assertEqual(2, len(steps))
+        return [step["env"]["PR_TITLE"] for step in steps]
 
     def test_every_leaf_reruns_ci_on_an_edited_title_and_installs_the_message_hooks(self) -> None:
         for project_type, answers in LEAVES:
@@ -87,19 +90,19 @@ class WorkflowTest(unittest.TestCase):
 
     def test_the_title_is_passed_only_where_a_squash_lands_the_pr(self) -> None:
         squash_only = {"allow_merge_commit": False, "allow_rebase_merge": False}
-        for expression in self.expressions(loop=False):
+        for expression in self.expressions():
             self.assertEqual(self.TITLE, self.title_passed(expression, **squash_only))
             for other in ({"allow_merge_commit": True, "allow_rebase_merge": False},
                           {"allow_merge_commit": False, "allow_rebase_merge": True}, {}):  # {}: an unknown repo
                 self.assertEqual("", self.title_passed(expression, **other), other)
             self.assertFalse(evaluate(expression, {"base_ref": "", "event": {}}))  # a push: no PR, no title
 
-    def test_the_loop_squashes_into_its_default_branch_whatever_the_repo_allows(self) -> None:
+    def test_the_loops_ruleset_squashes_into_the_default_branch_whatever_the_repo_allows(self) -> None:
         allows_all = {"allow_merge_commit": True, "allow_rebase_merge": True}
-        for expression in self.expressions(loop=True, default_branch="dev"):
-            self.assertEqual(self.TITLE, self.title_passed(expression, "dev", **allows_all))
-            self.assertEqual("", self.title_passed(expression, "main", **allows_all))  # dev to main keeps its commits
-            self.assertFalse(evaluate(expression, {"base_ref": "", "event": {}}))
+        for expression in self.expressions(default_branch="dev"):
+            self.assertEqual(self.TITLE, self.title_passed(expression, "dev", (self.RULESET,), **allows_all))
+            self.assertEqual("", self.title_passed(expression, "main", (self.RULESET,), **allows_all))  # dev to main keeps its commits
+            self.assertFalse(evaluate(expression, {"base_ref": "", "event": {}}, (self.RULESET,)))
 
 
 if __name__ == "__main__":
