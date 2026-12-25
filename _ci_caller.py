@@ -78,6 +78,7 @@ def code(lines: list[str]) -> list[str]:
     """The lines without comments, blank lines, the version of each action (`uses: a/b@<sha>` is `uses: a/b`) and a
     `permissions:` block that grants only `contents: read` (#276): the template's jobs gained that grant (#272), and a
     job that has it would get it from the template anyway. A block with any other grant still counts line by line.
+    mise-action's `cache: false` beside `install: false` reads as absent too (#422): the template's jobs gained it.
     Text the template once wrote reads as the text that replaced it (REWRITTEN)."""
     found = []
     for line in lines:
@@ -90,6 +91,9 @@ def code(lines: list[str]) -> list[str]:
     for i in range(len(found) - 1, 0, -1):  # a step whose `env:` held only PR_TITLE is the `- run:` it was
         if found[i - 1].strip() == "- env:" and found[i].strip() == "run: mise run check:lint":
             found[i - 1 : i + 1] = [found[i - 1].replace("env:", "run: mise run check:lint")]
+    found = [line for i, line in enumerate(found)
+             if not (line.strip() == "cache: false"
+                     and "install: false" in (near.strip() for near in found[max(i - 1, 0) : i + 2]))]
     indent = lambda line: len(line) - len(line.lstrip())
     kept, i = [], 0
     while i < len(found):

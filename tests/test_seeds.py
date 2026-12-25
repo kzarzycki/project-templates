@@ -580,6 +580,15 @@ class CiCallerTest(unittest.TestCase):
         self.assertIn("are not the template's", caller(project))
         self.assertEqual(before, (project / ".github/workflows/ci.yml").read_text())
 
+    def test_only_a_cache_line_beside_install_false_is_left_out_of_the_comparison(self) -> None:
+        spec = importlib.util.spec_from_file_location("_ci_caller", ROOT / "_ci_caller.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        light = ["        with:", "          install: false"]
+        self.assertEqual(light, module.code([light[0], "          cache: false", light[1]]))
+        full = ["        with:", "          cache: false"]  # a full job's own setting is the repo's
+        self.assertEqual(full, module.code(full))
+
     def test_only_a_grant_of_exactly_contents_read_is_left_out_of_the_comparison(self) -> None:
         spec = importlib.util.spec_from_file_location("_ci_caller", ROOT / "_ci_caller.py")
         module = importlib.util.module_from_spec(spec)
