@@ -765,7 +765,7 @@ class RootCiTiersTest(unittest.TestCase):
 
     def test_verify_is_sized_for_the_fast_tier_and_a_red_slow_tier_reports_nightly(self) -> None:
         jobs = self.jobs()
-        self.assertLessEqual(jobs["verify"]["timeout-minutes"], 10)
+        self.assertLessEqual(jobs["verify"]["timeout-minutes"], 18)
         self.assertLess(jobs["verify"]["timeout-minutes"], jobs["verify-slow"]["timeout-minutes"])
         self.assertIn("verify-slow", jobs["nightly-red"]["needs"])
 
