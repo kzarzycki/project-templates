@@ -108,6 +108,7 @@ deployed_present() {
       if (q != "\"") print item
       item = ""
     }
+    { sub(/\r$/, "") } # a checkout with core.autocrlf holds a CRLF lock
     /^[- ] deployed_files:/ { emit(); listing = 1; next }
     listing && /^  - / { emit(); item = substr($0, 5); next }
     listing && /^    / { sub(/^ +/, ""); item = item " " $0; next }

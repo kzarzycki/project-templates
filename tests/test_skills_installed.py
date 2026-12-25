@@ -196,6 +196,24 @@ class SkillsInstalledTest(unittest.TestCase):
                 self.assertEqual(before + 1, installs())
                 path.touch()
 
+    def test_a_complete_checkout_installs_nothing_whatever_the_lock_looks_like(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-lock-forms-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "notes").mkdir()
+        (project / "notes/it's: here.md").touch()
+        # a CRLF lock (core.autocrlf), a quote doubled inside a quoted path, and a double-quoted path, which is not checked
+        (project / "apm.lock.yaml").write_text(
+            lock("1", "'notes/it''s: here.md'", '"notes/caf\\xE9.md"'), newline="\r\n")
+        ok = fake_apm(project, 0)
+        for _ in range(2):
+            self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(1, len((project / "calls").read_text().splitlines()))
+        (project / "notes/it's: here.md").unlink()
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(2, len((project / "calls").read_text().splitlines()), "the CRLF lock is still read")
+
     def test_claude_settings_run_the_hook_at_session_start(self) -> None:
         settings = yaml.safe_load((render(skills="installed") / ".claude/settings.json").read_text())
         (entry,) = settings["hooks"]["SessionStart"]
