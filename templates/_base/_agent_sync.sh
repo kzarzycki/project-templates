@@ -96,11 +96,39 @@ if [ "$mode" = frozen ]; then
   fi
 fi
 # apm_modules/ is gitignored cache that survives a pull of a pack bump: filled from other pins, it makes apm refuse to
-# resolve, or redeploy the old release's files (#376). The stamp names the pins it was filled from; it is written again
-# once this sync succeeds, so a cache without one (a failed sync, or agent:intake --refresh) is dropped too.
-# ponytail: a hand-run `apm update` that is then reverted keeps the stamp; fingerprint the cache if that shows up.
+# resolve, or redeploy the old release's files (#376). The stamp names the pins it was filled from and .installed-tree
+# what it then held, since a hand-run `apm install` or `apm update` that is reverted leaves the pins matching (#414).
+# Both are written again once this sync succeeds, so a cache without them (a failed sync, agent:intake --refresh or the
+# session-start install) is dropped too.
 stamp=apm_modules/.installed-lock
-if [ "$(cat "$stamp" 2>/dev/null)" != "$(cat apm.yml apm.lock.yaml 2>/dev/null | cksum)" ]; then rm -rf apm_modules; fi
+tree_stamp=apm_modules/.installed-tree
+# by path and content, not mtime, so a copy of the folder sums the same
+tree_sum() {
+  python3 - <<'PY'
+import hashlib
+import os
+from pathlib import Path
+
+root = Path("apm_modules")
+total = hashlib.sha256()
+for path in sorted(root.rglob("*")):
+    name = path.relative_to(root).as_posix()
+    if "__pycache__" in path.parts or name.startswith(".installed-"):
+        continue
+    if path.is_symlink():
+        content = os.fsencode(os.readlink(path))
+    elif path.is_file():
+        content = path.read_bytes()
+    else:
+        continue
+    total.update(os.fsencode(name) + b"\0" + hashlib.sha256(content).digest())
+print(total.hexdigest())
+PY
+}
+if [ "$(cat "$stamp" 2>/dev/null)" != "$(cat apm.yml apm.lock.yaml 2>/dev/null | cksum)" ] ||
+  [ "$(cat "$tree_stamp" 2>/dev/null)" != "$(tree_sum)" ]; then
+  rm -rf apm_modules
+fi
 rm -f "$stamp"
 case "$mode" in
   default) apm install --target "$agent_targets" ;;
@@ -192,7 +220,7 @@ fi
 # sync keeps it.
 rm -rf .agent-intake
 # what apm_modules/ was filled from, so the next sync keeps it
-if [ -f apm.lock.yaml ]; then mkdir -p apm_modules && cat apm.yml apm.lock.yaml | cksum > apm_modules/.installed-lock; fi
+if [ -f apm.lock.yaml ]; then mkdir -p apm_modules && tree_sum > "$tree_stamp" && cat apm.yml apm.lock.yaml | cksum > "$stamp"; fi
 {%- if skills == 'installed' %}
 # with that stamp, what this checkout now holds: a session start installs nothing and a new worktree can copy it
 if [ -f apm.lock.yaml ]; then cat .codex/apm-hooks.json .codex/config.toml .codex/hooks.json 2>/dev/null | cksum > apm_modules/.installed-codex; fi

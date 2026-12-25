@@ -79,6 +79,7 @@ def fake_executable(directory: Path, name: str) -> None:
             "fi\n"
             'if [ "${1:-}" = "install" ] && '
             '[ -n "${FAKE_APM_INSTALL_WRITES:-}" ]; then\n'
+            '  mkdir -p "$(dirname "$FAKE_APM_INSTALL_WRITES")"\n'
             '  printf "written by install\\n" > "$FAKE_APM_INSTALL_WRITES"\n'
             "fi\n"
             'if [ "${1:-}" = "audit" ]; then exit "${FAKE_APM_AUDIT_EXIT:-0}"; fi\n'
@@ -326,24 +327,64 @@ class AgentMiseTasksTest(unittest.TestCase):
         lock.write_text("lockfile_version: '1'\n")
         cached = self.project / "apm_modules/owner/pack/apm.yml"
 
-        def sync_over_a_cache(**env: str) -> bool:
-            """Puts a package in apm_modules/, runs plain sync and says whether the package is still there."""
-            cached.parent.mkdir(parents=True, exist_ok=True)
-            cached.write_text("version: 0.0.1\n")
+        def fill() -> None:
+            """Runs plain sync with an install that puts a package in apm_modules/."""
+            self.env["FAKE_APM_INSTALL_WRITES"] = str(cached)
+            result = self.run_task("agent:sync")
+            del self.env["FAKE_APM_INSTALL_WRITES"]
+            self.assertEqual(0, result.returncode, result.stderr)
+
+        def kept(**env: str) -> bool:
+            """Runs plain sync and says whether the package is still there."""
             self.env.update(env)
             result = self.run_task("agent:sync")
             self.assertEqual(int(env.get("FAKE_APM_AUDIT_EXIT", "0")), result.returncode, result.stderr)
             return cached.exists()
 
-        self.assertFalse(sync_over_a_cache(), "a cache without a stamp counts as changed")
-        self.assertTrue(sync_over_a_cache(), "unchanged pins keep the cache")
+        cached.parent.mkdir(parents=True)
+        cached.write_text("version: 0.0.1\n")
+        self.assertFalse(kept(), "a cache without a stamp counts as changed")
+        fill()
+        self.assertTrue(kept(), "unchanged pins and cache keep it")
+        self.assertTrue(kept(), "and keep it again")
         lock.write_text("lockfile_version: '2'\n")
-        self.assertFalse(sync_over_a_cache(), "a changed lock drops it")
+        self.assertFalse(kept(), "a changed lock drops it")
+        fill()
         manifest = self.project / "apm.yml"
         manifest.write_text(manifest.read_text() + "# another pin\n")
-        self.assertFalse(sync_over_a_cache(), "a changed manifest drops it")
-        sync_over_a_cache(FAKE_APM_AUDIT_EXIT="1")
-        self.assertFalse(sync_over_a_cache(FAKE_APM_AUDIT_EXIT="0"), "a failed sync leaves no stamp")
+        self.assertFalse(kept(), "a changed manifest drops it")
+        fill()
+        kept(FAKE_APM_AUDIT_EXIT="1")
+        self.assertFalse(kept(FAKE_APM_AUDIT_EXIT="0"), "a failed sync leaves no stamp")
+
+    def test_sync_default_drops_apm_modules_changed_by_hand_although_the_pins_were_reverted(self) -> None:
+        # A hand-run `apm install <source>#<ref>` or `apm update` refills the cache; reverting it restores the pins only (#414).
+        lock = self.project / "apm.lock.yaml"
+        lock.write_text("lockfile_version: '1'\n")
+        manifest = self.project / "apm.yml"
+        pins = {path: path.read_text() for path in (manifest, lock)}
+        package = self.project / "apm_modules/owner/pack"
+        changes = {
+            "a changed file": lambda: (package / "apm.yml").write_text("version: 0.0.2\n"),
+            "an added file": lambda: (package / "SKILL.md").write_text("newer skill\n"),
+            "a removed file": lambda: (package / "apm.yml").unlink(),
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.env["FAKE_APM_INSTALL_WRITES"] = str(package / "apm.yml")
+                result = self.run_task("agent:sync")
+                self.assertEqual(0, result.returncode, result.stderr)
+                del self.env["FAKE_APM_INSTALL_WRITES"]
+                for path, text in pins.items():
+                    path.write_text(text + "# hand-run install\n")
+                change()
+                for path, text in pins.items():
+                    path.write_text(text)
+
+                result = self.run_task("agent:sync")
+
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual([".installed-lock", ".installed-tree"], sorted(p.name for p in package.parents[1].iterdir()))
 
     def test_intake_refresh_drops_the_stamp_so_a_reverted_bump_does_not_keep_its_cache(self) -> None:
         # apm update refills apm_modules/ with the new release; the old stamp would match the pins again after a revert.
