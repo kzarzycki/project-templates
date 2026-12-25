@@ -311,6 +311,32 @@ def pinned_pack() -> Path:
     return _PACK[0]
 
 
+class MiseActionCacheTest(unittest.TestCase):
+    def test_only_the_jobs_that_install_the_whole_tool_tree_use_the_mise_cache(self) -> None:
+        # jdx/mise-action's cache holds ~/.local/share/mise. With `install: false` it is restored and never saved, and a
+        # job with no install_args shares the full jobs' key, so a light job would download every tool to use none (#422).
+        light = {
+            ("approvals", "approvals"), ("issue-lint", "issue-lint"), ("loop-checks", "plan"), ("loop-checks", "check"),
+            ("loop-ci", "narrowed"), ("loop-ci", "nightly-red"), ("loop-ci", "rehearsal"), ("loop-ci", "canary"),
+            ("renovate", "renovate"),
+        }
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type, **answers):
+                found = set()
+                for path in (render(project_type, **answers) / ".github/workflows").glob("*.yml"):
+                    for name, job in yaml.safe_load(path.read_text())["jobs"].items():
+                        for step in job.get("steps", []):
+                            if not step.get("uses", "").startswith("jdx/mise-action@"):
+                                continue
+                            inputs = step.get("with", {})
+                            if inputs.get("install") is False or inputs.get("install_args") == "uv":
+                                found.add((path.stem, name))
+                                self.assertIs(False, inputs.get("cache"), (path.name, name))
+                            else:
+                                self.assertNotIn("cache", inputs, (path.name, name))
+                self.assertEqual(light, found)
+
+
 class AgentLayerGenerationTest(unittest.TestCase):
     def test_public_docs_explain_agent_layer_scaffold_and_activation(self) -> None:
         readme = (ROOT / "README.md").read_text()
@@ -1529,7 +1555,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         [(job_name, job)] = approvals["jobs"].items()
         self.assertEqual("approvals", job_name)  # not loop:approvals: its check run must not stand in for the status
         self.assertEqual("mise run ci:approvals", job["steps"][-1]["run"])
-        self.assertEqual({"install_args": "uv"}, job["steps"][-2]["with"])  # uv runs approvals.py with its PyYAML
+        self.assertEqual({"cache": False, "install_args": "uv"}, job["steps"][-2]["with"])  # uv runs approvals.py with its PyYAML
         self.assertEqual("write", job["permissions"]["statuses"])  # posts loop:approvals
         # The job never merges, so it only reads contents.
         self.assertEqual(
