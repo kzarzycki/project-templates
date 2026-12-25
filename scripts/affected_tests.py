@@ -39,7 +39,7 @@ def _tests(*names: str) -> tuple[str, ...]:
 
 
 # The modules that render a project of every template type (they loop over LEAVES), or read every type's files.
-EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_slot", "issue_templates", "loop_switch",
+EVERY_TYPE = _tests("agent_layer_generation", "copier_update_workflow", "gate_slot", "head_proof_paths", "issue_templates", "loop_switch",
                     "narrowed_ci", "pr_title", "template_format", "version_contract", "workflow_policy", "yaml_layout")
 # Besides EVERY_TYPE, the modules that render one type: by its name, or as render()'s and template_repo()'s default.
 BY_TYPE = {
@@ -156,6 +156,9 @@ SLOW: dict[str, float] = {
     "tests.test_gate_slot.GateSlotTest.test_a_gate_that_waited_sizes_itself_to_the_load_when_it_starts": 2.1,
     "tests.test_gate_slot.GateSlotTest.test_a_slot_of_another_directory_does_not_count": 2.1,
     "tests.test_gate_slot.GateSlotTest.test_two_gates_run_one_after_the_other_and_the_second_says_it_waits": 3.1,
+    # measured in a cloud session with --durations 0
+    "tests.test_head_proof_paths.HeadProofPathsTest.test_no_seed_asks_a_head_proof_and_only_app_types_offer_one": 15.6,
+    "tests.test_head_proof_paths.HeadProofPathsTest.test_the_uncommented_block_passes_the_packs_checks_and_matches_only_end_to_end_tests": 6.2,
     "tests.test_issue_templates.LoopOffFormsTest.test_a_project_without_the_loop_gets_minimal_forms_and_no_loop_files": 5.5,
     "tests.test_loop_switch.LoopOffTest.test_a_project_with_the_loop_off_has_no_loop_files_and_no_loop_text": 5.7,
     "tests.test_loop_switch.LoopOffTest.test_the_loop_is_on_by_default_and_owns_the_same_files_in_every_template": 6.0,
