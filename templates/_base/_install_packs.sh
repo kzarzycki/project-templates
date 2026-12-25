@@ -2,7 +2,8 @@
 # SessionStart hook (copier `skills: installed`): installs the packs apm.lock.yaml pins when the lock differs from the
 # last install or a file it deployed is gone, so a fresh clone has its skills before the first prompt. It is committed because a pack's own hook
 # can't run before the pack is there. APM overrides the apm command (a test points it at a fake). A failed install
-# prints its error to the session and exits 1.
+# prints its error and exits 0: Claude Code passes a SessionStart hook's output to the session only on exit 0, and the
+# session has to learn that its packs are missing. No stamp is written, so the next session installs again.
 # git's hook runs in the new worktree, whatever project a session's CLAUDE_PROJECT_DIR names
 [ "${1:-}" != checkout ] || unset CLAUDE_PROJECT_DIR
 cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}" || exit 1
@@ -128,4 +129,4 @@ if $run install --frozen >"$log" 2>&1; then
 fi
 { echo "install-packs: '$run install --frozen' failed, so this checkout has no (or stale) skills. Fix it and run: mise run agent:sync"; tail -n 20 "$log"; } | tee /dev/stderr
 rm -f "$log"
-exit 1
+exit 0

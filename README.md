@@ -274,7 +274,8 @@ hundreds of vendored files.
   `mise run agent:sync`.
 - A SessionStart hook in `.claude/settings.json` runs `.agents/scripts/install-packs.sh`,
   which runs `apm install --frozen` when `apm.lock.yaml` differs from the last
-  install and prints the error into the session when the install fails. It is
+  install or a file it deployed is gone, and prints the error into the session
+  when the install fails. It is
   committed because a pack can't ship it: the pack isn't there before the
   install. Claude Code on the web runs it too.
 - A new worktree gets the packs by itself: a `post-checkout` hook runs
