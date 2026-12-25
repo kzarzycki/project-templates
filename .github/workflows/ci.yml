@@ -31,6 +31,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # probe, removed before merge: the event's repository carries its merge methods
+      - if: github.event_name == 'pull_request'
+        env:
+          SEEN: ${{ format('{0}|{1}', github.event.pull_request.base.repo.allow_merge_commit, github.event.pull_request.base.repo.allow_rebase_merge) }}
+        run: echo "merge-methods=$SEEN"
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.11.29"
