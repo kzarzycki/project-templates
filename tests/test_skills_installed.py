@@ -22,10 +22,23 @@ TREES = (".agents/skills", ".claude/skills", ".claude/hooks", ".codex")
 WITHOUT_SKILLS = "v0.29.0-dev.2"  # a release from before copier asked `skills`
 
 
+# what fake_apm deploys, as a lock lists it: a folder and the files in it
+DEPLOYED = (".agents/skills/demo", ".agents/skills/demo/SKILL.md", ".claude/skills/demo", ".claude/skills/demo/SKILL.md",
+            ".claude/hooks/demo", ".claude/hooks/demo/guard.sh")
+
+
+def lock(version: str, *extra: str) -> str:
+    """apm.lock.yaml listing DEPLOYED and `extra`, each `extra` written as YAML text after `- `."""
+    listed = "".join(f"  - {path}\n" for path in (*DEPLOYED, *extra))
+    return (f"lockfile_version: '{version}'\ndependencies:\n- repo_url: o/r\n  deployed_files:\n{listed}"
+            "  deployed_file_hashes:\n    .agents/skills/demo/SKILL.md: sha256:0\n")
+
+
 def fake_apm(directory: Path, exit_code: int) -> Path:
-    """An apm that counts its calls in `calls`, deploys one skill when it succeeds, and exits with exit_code."""
+    """An apm that counts its calls in `calls`, deploys DEPLOYED when it succeeds, and exits with exit_code."""
     script = directory / "apm"
-    deploy = "for t in .agents .claude; do mkdir -p $t/skills/demo && touch $t/skills/demo/SKILL.md; done" if exit_code == 0 else "true"
+    files = " ".join(path for path in DEPLOYED if "." in Path(path).name)
+    deploy = f'for f in {files}; do mkdir -p "$(dirname $f)" && touch $f; done' if exit_code == 0 else "true"
     script.write_text(f'#!/bin/sh\necho "$@" >> "{directory}/calls"\n{deploy}\necho apm said no >&2\nexit {exit_code}\n')
     script.chmod(0o755)
     return script
@@ -74,6 +87,18 @@ class SkillsInstalledTest(unittest.TestCase):
         self.assertTrue((fresh / ".claude/skills/wayfinder/SKILL.md").is_file())
         self.assertEqual("", subprocess.run(["git", "status", "--porcelain"], cwd=fresh, capture_output=True, text=True).stdout)
 
+        # against the lock apm really wrote: a whole checkout installs nothing, a deleted skill folder comes back
+        def session(**extra: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["sh", HOOK], cwd=fresh, env={**env, "CLAUDE_PROJECT_DIR": str(fresh), **extra},
+                                  capture_output=True, text=True)
+
+        idle = session(APM="false")  # any install would fail
+        self.assertEqual((0, ""), (idle.returncode, idle.stdout + idle.stderr))
+        shutil.rmtree(fresh / ".claude/skills/wayfinder")
+        again = session()
+        self.assertEqual(0, again.returncode, again.stdout + again.stderr)
+        self.assertTrue((fresh / ".claude/skills/wayfinder/SKILL.md").is_file())
+
     def test_the_hook_installs_once_per_lock_and_fails_loudly(self) -> None:
         project = Path(tempfile.mkdtemp(prefix="skills-installed-hook-"))
         self.addCleanup(shutil.rmtree, project, True)
@@ -83,16 +108,16 @@ class SkillsInstalledTest(unittest.TestCase):
         self.assertEqual(0, run_hook(project, fake_apm(project, 0)).returncode, "no lock: nothing to install")
         self.assertFalse((project / "calls").exists())
 
-        (project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        (project / "apm.lock.yaml").write_text(lock("1"))
         ok = fake_apm(project, 0)
         self.assertEqual(0, run_hook(project, ok).returncode)
         self.assertEqual(0, run_hook(project, ok).returncode)
         self.assertEqual(["install --frozen"], (project / "calls").read_text().splitlines(), "the second run saw the same lock")
-        (project / "apm.lock.yaml").write_text("lockfile_version: '2'\n")
+        (project / "apm.lock.yaml").write_text(lock("2"))
         self.assertEqual(0, run_hook(project, ok).returncode)
         self.assertEqual(2, len((project / "calls").read_text().splitlines()), "a changed lock installs again")
 
-        (project / "apm.lock.yaml").write_text("lockfile_version: '3'\n")
+        (project / "apm.lock.yaml").write_text(lock("3"))
         failed = run_hook(project, fake_apm(project, 1))
         self.assertEqual(1, failed.returncode)
         self.assertIn("failed", failed.stderr)
@@ -105,7 +130,7 @@ class SkillsInstalledTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, project, True)
         (project / ".agents/scripts").mkdir(parents=True)
         shutil.copy(render(skills="installed") / HOOK, project / HOOK)
-        (project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        (project / "apm.lock.yaml").write_text(lock("1"))
         ok = fake_apm(project, 0)
         self.assertEqual(0, run_hook(project, ok).returncode)
         run_hook(project, ok)
@@ -128,7 +153,7 @@ class SkillsInstalledTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, project, True)
         (project / ".agents/scripts").mkdir(parents=True)
         shutil.copy(render(skills="installed") / HOOK, project / HOOK)
-        (project / "apm.lock.yaml").write_text("lockfile_version: '1'\n")
+        (project / "apm.lock.yaml").write_text(lock("1"))
         ok = fake_apm(project, 0)
         self.assertEqual(0, run_hook(project, ok).returncode)
         skill = project / ".claude/skills/demo"
@@ -137,6 +162,57 @@ class SkillsInstalledTest(unittest.TestCase):
         self.assertEqual(0, run_hook(project, ok).returncode)
         self.assertEqual(2, len((project / "calls").read_text().splitlines()), "the Claude tree alone was incomplete")
         self.assertTrue((skill / "SKILL.md").is_file())
+
+    def test_a_deleted_skill_or_hooks_folder_installs_again(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-deleted-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        # paths YAML quotes or folds over two lines are read back whole
+        quoted = project / "notes/a: b.md"
+        folded = project / "notes/a long name that yaml folds over two lines.md"
+        quoted.parent.mkdir()
+        quoted.touch()
+        folded.touch()
+        (project / "apm.lock.yaml").write_text(
+            lock("1", "'notes/a: b.md'", "notes/a long name that yaml folds\n    over two lines.md"))
+        ok = fake_apm(project, 0)
+
+        def installs() -> int:
+            self.assertEqual(0, run_hook(project, ok).returncode)
+            return len((project / "calls").read_text().splitlines())
+
+        self.assertEqual(1, installs())
+        self.assertEqual(1, installs(), "a complete checkout installs nothing")
+        for number, folder in enumerate((".agents/skills/demo", ".claude/skills/demo", ".claude/hooks/demo"), 2):
+            with self.subTest(folder=folder):
+                shutil.rmtree(project / folder)
+                self.assertEqual(number, installs())
+                self.assertTrue((project / folder).is_dir())
+        for path in (quoted, folded):
+            with self.subTest(path=path.name):
+                before = installs()
+                path.unlink()
+                self.assertEqual(before + 1, installs())
+                path.touch()
+
+    def test_a_complete_checkout_installs_nothing_whatever_the_lock_looks_like(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-lock-forms-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "notes").mkdir()
+        (project / "notes/it's: here.md").touch()
+        # a CRLF lock (core.autocrlf), a quote doubled inside a quoted path, and a double-quoted path, which is not checked
+        (project / "apm.lock.yaml").write_text(
+            lock("1", "'notes/it''s: here.md'", '"notes/caf\\xE9.md"'), newline="\r\n")
+        ok = fake_apm(project, 0)
+        for _ in range(2):
+            self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(1, len((project / "calls").read_text().splitlines()))
+        (project / "notes/it's: here.md").unlink()
+        self.assertEqual(0, run_hook(project, ok).returncode)
+        self.assertEqual(2, len((project / "calls").read_text().splitlines()), "the CRLF lock is still read")
 
     def test_claude_settings_run_the_hook_at_session_start(self) -> None:
         settings = yaml.safe_load((render(skills="installed") / ".claude/settings.json").read_text())

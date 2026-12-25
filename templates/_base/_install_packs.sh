@@ -1,6 +1,6 @@
 #!/bin/sh
 # SessionStart hook (copier `skills: installed`): installs the packs apm.lock.yaml pins when the lock differs from the
-# last install, so a fresh clone has its skills before the first prompt. It is committed because a pack's own hook
+# last install or a file it deployed is gone, so a fresh clone has its skills before the first prompt. It is committed because a pack's own hook
 # can't run before the pack is there. APM overrides the apm command (a test points it at a fake). A failed install
 # prints its error to the session and exits 1.
 # git's hook runs in the new worktree, whatever project a session's CLAUDE_PROJECT_DIR names
@@ -94,11 +94,29 @@ PY
     echo "skills not installed, run this to see why - mise run agent:sync -- --frozen" >&2
   exit 0
 fi
-# The stamp says the lock was installed, not that the checkout still holds it: a branch switch can leave a skill folder with only
-# its __pycache__, so each folder, in the agents tree and the Claude one, must hold the SKILL.md the install writes (no agents folder at all counts as missing).
-whole=1
-for skill in .agents/skills/*/ .claude/skills/*/; do [ -f "${skill}SKILL.md" ] || whole=0; done
-[ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && [ "$whole" = 1 ] && [ -d .agents/skills ] && exit 0
+# The stamp says the lock was installed, not that the checkout still holds it: a delete or a branch switch (which can
+# leave a skill folder with only its __pycache__) takes files away, and a missing hooks folder means its guards can't run.
+# So every path the lock lists under deployed_files must exist; edited content is `agent:sync --frozen`'s to find.
+deployed_present() {
+  # one path a line from the lock's deployed_files lists: 'quoted' and folded YAML scalars are read back; a
+  # "double-quoted" one (escapes) is not checked, since a path read wrong would reinstall at every session start
+  awk '
+    function emit(  q) {
+      if (item == "") return
+      q = substr(item, 1, 1)
+      if (q == "\047") { item = substr(item, 2, length(item) - 2); gsub(/\047\047/, "\047", item) }
+      if (q != "\"") print item
+      item = ""
+    }
+    { sub(/\r$/, "") } # a checkout with core.autocrlf holds a CRLF lock
+    /^[- ] deployed_files:/ { emit(); listing = 1; next }
+    listing && /^  - / { emit(); item = substr($0, 5); next }
+    listing && /^    / { sub(/^ +/, ""); item = item " " $0; next }
+    { emit(); listing = 0 }
+    END { emit() }
+  ' apm.lock.yaml | while IFS= read -r path; do [ -e "$path" ] || exit 1; done
+}
+[ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && deployed_present && exit 0
 if [ -n "${APM:-}" ]; then run=$APM; elif command -v apm >/dev/null; then run=apm; else run="mise exec -- apm"; fi
 log=$(mktemp)
 # apm_modules/ is cache that survives a pack bump; --frozen reads its stale apm.yml instead of the lock's commit and refuses it
