@@ -18,6 +18,8 @@ Otherwise ci.yml stays as it is, and the note says what to change by hand. The n
 - a job with a step that runs pre-commit outside mise (a `run:` calling `pre-commit run` with no `mise exec` in front,
   or the pre-commit/action action) and no jdx/mise-action step is named, whatever else the note says: the hooks are
   mise tasks now, so it fails with "Executable `mise` not found".
+A ci.yml that calls loop-checks.yml also gets `edited` added to its `pull_request` types (#420), only when that line is
+still the one the template wrote: lint:commit-msg reads the PR title, so fixing a title must re-run CI.
 ci.yml is read as text, since this runs on the system's python3, which may lack PyYAML.
 
 ponytail: runs on every copy and update, since a migration's version cannot reach a project pinned to a
@@ -63,6 +65,10 @@ REWRITTEN = {
     "- uses: actions/cache": "",
     """with: { path: ~/.cache/pre-commit, key: "pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}" }""": "",
 }
+# #420: loop-checks.yml passes the PR title to lint:commit-msg, a line the old jobs never had
+PR_TITLE = re.compile(r"\s*PR_TITLE: \$\{\{ .*github\.event\.pull_request\.title.*\}\}")
+OLD_TYPES = "    types: [opened, synchronize, reopened, ready_for_review]\n"
+NEW_TYPES = "    types: [opened, synchronize, reopened, ready_for_review, edited]\n"
 # `pre-commit run` in a step, and the same run through mise (mise exec / mise x), which installs its tools
 PRE_COMMIT_RUN = re.compile(r"(?<![\w-])pre-commit\s+run(?![\w-])")
 THROUGH_MISE = re.compile(r"(?<![\w-])mise\s+(?:exec|x)(?![\w-]).*?(?<![\w-])pre-commit\s+run(?![\w-])")
@@ -79,7 +85,7 @@ def code(lines: list[str]) -> list[str]:
         for old, new in REWRITTEN.items():
             line = line.replace(old, new)
         line = re.sub(r"(^|\s+)#( .*)?$", "", line)
-        if line.strip():
+        if line.strip() and not PR_TITLE.fullmatch(line):
             found.append(line)
     indent = lambda line: len(line) - len(line.lstrip())
     kept, i = [], 0
@@ -164,8 +170,17 @@ def move(job: str) -> str | None:
     if not (CI.is_file() and CALLED.is_file()):
         return None
     done = moved(job, CI.read_text().splitlines(keepends=True))
-    notes = [note for note in (done, pre_commit_note(CI.read_text().splitlines(keepends=True))) if note]
+    edited = retitled(CI.read_text().splitlines(keepends=True))
+    notes = [note for note in (done, edited, pre_commit_note(CI.read_text().splitlines(keepends=True))) if note]
     return "\n  → ".join(notes) or None
+
+
+def retitled(lines: list[str]) -> str | None:
+    if not any(line.strip() == "uses: ./.github/workflows/loop-checks.yml" for line in lines) or lines.count(OLD_TYPES) != 1:
+        return None
+    lines[lines.index(OLD_TYPES)] = NEW_TYPES
+    CI.write_text("".join(lines))
+    return "ci.yml: pull_request gained the type `edited`, so fixing a PR title re-runs CI"
 
 
 def moved(job: str, lines: list[str]) -> str | None:

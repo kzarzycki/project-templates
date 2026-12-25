@@ -6,6 +6,11 @@
   # BASE_REF is the change's base, read by ci:parts and each part: a PR's base branch, a push's
   # previous commit{% if merge_queue %}, a queue entry's base commit{% endif %} (github.base_ref is set only on a PR).
 {%- set base_ref %}{% raw %}${{ github.base_ref || {% endraw %}{% if merge_queue %}{% raw %}github.event.merge_group.base_sha || {% endraw %}{% endif %}{% raw %}github.event.before }}{% endraw %}{% endset %}
+  # PR_TITLE is set only where a squash lands the PR: lint:commit-msg then checks the title, not the branch's commits.
+  # {% if loop | default(false) %}The loop squashes every PR into {{ default_branch }}; elsewhere{% else %}That is where{% endif %} the repository allows neither merge commits nor rebase merges.
+{%- set squashed %}format('{0}{1}', github.event.pull_request.base.repo.allow_merge_commit, github.event.pull_request.base.repo.allow_rebase_merge) == 'falsefalse'{% endset %}
+{%- if loop | default(false) %}{% set squashed = "(github.base_ref == '" ~ default_branch ~ "' || " ~ squashed ~ ")" %}{% endif %}
+{%- set pr_title %}{% raw %}${{ {% endraw %}{{ squashed }} && github.event.pull_request.title || ''{% raw %} }}{% endraw %}{% endset %}
   # A push the merge queue already tested lists no part (ci:parts says how).
   plan:
     if: {% raw %}${{ {% endraw %}{{ repository_guard }}{% raw %}!github.event.pull_request.draft }}{% endraw %}
@@ -69,6 +74,7 @@
       - env:
           PART: {% raw %}${{ matrix.part }}{% endraw %}
           BASE_REF: {{ base_ref }}
+          PR_TITLE: {{ pr_title }}
 {% if python %}          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %} # gh lists the testmon data for test:affected
 {% endif %}        run: mise run "$PART"
   # The floor of every PR push: lint on the changed files, no tests and no build, whatever gates the rest
@@ -82,6 +88,7 @@
       contents: read
     env:
       UV_LOCKED: "1"
+      PR_TITLE: {{ pr_title }}
       LINT_BASE: {% raw %}${{ github.base_ref && format('origin/{0}', github.base_ref) || {% endraw %}{% if merge_queue %}{% raw %}github.event.merge_group.base_sha || {% endraw %}{% endif %}{% raw %}github.event.before }}{% endraw %}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

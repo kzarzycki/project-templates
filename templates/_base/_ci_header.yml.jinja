@@ -1,7 +1,8 @@
 name: CI
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # edited: lint:commit-msg reads the PR title, so fixing a title re-runs CI with no push.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [{{ default_branch }}]
 {% if merge_queue %}  # A merge queue runs the required checks on each PR combined with the default branch.

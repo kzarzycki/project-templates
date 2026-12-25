@@ -553,10 +553,19 @@ class CiCallerTest(unittest.TestCase):
         workflow = yaml.safe_load(moved)
         self.assertEqual(["loop", "own"], list(workflow["jobs"]))
         self.assertEqual("./.github/workflows/loop-checks.yml", workflow["jobs"]["loop"]["uses"])
-        self.assertEqual(self.old[:self.old.index("jobs:\n")], moved[:moved.index("jobs:\n")])  # the header is the repo's
+        # the header is the repo's, but for the `edited` type a PR title fix needs (#420)
+        types = "    types: [opened, synchronize, reopened, ready_for_review]\n"
+        header = self.old[:self.old.index("jobs:\n")]
+        self.assertIn(types, header)
+        self.assertEqual(header.replace(types, types.replace("review]", "review, edited]")), moved[:moved.index("jobs:\n")])
         self.assertTrue(moved.endswith(OWN_JOB))
         self.assertEqual("", caller(project))  # once moved, a later update leaves it alone
         self.assertEqual(moved, (project / ".github/workflows/ci.yml").read_text())
+
+    def test_a_types_line_the_repo_changed_is_left_as_it_is(self) -> None:
+        project = self.updated(("ready_for_review]\n", "ready_for_review, labeled]\n"))
+        self.assertNotIn("edited", caller(project))
+        self.assertIn("ready_for_review, labeled]\n", (project / ".github/workflows/ci.yml").read_text())
 
     def test_an_action_version_renovate_moved_still_counts_as_the_templates(self) -> None:
         project = self.updated(("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",

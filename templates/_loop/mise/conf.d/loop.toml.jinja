@@ -148,7 +148,7 @@ description = "CI's gate canary: after a push (from BEFORE) that changes the gat
 run = 'sh .agents/scripts/gate-check.sh canary "$BEFORE"'
 
 {% endif %}[tasks."setup:github"]
-description = "Writes GitHub settings (the ruleset and head branch deletion; on a plan without rulesets, squash-only merges and head branch deletion), then syncs the labels with the pack's labels.py and the issue forms' dropdowns with its issue_forms.py, from the repo's files; runs no checks. --dry-run prints the checks the ruleset would require, the label plan and the forms' drift, and writes nothing; --revert deletes the ruleset."
+description = "Writes GitHub settings (the ruleset, head branch deletion and the PR title as the squash title; on a plan without rulesets, squash-only merges in place of the ruleset), then syncs the labels with the pack's labels.py and the issue forms' dropdowns with its issue_forms.py, from the repo's files; runs no checks. --dry-run prints the checks the ruleset would require, the label plan and the forms' drift, and writes nothing; --revert deletes the ruleset."
 usage = '''
 flag "--revert" help="Delete the loop-merge-queue ruleset; the repository settings are restored with the command apply printed"
 flag "--dry-run" help="Print the checks the ruleset would require, what labels.py would change and the issue forms' drift (.github/ISSUE_TEMPLATE/); write nothing (no ruleset, settings, labels or forms)"
@@ -198,12 +198,12 @@ fi
 if [ "$free" = true ]; then
   # Squash-only merges and head branch deletion are what Free allows; the ruleset is skipped.
   # A standalone assignment, so a failed read stops the task before the PATCH loses the previous values.
-  settings="$(gh api 'repos/{owner}/{repo}' --jq '.allow_merge_commit, .allow_rebase_merge, .allow_squash_merge, .delete_branch_on_merge')"
+  settings="$(gh api 'repos/{owner}/{repo}' --jq '.allow_merge_commit, .allow_rebase_merge, .allow_squash_merge, .delete_branch_on_merge, .squash_merge_commit_title')"
   set -- $settings
   gh api -X PATCH 'repos/{owner}/{repo}' -F allow_merge_commit=false -F allow_rebase_merge=false \
-    -F allow_squash_merge=true -F delete_branch_on_merge=true >/dev/null
-  echo "allow_merge_commit was $1, allow_rebase_merge was $2, allow_squash_merge was $3, delete_branch_on_merge was $4;" \
-    "restore: gh api -X PATCH 'repos/{owner}/{repo}' -F allow_merge_commit=$1 -F allow_rebase_merge=$2 -F allow_squash_merge=$3 -F delete_branch_on_merge=$4"
+    -F allow_squash_merge=true -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE >/dev/null
+  echo "allow_merge_commit was $1, allow_rebase_merge was $2, allow_squash_merge was $3, delete_branch_on_merge was $4, squash_merge_commit_title was $5;" \
+    "restore: gh api -X PATCH 'repos/{owner}/{repo}' -F allow_merge_commit=$1 -F allow_rebase_merge=$2 -F allow_squash_merge=$3 -F delete_branch_on_merge=$4 -f squash_merge_commit_title=$5"
   echo "GitHub enforces nothing on the default branch here (this plan has no rulesets): no ruleset applied, mise run loop:land is the only gate"
 else
   id="$(gh api --paginate 'repos/{owner}/{repo}/rulesets' --jq '.[] | select(.source_type == "Repository" and .name == "loop-merge-queue") | .id')"
@@ -292,9 +292,12 @@ PY
     gh api -X POST 'repos/{owner}/{repo}/rulesets' --input "$ruleset" --jq '"created ruleset loop-merge-queue (\(.id))"'
   fi
   # GitHub deletes the merged head branch. allow_auto_merge is left as it is: loop:land merges directly.
-  delete="$(gh api 'repos/{owner}/{repo}' --jq .delete_branch_on_merge)"
-  gh api -X PATCH 'repos/{owner}/{repo}' -F delete_branch_on_merge=true >/dev/null
-  echo "delete_branch_on_merge was $delete, now true; restore: gh api -X PATCH 'repos/{owner}/{repo}' -F delete_branch_on_merge=$delete"
+  # squash_merge_commit_title=PR_TITLE: by default a one-commit PR lands its commit's subject, which CI did not check.
+  settings="$(gh api 'repos/{owner}/{repo}' --jq '.delete_branch_on_merge, .squash_merge_commit_title')"
+  set -- $settings
+  gh api -X PATCH 'repos/{owner}/{repo}' -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE >/dev/null
+  echo "delete_branch_on_merge was $1, now true; squash_merge_commit_title was $2, now PR_TITLE;" \
+    "restore: gh api -X PATCH 'repos/{owner}/{repo}' -F delete_branch_on_merge=$1 -f squash_merge_commit_title=$2"
   echo "revert the ruleset: mise run setup:github --revert"
 fi
 uv run "$labels"

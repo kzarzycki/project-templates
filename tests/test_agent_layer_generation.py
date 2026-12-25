@@ -36,7 +36,8 @@ def evaluate(expression: str, github: dict) -> object:
         "ctx": lambda path: _lookup(github, path),
         "startsWith": lambda text, prefix: str(text or "").lower().startswith(str(prefix).lower()),
         "fromJSON": json.loads,
-        "format": lambda pattern, *args: pattern.format(*args),
+        # as Actions prints them: a boolean in lower case, null as nothing
+        "format": lambda pattern, *args: pattern.format(*("" if a is None else str(a).lower() if isinstance(a, bool) else a for a in args)),
     }
     parts = re.split(r"('(?:[^']|'')*')", expression.strip().removeprefix("${{").removesuffix("}}"))
     parts[1::2] = ["r" + literal for literal in parts[1::2]]  # Actions strings have no backslash escapes
