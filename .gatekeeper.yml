@@ -4,8 +4,8 @@
 
 checks:
   # the whole root unittest suite, slow tier included: with no base the selector lists every tests.<name> module, as the
-  # nightly's two jobs (verify, verify-slow) do together (tests/ has no __init__.py, so `unittest discover` finds
-  # nothing). The repo has no root mise.toml, so the default `mise run check:all` can't run
+  # nightly's two jobs (verify, verify-slow) do together. The repo has no root mise.toml, so the default
+  # `mise run check:all` can't run
   full: sh -c 'mise exec github:microsoft/apm@0.33.0 -- uv run --with PyYAML==6.0.3 -- python3 -m unittest $(python3 scripts/affected_tests.py)'
   # the narrowed check: what a PR's CI runs, against the base the gatekeeper sets in GATE_BASE: the fast tier of the tests
   # the change touches, plus the slow tests a critical path selects (scripts/affected_tests.py's docstring). The selector
