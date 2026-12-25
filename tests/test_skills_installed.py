@@ -119,11 +119,14 @@ class SkillsInstalledTest(unittest.TestCase):
 
         (project / "apm.lock.yaml").write_text(lock("3"))
         failed = run_hook(project, fake_apm(project, 1))
-        self.assertEqual(1, failed.returncode)
-        self.assertIn("failed", failed.stderr)
-        self.assertIn("apm said no", failed.stderr)
+        self.assertEqual(0, failed.returncode, "Claude Code passes the output to the session only on exit 0")
+        self.assertIn("install --frozen' failed", failed.stdout)
         self.assertIn("apm said no", failed.stdout, "the session reads the hook's stdout")
-        self.assertEqual(1, run_hook(project, fake_apm(project, 1)).returncode, "a failure is not remembered as an install")
+        self.assertIn("apm said no", failed.stderr)
+        self.assertFalse((project / "apm_modules/.installed-lock").exists())
+        calls = len((project / "calls").read_text().splitlines())
+        run_hook(project, fake_apm(project, 1))
+        self.assertEqual(calls + 1, len((project / "calls").read_text().splitlines()), "the next session installs again")
 
     def test_a_skill_folder_holding_only_pycache_is_not_an_install(self) -> None:
         project = Path(tempfile.mkdtemp(prefix="skills-installed-stale-"))
