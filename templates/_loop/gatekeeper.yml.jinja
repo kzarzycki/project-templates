@@ -1,6 +1,12 @@
 {% from "templates/_loop/_components.jinja" import components_by_type, shared_components -%}
 {% set components = components_by_type[project_type] -%}
 {% set affected = include_ci and project_type in ['software/python', 'software/node', 'software/java', 'ai/mcp'] -%}
+{#- where each app/UI stack keeps its end-to-end tests: only these types render the commented `head_proof` example -#}
+{% set e2e_paths = {
+  'apple/xcode': '["**/*UITests/**"]',
+  'software/java': '["**/src/androidTest/**"]',
+  'software/node': '["tests/e2e/**", "e2e/**", "playwright/**"]',
+}.get(project_type) -%}
 # The gatekeeper's policy, pure YAML: the gatekeeper skill's policy.md has every key. `mise run loop:approvals` and
 # `loop:land` read it from origin/<base>, never the working tree, so a PR can't loosen the gate it is judged by;
 # `lint:loop-config` checks it on commit, refusing a key or a value it doesn't know. .agents/loop.md says in words what
@@ -109,7 +115,16 @@ land:
 {% else %}  # No queue on the default branch: `land` merges each landable PR itself, on the verifier's record of its head.
 {% endif %}  # Batch keys, at their defaults: batch_wait_seconds (0), merge_commit_heads (none). See the gatekeeper's
   # policy.md for each.
-
+{% if e2e_paths %}  # Once the project has end-to-end tests{{ ' (Android instrumented tests, say)' if project_type == 'software/java' }}, uncomment this. A PR that changes the
+  # product must then add or change one, and a green `gate-e2e` status on its head must name it (policy-keys.md,
+  # `land.head_proof.test_paths`). First make `mise run check:all` run the tests GATE_E2E_TESTS names;
+  # `approvals.py local-ci --record --head-proof` posts the status. Needs the engineering pack at
+  # engineering-v0.37.186-dev or later: an older one refuses `test_paths`.
+  # head_proof:
+  #   status: gate-e2e
+  #   env: [GATE_E2E_TESTS]
+  #   test_paths: {{ e2e_paths }}
+{% endif %}
 select:
   # Checks whose pass is never reused, because they read what no record key covers (a live service,
   # a credential that rotates, the host itself): each a `checks.steps` step's `name` or `command`, or the

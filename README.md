@@ -407,7 +407,9 @@ facts from five seeds, each the project's own once written (`_skip_if_exists`), 
   projects with CI the narrowed `checks.changed`), the risk rule, the skill for each stage the project changes,
   `land`, which names GitHub's merge queue when you asked for one, `select.unkeyed`, the checks whose pass is never
   reused, empty until the project has one that reads outside the tree, and `tracker`: the components, extra labels
-  and categories, renames and the board's name for each loop column;
+  and categories, renames and the board's name for each loop column. The Node, Java and Xcode
+  seeds also hold a commented `land.head_proof` with the stack's `test_paths`: uncomment it once the project has
+  end-to-end tests, and a product change needs one to merge (the pack at `engineering-v0.37.186-dev` or later);
 - `.agents/loop.yml`: the loop's operational config (backend, agents, placement, cloud worker), every key a
   commented example, so the pack's defaults apply; one checkout's own values go in the gitignored
   `.agents/loop.local.yml`; its `workflow.max_passes` is the verifier-round budget (`engineering-v0.37.118-dev` moved it
