@@ -86,8 +86,16 @@ With `include_mise=true` every check is reached through a mise task:
   repo, then each `lint:` task. A fixer rewrites the files and fails the run when
   it changed one. One hook alone: `pre-commit run <hook> --all-files`.
 - A `lint:` task is a check that is not about a list of files: `lint:commit-msg`
-  (the branch's commit messages), `lint:pack-lock`, `lint:loop-config`, and a
+  (the branch's commit messages, or the PR title, below), `lint:pack-lock`, `lint:loop-config`, and a
   type's own `lint:tsc` or `lint:terraform-validate`. A project adds its own the same way.
+- On a squash-merged PR the title is the message that lands, so CI passes it as `PR_TITLE` and
+  `lint:commit-msg` checks it instead of the branch's commits: a bad commit already pushed needs no
+  force push, and fixing a bad title re-runs CI (`ci.yml` listens to `edited`; an update adds it only
+  to an unchanged `types:` line, so add it by hand otherwise). CI does this for PRs into the default
+  branch of a repo with the loop's ruleset file, and elsewhere only in a repository that allows neither merge commits nor rebase
+  merges. By default GitHub titles a one-commit PR's squash with the commit's subject, not the PR
+  title: `setup:github` sets the squash title to the PR title; without it, set
+  Settings → General → "Default commit message" to the pull request title.
 - The rendered CI also has a `lint` job (the check `loop / lint`, which `setup:github` requires
   under the name `ci.yml` gives it) that runs `check:lint` on every PR push (and each queue entry) with
   no tests and no build, whatever the project does to the rest of its gate, such
@@ -507,7 +515,8 @@ true adds GitHub's merge queue (squash, all-green grouping) to the ruleset and a
 lands through the queue; GitHub offers merge queues only on organization-owned
 repos. `mise run setup:github` creates that ruleset on GitHub, or updates it if
 one with that name exists, and sets the repository's `delete_branch_on_merge`
-to true, so a merged PR's branch is deleted; it leaves `allow_auto_merge` as it
+to true, so a merged PR's branch is deleted, and `squash_merge_commit_title` to
+`PR_TITLE`; it leaves `allow_auto_merge` as it
 is, since `land` does not use it. It never reads or changes another ruleset:
 GitHub applies every active ruleset on a branch, so the repo's own rules on the default branch
 keep applying alongside it. The task prints the setting's previous value and the
@@ -517,8 +526,8 @@ there is nothing to do. If GitHub rejects the ruleset, the task stops before it
 changes the settings. A private repo on GitHub Free has no rulesets: the task
 first reads the rules on the default branch, and when GitHub answers that read with its 403
 naming the plan (the probe `land` uses), it skips the ruleset, sets squash-only merges (`allow_merge_commit` and
-`allow_rebase_merge` false, `allow_squash_merge` true) and
-`delete_branch_on_merge`, prints their restore command and that GitHub enforces
+`allow_rebase_merge` false, `allow_squash_merge` true),
+`delete_branch_on_merge` and `squash_merge_commit_title`, prints their restore command and that GitHub enforces
 nothing on the default branch, so `loop:land`'s proofs are the only gate. Any other error on
 that read stops the task before a write.
 Last, it runs the pack's `labels.py`, the labels' one definition: renames in

@@ -28,7 +28,7 @@ UNSET_GIT_ENV = "sh -c 'unset $(git rev-parse --local-env-vars); exec "  # a pre
 assert MISE is not None
 
 
-def evaluate(expression: str, github: dict) -> object:
+def evaluate(expression: str, github: dict, files: tuple[str, ...] = ()) -> object:
     """A GitHub Actions expression (`${{ }}` optional) over a `github` context, for the operators and
     functions the rendered workflows use. Like Actions, && and || return an operand and startsWith ignores
     case; unlike Actions, == compares strings by case."""
@@ -36,7 +36,9 @@ def evaluate(expression: str, github: dict) -> object:
         "ctx": lambda path: _lookup(github, path),
         "startsWith": lambda text, prefix: str(text or "").lower().startswith(str(prefix).lower()),
         "fromJSON": json.loads,
-        "format": lambda pattern, *args: pattern.format(*args),
+        "hashFiles": lambda path: "0" * 64 if path in files else "",  # `files`: the checkout's
+        # as Actions prints them: a boolean in lower case, null as nothing
+        "format": lambda pattern, *args: pattern.format(*("" if a is None else str(a).lower() if isinstance(a, bool) else a for a in args)),
     }
     parts = re.split(r"('(?:[^']|'')*')", expression.strip().removeprefix("${{").removesuffix("}}"))
     parts[1::2] = ["r" + literal for literal in parts[1::2]]  # Actions strings have no backslash escapes

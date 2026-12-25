@@ -967,7 +967,8 @@ class AgentMiseTasksTest(unittest.TestCase):
         state = self.bin / "github.json"
         state.write_text(json.dumps({"rulesets": rulesets or {}, "allow_auto_merge": allow_auto_merge,
                                      "delete_branch_on_merge": delete_branch_on_merge, "delete_404": delete_404,
-                                     "statuses": [], "edits": [], "probed": [], "calls": [], **extra}))
+                                     "statuses": [], "edits": [], "probed": [], "calls": [],
+                                     "squash_merge_commit_title": "COMMIT_OR_PR_TITLE", **extra}))
         gh = self.bin / "gh"
         gh.write_text(
             f"#!{sys.executable}\n"
@@ -1016,11 +1017,12 @@ class AgentMiseTasksTest(unittest.TestCase):
             "elif method == 'GET' and data.get('settings_read_fails'):\n"
             "    sys.exit('gh: Bad Gateway (HTTP 502)')\n"
             "elif method == 'PATCH':\n"
-            "    data.update({key: value == 'true' for key, value in fields.items()})\n"
+            "    data.update({key: {'true': True, 'false': False}.get(value, value) for key, value in fields.items()})\n"
             "elif data.get('settings_read_fails'):\n"
             "    sys.exit('gh: Server Error (HTTP 500)')\n"
             "else:\n"
-            "    print('\\n'.join(str(data[key.strip().lstrip('.')]).lower() for key in args[args.index('--jq') + 1].split(',')))\n"
+            "    values = [data[key.strip().lstrip('.')] for key in args[args.index('--jq') + 1].split(',')]\n"
+            "    print('\\n'.join(str(v).lower() if isinstance(v, bool) else str(v) for v in values))\n"
             "state.write_text(json.dumps(data))\n"
         )
         gh.chmod(0o755)
@@ -1052,7 +1054,9 @@ class AgentMiseTasksTest(unittest.TestCase):
                 self.assertTrue(github["delete_branch_on_merge"])
                 self.assertNotIn("allow_auto_merge", result.stdout)
                 [restore] = [line.split("restore: ", 1)[1] for line in result.stdout.splitlines() if "restore: " in line]
-                self.assertEqual("gh api -X PATCH 'repos/{owner}/{repo}' -F delete_branch_on_merge=false", restore)
+                self.assertEqual("PR_TITLE", github["squash_merge_commit_title"])  # a one-commit PR lands its title too
+                self.assertEqual("gh api -X PATCH 'repos/{owner}/{repo}' -F delete_branch_on_merge=false"
+                                 " -f squash_merge_commit_title=COMMIT_OR_PR_TITLE", restore)
                 self.assertIn("revert the ruleset: mise run setup:github --revert", result.stdout)
                 self.assertNotIn("enforces nothing", result.stdout)
                 self.assertNotIn("APPROVALS_APP", result.stdout)  # the approvals workflow has no App token any more
@@ -1197,7 +1201,7 @@ class AgentMiseTasksTest(unittest.TestCase):
 
     def test_setup_github_on_a_plan_without_rulesets_sets_squash_only_and_skips_the_ruleset(self) -> None:
         settings = {"allow_merge_commit": True, "allow_rebase_merge": True, "allow_squash_merge": False,
-                    "delete_branch_on_merge": False}
+                    "delete_branch_on_merge": False, "squash_merge_commit_title": "COMMIT_OR_PR_TITLE"}
         state = self.fake_github(rules="free", **settings)
 
         result = self.run_task("setup:github")
@@ -1206,7 +1210,7 @@ class AgentMiseTasksTest(unittest.TestCase):
         github = json.loads(state.read_text())
         self.assertEqual(({}, False), (github["rulesets"], github["allow_auto_merge"]))
         self.assertEqual({"allow_merge_commit": False, "allow_rebase_merge": False, "allow_squash_merge": True,
-                          "delete_branch_on_merge": True}, {key: github[key] for key in settings})
+                          "delete_branch_on_merge": True, "squash_merge_commit_title": "PR_TITLE"}, {key: github[key] for key in settings})
         self.assertIn("GitHub enforces nothing on the default branch", result.stdout)
         self.assertNotIn("revert the ruleset", result.stdout)
         self.assertEqual(["labels.py"], self.commands())

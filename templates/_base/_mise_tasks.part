@@ -37,18 +37,26 @@ gitleaks git --log-opts="$range" --redact --no-banner
 '''
 
 [tasks."lint:commit-msg"]
-description = "Fails on a commit of the branch (since its base) whose message isn't a Conventional Commit; the commit-msg hook checks each new one."
+description = "Fails on a commit of the branch (since its base) whose message isn't a Conventional Commit; the commit-msg hook checks each new one. With PR_TITLE set (CI, on a squash-merged PR) it checks that title instead: the message that lands."
 run = '''
+message="$(mktemp)"
+trap 'rm -f "$message"' EXIT
+# --all-files only keeps pre-commit from stashing the working tree: this stage reads the message alone
+conventional() { pre-commit run --all-files --hook-stage commit-msg --commit-msg-filename "$message" conventional-pre-commit >/dev/null; }
+# A squash lands the PR title, not the branch's commits, so an old bad commit needs no force push.
+if [ -n "${PR_TITLE:-}" ]; then
+  printf '%s\n' "$PR_TITLE" >"$message"
+  conventional && exit 0
+  echo "lint:commit-msg: the PR title \"$PR_TITLE\" is not a Conventional Commit (type: summary); edit the title on GitHub" >&2
+  exit 1
+fi
 {% include "templates/_base/_diff_base.part" %}# No base yet (before the first push): the last commit.
 if git rev-parse -q --verify "$base^{commit}" >/dev/null; then shas="$(git rev-list --no-merges "$base..HEAD")"; else shas="$(git rev-list --no-merges -1 HEAD)"; fi
-message="$(mktemp)"
 fail=0
 for sha in $shas; do
   git log -1 --format=%B "$sha" >"$message"
-  # --all-files only keeps pre-commit from stashing the working tree: this stage reads the message alone
-  pre-commit run --all-files --hook-stage commit-msg --commit-msg-filename "$message" conventional-pre-commit >/dev/null || { echo "lint:commit-msg: $(git log -1 --format='%h %s' "$sha") is not a Conventional Commit (type: summary)" >&2; fail=1; }
+  conventional || { echo "lint:commit-msg: $(git log -1 --format='%h %s' "$sha") is not a Conventional Commit (type: summary)" >&2; fail=1; }
 done
-rm -f "$message"
 exit "$fail"
 '''
 
