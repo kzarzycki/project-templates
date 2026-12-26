@@ -290,7 +290,7 @@ hundreds of vendored files.
   `.agents/scripts/install-packs.sh checkout` when a branch checkout has no installed skill. It copies the main
   checkout's installed trees (copy-on-write where the filesystem has it) when that checkout installed the same
   `apm.yml` and `apm.lock.yaml`, else runs `mise run agent:sync -- --frozen`, and only prints the command if that fails. A project generated earlier installs the hook with
-  `mise run setup:dev` after `copier update`.
+  `mise run setup:dev` after `copier update`. Projects without `.pre-commit-config.yaml` do not get this `post-checkout` hook (their packs still install at session start).
 - Codex cloud has no SessionStart hook: add `apm install --frozen` to the
   environment's setup script in the Codex UI.
 - `loop-ci.yml`, `loop-checks.yml` and `issue-lint.yml` install the packs before

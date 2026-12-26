@@ -118,7 +118,7 @@ deployed_present() {
   ' apm.lock.yaml | while IFS= read -r path; do [ -e "$path" ] || exit 1; done
 }
 [ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && deployed_present && exit 0
-if [ -n "${APM:-}" ]; then run=$APM; elif command -v apm >/dev/null; then run=apm; else run="mise exec -- apm"; fi
+if [ -n "${APM:-}" ]; then run=$APM; elif command -v mise >/dev/null; then run="mise exec -- apm"; else run=apm; fi
 log=$(mktemp)
 # apm_modules/ is cache that survives a pack bump; --frozen reads its stale apm.yml instead of the lock's commit and refuses it
 rm -rf apm_modules

@@ -82,14 +82,20 @@ class SkillsInstalledTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, clone, True)
         subprocess.run(["git", "clone", "-q", str(project), str(clone / "p")], check=True)
         fresh = clone / "p"
-        hook = subprocess.run(["sh", HOOK], cwd=fresh, env={**env, "CLAUDE_PROJECT_DIR": str(fresh)}, capture_output=True, text=True)
+        fresh_env = {
+            **env,
+            "CLAUDE_PROJECT_DIR": str(fresh),
+            "MISE_TRUSTED_CONFIG_PATHS": f"{project}:{fresh}",
+            "MISE_AUTO_INSTALL": "false",
+        }
+        hook = subprocess.run(["sh", HOOK], cwd=fresh, env=fresh_env, capture_output=True, text=True)
         self.assertEqual(0, hook.returncode, hook.stdout + hook.stderr)
-        self.assertTrue((fresh / ".claude/skills/wayfinder/SKILL.md").is_file())
+        self.assertTrue((fresh / ".claude/skills/wayfinder/SKILL.md").is_file(), hook.stdout + hook.stderr)
         self.assertEqual("", subprocess.run(["git", "status", "--porcelain"], cwd=fresh, capture_output=True, text=True).stdout)
 
         # against the lock apm really wrote: a whole checkout installs nothing, a deleted skill folder comes back
         def session(**extra: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(["sh", HOOK], cwd=fresh, env={**env, "CLAUDE_PROJECT_DIR": str(fresh), **extra},
+            return subprocess.run(["sh", HOOK], cwd=fresh, env={**fresh_env, **extra},
                                   capture_output=True, text=True)
 
         idle = session(APM="false")  # any install would fail
@@ -127,6 +133,65 @@ class SkillsInstalledTest(unittest.TestCase):
         calls = len((project / "calls").read_text().splitlines())
         run_hook(project, fake_apm(project, 1))
         self.assertEqual(calls + 1, len((project / "calls").read_text().splitlines()), "the next session installs again")
+
+    def test_the_hook_prefers_apm_override_then_mise_then_path_apm(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-apm-order-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        files = " ".join(path for path in DEPLOYED if "." in Path(path).name)
+        deploy = f'for f in {files}; do mkdir -p "$(dirname "$f")" && touch "$f"; done'
+
+        def make_stub(path: Path, label: str) -> Path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f'#!/bin/sh\necho "{label} $*" >> "{project}/calls"\n{deploy}\n')
+            path.chmod(0o755)
+            return path
+
+        with_mise = project / "bin-with-mise"
+        make_stub(with_mise / "apm", "path-apm")
+        make_stub(with_mise / "mise", "mise")
+        override = make_stub(project / "override-apm", "override-apm")
+
+        without_mise = project / "bin-without-mise"
+        make_stub(without_mise / "apm", "path-apm")
+        for tool in ("awk", "cat", "cksum", "dirname", "mkdir", "mktemp", "rm", "sh", "tail", "tee", "touch"):
+            resolved = shutil.which(tool)
+            self.assertIsNotNone(resolved, f"{tool} missing from PATH")
+            (without_mise / tool).symlink_to(resolved)
+
+        base_env = {k: v for k, v in os.environ.items() if k != "APM"}
+
+        def invoke(path_env: str, **extra: str) -> list[str]:
+            done = subprocess.run(
+                ["sh", str(project / HOOK)],
+                env={**base_env, "CLAUDE_PROJECT_DIR": str(project), "PATH": path_env, **extra},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+            return (project / "calls").read_text().splitlines()
+
+        (project / "apm.lock.yaml").write_text(lock("1"))
+        self.assertEqual(
+            ["mise exec -- apm install --frozen"],
+            invoke(f"{with_mise}:{os.environ['PATH']}"),
+            "mise-pinned apm must win over an unpinned apm on PATH",
+        )
+
+        (project / "apm.lock.yaml").write_text(lock("2"))
+        self.assertEqual(
+            "override-apm install --frozen",
+            invoke(f"{with_mise}:{os.environ['PATH']}", APM=str(override))[-1],
+            "explicit APM override must win over mise",
+        )
+
+        (project / "apm.lock.yaml").write_text(lock("3"))
+        self.assertEqual(
+            "path-apm install --frozen",
+            invoke(str(without_mise))[-1],
+            "PATH apm is the fallback when mise is absent",
+        )
 
     def test_a_skill_folder_holding_only_pycache_is_not_an_install(self) -> None:
         project = Path(tempfile.mkdtemp(prefix="skills-installed-stale-"))
