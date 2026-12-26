@@ -3,6 +3,7 @@ start and in CI. `committed` renders as before (the rest of tests.test_agent_lay
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -425,6 +426,140 @@ class SkillsInstalledTest(unittest.TestCase):
         committed = (render() / "scripts/agent-sync").read_text()
         self.assertNotIn("agent:intake -- --check", installed)
         self.assertIn("agent:intake -- --check", committed)
+
+    def _make_path_without_flock(self, directory: Path) -> str:
+        bin_dir = directory / "bin-no-flock"
+        bin_dir.mkdir(exist_ok=True)
+        for tool in ("awk", "cat", "cksum", "dirname", "git", "mkdir", "mktemp", "python3", "rm", "sh", "tail", "tee", "touch"):
+            resolved = shutil.which(tool)
+            self.assertIsNotNone(resolved, f"{tool} missing from PATH")
+            target = bin_dir / tool
+            if not target.exists():
+                target.symlink_to(resolved)
+        self.assertIsNone(shutil.which("flock", path=str(bin_dir)), "flock must not be on PATH")
+        return str(bin_dir)
+
+    def test_concurrent_hooks_serialize_without_flock_and_second_sees_completed_install(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-lock-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "apm.yml").write_text("name: demo\n")
+        (project / "apm.lock.yaml").write_text(lock("1"))
+
+        entered = project / "entered.fifo"
+        release = project / "release.fifo"
+        os.mkfifo(entered)
+        os.mkfifo(release)
+
+        files = " ".join(path for path in DEPLOYED if "." in Path(path).name)
+        blocking_apm = project / "blocking-apm"
+        blocking_apm.write_text(
+            f'#!/bin/sh\n'
+            f'echo "start" >> "{project}/events"\n'
+            f'mkdir -p apm_modules && echo "busy" > apm_modules/in-flight\n'
+            f'if [ -n "${{BLOCK_ONCE:-}}" ]; then\n'
+            f'  : > "{entered}"\n'
+            f'  cat "{release}" >/dev/null\n'
+            f'fi\n'
+            f'test -f apm_modules/in-flight || {{ echo "clobbered" >> "{project}/events"; exit 1; }}\n'
+            f'for f in {files}; do mkdir -p "$(dirname "$f")" && touch "$f"; done\n'
+            f'echo "end" >> "{project}/events"\n'
+        )
+        blocking_apm.chmod(0o755)
+
+        no_flock_path = self._make_path_without_flock(project)
+        base_env = {**os.environ, "PATH": no_flock_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(blocking_apm)}
+
+        proc_a = subprocess.Popen(["sh", str(project / HOOK)], env={**base_env, "BLOCK_ONCE": "1"},
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: proc_a.kill() if proc_a.poll() is None else None)
+
+        # Wait deterministically until proc_a is inside apm (holding the per-checkout lock)
+        with entered.open("r") as fifo:
+            fifo.read()
+
+        # Verify the lock file under .git is actively held
+        lock_file = project / ".git/install-packs.lock"
+        self.assertTrue(lock_file.is_file(), "lock file must live under git-dir")
+        with lock_file.open("a+") as lf:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        # Launch second concurrent hook in the same checkout while proc_a holds the lock
+        proc_b = subprocess.Popen(["sh", str(project / HOOK)], env=base_env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: proc_b.kill() if proc_b.poll() is None else None)
+        self.assertIsNone(proc_b.poll(), "second hook must wait for lock instead of racing")
+
+        # Release proc_a; both must finish cleanly, with only one apm invocation
+        with release.open("w") as fifo:
+            fifo.write("go\n")
+
+        out_a, err_a = proc_a.communicate(timeout=15)
+        out_b, err_b = proc_b.communicate(timeout=15)
+        self.assertEqual(0, proc_a.returncode, out_a + err_a)
+        self.assertEqual(0, proc_b.returncode, out_b + err_b)
+        self.assertEqual(["start", "end"], (project / "events").read_text().splitlines(),
+                         "second hook must see completed stamp/files and skip reinstalling")
+        self.assertTrue((project / "apm_modules/.installed-lock").is_file())
+        for path in DEPLOYED:
+            self.assertTrue((project / path).exists(), path)
+
+    def test_killed_lock_holder_releases_lock_immediately(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-kill-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "apm.yml").write_text("name: demo\n")
+        (project / "apm.lock.yaml").write_text(lock("1"))
+
+        entered = project / "entered.fifo"
+        release = project / "release.fifo"
+        os.mkfifo(entered)
+        os.mkfifo(release)
+
+        stuck_apm = project / "stuck-apm"
+        stuck_apm.write_text(f'#!/bin/sh\n: > "{entered}"\ncat "{release}" >/dev/null\n')
+        stuck_apm.chmod(0o755)
+
+        no_flock_path = self._make_path_without_flock(project)
+        env_a = {**os.environ, "PATH": no_flock_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(stuck_apm)}
+        proc_a = subprocess.Popen(["sh", str(project / HOOK)], env=env_a,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def cleanup_fifo() -> None:
+            try:
+                fd = os.open(str(release), os.O_WRONLY | os.O_NONBLOCK)
+                os.close(fd)
+            except OSError:
+                pass
+
+        self.addCleanup(cleanup_fifo)
+
+        with entered.open("r") as fifo:
+            fifo.read()
+
+        lock_file = project / ".git/install-packs.lock"
+        with lock_file.open("a+") as lf:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        # SIGKILL the lock holder directly (simulating a crashed install)
+        proc_a.kill()
+        proc_a.wait(timeout=10)
+
+        # A subsequent hook invocation must acquire the lock immediately and succeed
+        ok = fake_apm(project, 0)
+        env_b = {**os.environ, "PATH": no_flock_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(ok)}
+        done = subprocess.run(["sh", str(project / HOOK)], env=env_b, capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertEqual(["install --frozen"], (project / "calls").read_text().splitlines())
+        self.assertTrue((project / "apm_modules/.installed-lock").is_file())
+        for path in DEPLOYED:
+            self.assertTrue((project / path).exists(), path)
 
 
 if __name__ == "__main__":

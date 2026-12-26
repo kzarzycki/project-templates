@@ -28,8 +28,12 @@ mkdir -p .codex && echo '{}' > .codex/hooks.json && echo '{}' > .codex/apm-hooks
 
 DEPLOYED = (".agents/skills/demo/SKILL.md", ".claude/skills/demo/SKILL.md", ".claude/hooks/demo.sh")
 # as apm writes it: each deployed file, here empty, with its sha256
-LOCK = "lockfile_version: '1'\ndependencies:\n- deployed_file_hashes:\n" + "".join(
-    f"    {path}: sha256:{hashlib.sha256(b'').hexdigest()}\n" for path in DEPLOYED)
+LOCK = (
+    "lockfile_version: '1'\ndependencies:\n- deployed_files:\n"
+    + "".join(f"  - {path}\n" for path in DEPLOYED)
+    + "  deployed_file_hashes:\n"
+    + "".join(f"    {path}: sha256:{hashlib.sha256(b'').hexdigest()}\n" for path in DEPLOYED)
+)
 
 
 class WorktreeAgentSyncTest(unittest.TestCase):
@@ -244,6 +248,44 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         output = self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree), APM_FAILS="1")
         self.assertIn("mise run agent:sync", output)
         self.assertEqual(1, self.installs())
+
+    def test_checkout_restores_missing_deployed_files_even_when_one_skill_md_exists(self) -> None:
+        self.install_in_main()
+        self.add_worktree()
+        self.assertEqual(1, self.installs())
+        # Keep .agents/skills/demo/SKILL.md intact, remove another deployed file
+        (self.worktree / ".claude/hooks/demo.sh").unlink()
+        self.assertTrue((self.worktree / ".agents/skills/demo/SKILL.md").is_file())
+        self.run_in(self.worktree, "git", "switch", "-qc", "other")
+        self.assertTrue((self.worktree / ".claude/hooks/demo.sh").is_file(), "checkout must copy missing deployed file")
+        self.assertEqual(1, self.installs(), "copied from main without invoking apm")
+
+        # When main itself is missing a deployed file (e.g. after switching branches in main), checkout reinstalls
+        (self.project / ".claude/hooks/demo.sh").unlink()
+        self.assertTrue((self.project / ".agents/skills/demo/SKILL.md").is_file())
+        self.run_in(self.project, "git", "switch", "-qc", "main-other")
+        self.assertTrue((self.project / ".claude/hooks/demo.sh").is_file(), "checkout must reinstall missing file")
+        self.assertEqual(2, self.installs())
+
+        # When stamp matches and all deployed_files exist, checkout skips
+        self.run_in(self.project, "git", "switch", "-q", "main")
+        self.assertEqual(2, self.installs(), "complete checkout with matching stamp skips")
+
+    def test_checkout_reinstalls_when_one_skill_md_exists_but_stamp_mismatches(self) -> None:
+        self.install_in_main()
+        self.add_worktree()
+        main_stamp = (self.project / "apm_modules/.installed-lock").read_text()
+        # Keep all deployed files including SKILL.md, but mismatch the stamp
+        (self.worktree / "apm_modules/.installed-lock").write_text("stale-stamp\n")
+        self.run_in(self.worktree, "git", "switch", "-qc", "other")
+        self.assertEqual(main_stamp, (self.worktree / "apm_modules/.installed-lock").read_text())
+        self.assertEqual(1, self.installs(), "copied fresh stamp from main")
+
+        # Same mismatch in main itself must reinstall via agent:sync
+        (self.project / "apm_modules/.installed-lock").write_text("stale-stamp\n")
+        self.run_in(self.project, "git", "switch", "-qc", "main-stale")
+        self.assertEqual(main_stamp, (self.project / "apm_modules/.installed-lock").read_text())
+        self.assertEqual(2, self.installs())
 
 
 if __name__ == "__main__":
