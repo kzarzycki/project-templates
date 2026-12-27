@@ -5,6 +5,54 @@
 set -x
 command -v mise >/dev/null || curl -fsSL https://mise.run | sh
 export PATH="$HOME/.local/bin:$PATH"
+
+# System packages via apt (add required package names to APT_PACKAGES or call ensure_apt_packages
+# per package group). Already-installed packages (install or hold) are skipped in both privileged
+# and non-root VMs; missing packages fail non-zero when neither root nor passwordless sudo is available.
+_APT_UPDATED=0
+apt_pkg_installed() {
+  local pkg="$1"
+  dpkg -s "$pkg" 2>/dev/null | grep -Eqx 'Status: (install|hold) ok installed'
+}
+
+ensure_apt_packages() {
+  local missing=() pkg
+  for pkg in "$@"; do
+    apt_pkg_installed "$pkg" || missing+=("$pkg")
+  done
+  if [ -z "${missing[*]:-}" ]; then
+    return 0
+  fi
+
+  if [ "$(id -u)" -eq 0 ]; then
+    if [ "$_APT_UPDATED" -eq 0 ]; then
+      DEBIAN_FRONTEND=noninteractive apt-get update -qq || return $?
+      _APT_UPDATED=1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    if [ "$_APT_UPDATED" -eq 0 ]; then
+      sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq || return $?
+      _APT_UPDATED=1
+    fi
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+  else
+    echo "ERROR: missing required apt packages (no root or passwordless sudo): ${missing[*]}" >&2
+    return 1
+  fi
+}
+
+APT_PACKAGES=()
+if [ -n "${CLOUD_SETUP_APT_PACKAGES:-}" ]; then
+  read -r -a _extra_apt_pkgs <<< "$CLOUD_SETUP_APT_PACKAGES"
+  if [ -n "${_extra_apt_pkgs[*]:-}" ]; then
+    APT_PACKAGES+=("${_extra_apt_pkgs[@]}")
+  fi
+fi
+if [ -n "${APT_PACKAGES[*]:-}" ]; then
+  ensure_apt_packages "${APT_PACKAGES[@]}" || exit $?
+fi
+
 repo=$(for d in /home/user/*/; do [ -f "$d/mise.toml" ] && echo "$d" && break; done)
 if [ -n "$repo" ]; then
   cd "$repo" && mise trust -q . && mise install

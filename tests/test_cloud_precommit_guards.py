@@ -30,6 +30,8 @@ class CloudPrecommitGuardsTest(unittest.TestCase):
                 self.assertIn("mise exec -- pre-commit install --allow-missing-config -t post-checkout\n", script)
                 self.assertLess(script.index("mise install"), script.index("init.templateDir"))
                 self.assertIn("mise exec -- pre-commit install-hooks", script)  # the snapshot holds the hooks' tools
+                self.assertIn("apt_pkg_installed()", script)
+                self.assertIn("ensure_apt_packages()", script)
 
     def test_setup_dev_installs_all_hook_types(self) -> None:
         task = mise_config(render())["tasks"]["setup:dev"]
