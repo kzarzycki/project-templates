@@ -137,6 +137,7 @@ class YamlLayoutTest(unittest.TestCase):
                 self.assertEqual(["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"], bot["pack-bump"]["paths"])
                 self.assertEqual("tag-pin", bot["renovate-pack-bump"]["verifier"])
                 self.assertEqual("renovate/agent-packages", bot["renovate-pack-bump"]["branch"])
+                self.assertEqual(["evidence"], bot["renovate-pack-bump"]["waive"])
                 self.assertEqual(["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"], bot["renovate-pack-bump"]["paths"])
                 self.assertEqual("required", bot["renovate"]["verifier"])
                 self.assertEqual("renovate/", bot["renovate"]["branch"])

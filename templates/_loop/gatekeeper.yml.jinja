@@ -100,6 +100,7 @@ bot_lanes:
 {% endif %}  renovate-pack-bump:  # Renovate pack-bump PRs: no issue, evidence, or verifier once tag-pin proves the released bytes
     branch: renovate/agent-packages
     verifier: tag-pin
+    waive: [evidence]
     paths:
       - apm.yml
       - apm.lock.yaml

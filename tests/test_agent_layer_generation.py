@@ -1667,6 +1667,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
                 "renovate-pack-bump": {
                     "branch": "renovate/agent-packages",
                     "verifier": "tag-pin",
+                    "waive": ["evidence"],
                     "paths": ["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"],
                 },
                 "renovate": {
@@ -2697,8 +2698,8 @@ class RenovateGenerationTest(unittest.TestCase):
                          (template_rule["matchManagers"], template_rule["addLabels"], template_rule["draftPR"], template_rule["automerge"]))
         self.assertEqual("mise run agent:sync -- --refresh", template_rule["postUpgradeTasks"]["commands"][-1])
         pack_rule = rules["agent packages"]
-        self.assertEqual((["custom.regex"], False, True),
-                         (pack_rule["matchManagers"], pack_rule["draftPR"], pack_rule["automerge"]))
+        self.assertEqual((["custom.regex"], False, False, True),
+                         (pack_rule["matchManagers"], pack_rule["separateMajorMinor"], pack_rule["draftPR"], pack_rule["automerge"]))
         self.assertNotIn("verify", pack_rule.get("addLabels", []))
         self.assertNotIn("verify", pack_rule.get("labels", []))
         for inherited in ("prConcurrentLimit", "prHourlyLimit", "prPriority"):
@@ -2773,15 +2774,18 @@ class RenovateGenerationTest(unittest.TestCase):
         self.assertNotIn("customManagers", config)
         self.assertNotIn("postUpgradeTasks", json.dumps(config))
 
-    def test_apm_moves_with_the_pack_pins_in_one_grouped_pr(self) -> None:
+    def test_apm_tool_stays_separate_from_agent_packages_with_verify(self) -> None:
         config = json.loads((render(include_mise=True, include_agent_layer=True) / "renovate.json").read_text())
         [rule] = [r for r in config["packageRules"] if r.get("matchDepNames") == ["github:microsoft/apm"]]
         [pack] = [r for r in config["packageRules"] if r.get("matchManagers") == ["custom.regex"]]
         self.assertEqual(["mise"], rule["matchManagers"])
-        for key in ("groupName", "schedule", "draftPR", "automerge", "postUpgradeTasks"):
-            self.assertEqual(pack[key], rule[key], key)
+        self.assertEqual("apm tool", rule["groupName"])
+        self.assertNotEqual(pack["groupName"], rule["groupName"])
+        self.assertEqual(["verify", "risk:critical"], rule["addLabels"])
+        self.assertIs(True, rule["draftPR"])
+        self.assertIs(False, rule["automerge"])
+        self.assertEqual(pack["postUpgradeTasks"], rule["postUpgradeTasks"])
         self.assertNotIn("addLabels", pack)
-        self.assertNotIn("addLabels", rule)
         # It follows every non-major rule, so its settings win for the apm pin.
         rules = config["packageRules"]
         for name in NON_MAJOR_GROUPS:
@@ -2815,8 +2819,8 @@ class RenovateGenerationTest(unittest.TestCase):
             for rule in rules:
                 if rule.get("groupName") == "template" or "overridePackageName" in rule:
                     self.assertGreater(rules.index(rule), last_group)
-            # only the routine non-major groups and agent-pack rules automerge: template and critical rules stay manual
-            expected_automerge = sorted([*NON_MAJOR_GROUPS, "agent packages", "agent packages"]) if agent_layer else []
+            # only the routine non-major groups and agent-pack rule automerge: template, apm tool, and critical rules stay manual
+            expected_automerge = sorted([*NON_MAJOR_GROUPS, "agent packages"]) if agent_layer else []
             self.assertEqual(expected_automerge, sorted(r["groupName"] for r in rules if r.get("automerge") is True))
 
     def test_the_weekly_renovate_workflow_exists_only_with_the_agent_layer(self) -> None:

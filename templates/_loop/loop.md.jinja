@@ -58,15 +58,17 @@ the owner sign off a matching change in use after it lands: its spec says
 `land` lets a developer who sets `workflow.enabled: false`
 in `.agents/loop.local.yml` keep their PRs out of the loop: a PR with no loop trail
 passes `loop:approvals`, its author merges it, and no risk rule holds it.
-Renovate (`mise run deps:renovate`) labels `verify` the updates an agent
-reviews: the template and every major. Its routine group
-runs on the developer's token, so its PRs are the developer's and a verifier
-reviews them too. The commented `bot.renovate` entry in `.gatekeeper.yml` exempts them
-instead: it names Renovate by its `renovate/` branch, and holds only when every
-commit is the developer's (`deps:renovate` sets Renovate's git author to
-your git identity) and every file matches its `paths`. The `risk` rule still holds a match on its own paths, so
-a workflow update keeps waiting for the owner until `.github/**` narrows to
-what it means to keep, such as `.github/rulesets/**`.
+Renovate (`mise run deps:renovate`) labels `verify` the draft PRs an agent
+reviews: the `copier` template, `mise.toml` tool updates (including `github:microsoft/apm`),
+security-sensitive packages, 0.x minors, and every non-pack major. Agent-pack pin updates
+(`apm.yml`/`apm.lock.yaml`) open as ready automerging PRs on `renovate/agent-packages` without
+`verify` and land under `bot_lanes.renovate-pack-bump` (`verifier: tag-pin`, `waive: [evidence]`)
+once CI and the tag-pin proof pass. Routine third-party non-major updates run on the developer's
+token under `bot_lanes.renovate` (`renovate/`, `verifier: required`, `waive: [issue, evidence]`):
+every commit must be the developer's (`deps:renovate` sets Renovate's git author to your git
+identity), every file must match its `paths`, and a cross-family verifier still reviews them. The
+`risk` rule still holds a match on its own paths, so a workflow update keeps waiting for the owner
+until `.github/**` narrows to what it means to keep, such as `.github/rulesets/**`.
 {% if not include_ci %}
 This project has no CI: the merge proof is the record the local check
 `uv run .agents/skills/gatekeeper/scripts/gatekeeper.py record checks <pr>`
