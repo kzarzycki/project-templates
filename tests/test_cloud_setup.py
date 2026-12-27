@@ -247,8 +247,8 @@ class TemplatedCloudSetupAptTest(unittest.TestCase):
 
     def test_multiline_cloud_setup_apt_packages_checks_all_lines(self) -> None:
         done, apt_calls, sudo_calls = self._run_template_setup(
-            pkg_statuses={"ok": "install ok installed"},
-            apt_packages="ok\nabsent",
+            pkg_statuses={"installed-mid": "install ok installed"},
+            apt_packages="missing-first\ninstalled-mid\nmissing-last",
             uid=1000,
             sudo_rc=1,
         )
@@ -257,7 +257,40 @@ class TemplatedCloudSetupAptTest(unittest.TestCase):
         self.assertEqual([["-n", "true"]], sudo_calls)
         err_lines = [line for line in done.stderr.splitlines() if line.startswith("ERROR:")]
         self.assertEqual(
-            ["ERROR: missing required apt packages (no root or passwordless sudo): absent"],
+            [
+                "ERROR: missing required apt packages (no root or passwordless sudo): "
+                "missing-first missing-last"
+            ],
+            err_lines,
+            done.stderr,
+        )
+
+    def test_crlf_cloud_setup_apt_packages_strips_carriage_returns(self) -> None:
+        done, apt_calls, sudo_calls = self._run_template_setup(
+            pkg_statuses={
+                "installed-a": "install ok installed",
+                "installed-b": "install ok installed",
+            },
+            apt_packages="installed-a\r\ninstalled-b",
+            uid=1000,
+            sudo_rc=1,
+        )
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual([], apt_calls)
+        self.assertEqual([], sudo_calls)
+
+        done, apt_calls, sudo_calls = self._run_template_setup(
+            pkg_statuses={"installed-a": "install ok installed"},
+            apt_packages="installed-a\r\nmissing-b",
+            uid=1000,
+            sudo_rc=1,
+        )
+        self.assertNotEqual(0, done.returncode)
+        self.assertEqual([], apt_calls)
+        self.assertEqual([["-n", "true"]], sudo_calls)
+        err_lines = [line for line in done.stderr.splitlines() if line.startswith("ERROR:")]
+        self.assertEqual(
+            ["ERROR: missing required apt packages (no root or passwordless sudo): missing-b"],
             err_lines,
             done.stderr,
         )

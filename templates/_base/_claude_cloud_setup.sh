@@ -46,7 +46,8 @@ ensure_apt_packages() {
 APT_PACKAGES=()
 if [ -n "${CLOUD_SETUP_APT_PACKAGES:-}" ]; then
   while IFS= read -r _apt_line; do
-    read -r -a _line_apt_pkgs <<< "$_apt_line" || true
+    _apt_line="${_apt_line%$'\r'}"
+    IFS=$' \t\r' read -r -a _line_apt_pkgs <<< "$_apt_line" || true
     if [ -n "${_line_apt_pkgs[*]:-}" ]; then
       APT_PACKAGES+=("${_line_apt_pkgs[@]}")
     fi
