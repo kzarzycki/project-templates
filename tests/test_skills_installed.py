@@ -3,10 +3,13 @@ start and in CI. `committed` renders as before (the rest of tests.test_agent_lay
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -155,7 +158,7 @@ class SkillsInstalledTest(unittest.TestCase):
 
         without_mise = project / "bin-without-mise"
         make_stub(without_mise / "apm", "path-apm")
-        for tool in ("awk", "cat", "cksum", "dirname", "mkdir", "mktemp", "rm", "sh", "tail", "tee", "touch"):
+        for tool in ("awk", "cat", "cksum", "dirname", "mkdir", "mktemp", "python3", "rm", "sh", "tail", "tee", "touch"):
             resolved = shutil.which(tool)
             self.assertIsNotNone(resolved, f"{tool} missing from PATH")
             (without_mise / tool).symlink_to(resolved)
@@ -425,6 +428,337 @@ class SkillsInstalledTest(unittest.TestCase):
         committed = (render() / "scripts/agent-sync").read_text()
         self.assertNotIn("agent:intake -- --check", installed)
         self.assertIn("agent:intake -- --check", committed)
+
+    def _make_restricted_path(
+        self, directory: Path, name: str, *, include_python3: bool, include_flock: bool
+    ) -> str:
+        bin_dir = directory / name
+        bin_dir.mkdir(exist_ok=True)
+        tools = ["awk", "cat", "cksum", "dirname", "git", "mkdir", "mktemp", "rm", "sh", "sleep", "tail", "tee", "touch"]
+        if include_python3:
+            tools.append("python3")
+        if include_flock:
+            tools.append("flock")
+        for tool in tools:
+            resolved = shutil.which(tool)
+            self.assertIsNotNone(resolved, f"{tool} missing from PATH")
+            target = bin_dir / tool
+            if not target.exists():
+                target.symlink_to(resolved)
+        if not include_python3:
+            self.assertIsNone(shutil.which("python3", path=str(bin_dir)), "python3 must not be on PATH")
+        if not include_flock:
+            self.assertIsNone(shutil.which("flock", path=str(bin_dir)), "flock must not be on PATH")
+        return str(bin_dir)
+
+    def _terminate_group(self, proc: subprocess.Popen[str]) -> None:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
+
+    def _wait_for_file(self, path: Path, proc: subprocess.Popen[str], timeout: float = 10.0) -> None:
+        deadline = time.monotonic() + timeout
+        while not path.exists():
+            if proc.poll() is not None:
+                out, err = proc.communicate(timeout=5)
+                self.fail(f"hook exited early ({proc.returncode}) before creating {path.name}:\n{out}{err}")
+            if time.monotonic() >= deadline:
+                self._terminate_group(proc)
+                out, err = proc.communicate(timeout=5)
+                self.fail(f"timed out after {timeout}s waiting for {path.name}:\n{out}{err}")
+            time.sleep(0.02)
+
+    def _setup_blocking_project(self, prefix: str) -> tuple[Path, Path, Path, Path]:
+        project = Path(tempfile.mkdtemp(prefix=prefix))
+        self.addCleanup(shutil.rmtree, project, True)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "apm.yml").write_text("name: demo\n")
+        (project / "apm.lock.yaml").write_text(lock("1"))
+
+        entered = project / "entered"
+        release = project / "release"
+        files = " ".join(path for path in DEPLOYED if "." in Path(path).name)
+        blocking_apm = project / "blocking-apm"
+        blocking_apm.write_text(
+            f'#!/bin/sh\n'
+            f'echo "start" >> "{project}/events"\n'
+            f'mkdir -p apm_modules && echo "busy" > apm_modules/in-flight\n'
+            f'if [ -n "${{BLOCK_ONCE:-}}" ]; then\n'
+            f'  printf "%s\\n" "$PPID" > "{entered}"\n'
+            f'  i=0\n'
+            f'  while [ ! -f "{release}" ] && [ "$i" -lt 300 ]; do\n'
+            f'    sleep 0.05\n'
+            f'    i=$((i + 1))\n'
+            f'  done\n'
+            f'fi\n'
+            f'test -f apm_modules/in-flight || {{ echo "clobbered" >> "{project}/events"; exit 1; }}\n'
+            f'for f in {files}; do mkdir -p "$(dirname "$f")" && touch "$f"; done\n'
+            f'echo "end" >> "{project}/events"\n'
+        )
+        blocking_apm.chmod(0o755)
+        self.addCleanup(lambda: release.write_text("cleanup\n") if project.exists() else None)
+        return project, blocking_apm, entered, release
+
+    def test_concurrent_hooks_serialize_without_flock_and_second_sees_completed_install(self) -> None:
+        project, blocking_apm, entered, release = self._setup_blocking_project("skills-installed-lock-")
+        no_flock_path = self._make_restricted_path(project, "bin-no-flock", include_python3=True, include_flock=False)
+        base_env = {**os.environ, "PATH": no_flock_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(blocking_apm)}
+
+        proc_a = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env={**base_env, "BLOCK_ONCE": "1"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_a)
+
+        self._wait_for_file(entered, proc_a)
+        # os.execv keeps the shell as the direct lock holder (no separate wrapper parent process)
+        self.assertEqual(proc_a.pid, int(entered.read_text().strip()), "shell must hold lock directly via execv")
+
+        # Verify an exclusive lock (LOCK_EX) is held: even a shared nonblocking lock must fail
+        lock_file = project / ".git/install-packs.lock"
+        self.assertTrue(lock_file.is_file(), "lock file must live under git-dir")
+        with lock_file.open("a+") as lf:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lf, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+        # Launch second concurrent hook while proc_a holds the lock; verify it genuinely waits
+        proc_b = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env=base_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_b)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            proc_b.wait(timeout=0.3)
+        self.assertIsNone(proc_b.poll(), "second hook must wait for lock instead of racing")
+        self.assertEqual(["start"], (project / "events").read_text().splitlines())
+
+        # Release proc_a; both must finish cleanly, with only one apm invocation
+        release.write_text("go\n")
+
+        out_a, err_a = proc_a.communicate(timeout=15)
+        out_b, err_b = proc_b.communicate(timeout=15)
+        self.assertEqual(0, proc_a.returncode, out_a + err_a)
+        self.assertEqual(0, proc_b.returncode, out_b + err_b)
+        self.assertEqual(
+            ["start", "end"],
+            (project / "events").read_text().splitlines(),
+            "second hook must see completed stamp/files and skip reinstalling",
+        )
+        self.assertTrue((project / "apm_modules/.installed-lock").is_file())
+        for path in DEPLOYED:
+            self.assertTrue((project / path).exists(), path)
+
+    def test_killed_lock_holder_releases_lock_immediately(self) -> None:
+        project, blocking_apm, entered, _release = self._setup_blocking_project("skills-installed-kill-")
+        no_flock_path = self._make_restricted_path(project, "bin-no-flock", include_python3=True, include_flock=False)
+        env_a = {
+            **os.environ,
+            "PATH": no_flock_path,
+            "CLAUDE_PROJECT_DIR": str(project),
+            "APM": str(blocking_apm),
+            "BLOCK_ONCE": "1",
+        }
+        proc_a = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env=env_a,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_a)
+
+        self._wait_for_file(entered, proc_a)
+        self.assertEqual(proc_a.pid, int(entered.read_text().strip()), "shell must hold lock directly via execv")
+
+        lock_file = project / ".git/install-packs.lock"
+        with lock_file.open("a+") as lf:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lf, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+        # SIGKILL the lock holder process group (simulating a crashed install)
+        os.killpg(proc_a.pid, signal.SIGKILL)
+        proc_a.communicate(timeout=10)
+
+        # A subsequent hook invocation must acquire the lock immediately and succeed
+        ok = fake_apm(project, 0)
+        env_b = {**os.environ, "PATH": no_flock_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(ok)}
+        done = subprocess.run(["sh", str(project / HOOK)], env=env_b, capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertEqual(["install --frozen"], (project / "calls").read_text().splitlines())
+        self.assertTrue((project / "apm_modules/.installed-lock").is_file())
+        for path in DEPLOYED:
+            self.assertTrue((project / path).exists(), path)
+
+    def test_sigterm_to_hook_terminates_child_and_releases_lock(self) -> None:
+        project, blocking_apm, entered, _release = self._setup_blocking_project("skills-installed-term-")
+        no_flock_path = self._make_restricted_path(project, "bin-no-flock", include_python3=True, include_flock=False)
+        env_a = {
+            **os.environ,
+            "PATH": no_flock_path,
+            "CLAUDE_PROJECT_DIR": str(project),
+            "APM": str(blocking_apm),
+            "BLOCK_ONCE": "1",
+        }
+        proc_a = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env=env_a,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_a)
+
+        self._wait_for_file(entered, proc_a)
+
+        # Send SIGTERM to the hook shell alone (not the process group); its trap must terminate the child apm
+        proc_a.terminate()
+        proc_a.communicate(timeout=10)
+        self.assertEqual(143, proc_a.returncode)
+
+        # Lock must be released promptly (well under blocking_apm's 15s loop; allow brief time for its sleep(1) child)
+        lock_file = project / ".git/install-packs.lock"
+        deadline = time.monotonic() + 1.0
+        with lock_file.open("a+") as lf:
+            while True:
+                try:
+                    fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(lf, fcntl.LOCK_UN)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        self.fail("lock still held 1s after SIGTERM to hook")
+                    time.sleep(0.02)
+
+    def test_install_packs_uses_flock_when_python_missing(self) -> None:
+        if shutil.which("flock") is None:
+            self.skipTest("flock(1) not installed")
+        project, blocking_apm, entered, release = self._setup_blocking_project("skills-installed-no-py-")
+        flock_only_path = self._make_restricted_path(project, "bin-flock-only", include_python3=False, include_flock=True)
+        base_env = {**os.environ, "PATH": flock_only_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(blocking_apm)}
+
+        proc_a = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env={**base_env, "BLOCK_ONCE": "1"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_a)
+        self._wait_for_file(entered, proc_a)
+
+        lock_file = project / ".git/install-packs.lock"
+        with lock_file.open("a+") as lf:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lf, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+        proc_b = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env=base_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_b)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            proc_b.wait(timeout=0.3)
+        self.assertEqual(["start"], (project / "events").read_text().splitlines())
+
+        release.write_text("go\n")
+        out_a, err_a = proc_a.communicate(timeout=15)
+        out_b, err_b = proc_b.communicate(timeout=15)
+        self.assertEqual(0, proc_a.returncode, out_a + err_a)
+        self.assertEqual(0, proc_b.returncode, out_b + err_b)
+        self.assertEqual(["start", "end"], (project / "events").read_text().splitlines())
+
+    def test_install_packs_fails_closed_without_python_or_flock(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-no-lock-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "apm.yml").write_text("name: demo\n")
+        (project / "apm.lock.yaml").write_text(lock("1"))
+        (project / "apm_modules").mkdir()
+        (project / "apm_modules/existing").write_text("keep\n")
+        no_lock_path = self._make_restricted_path(project, "bin-no-lock", include_python3=False, include_flock=False)
+        ok = fake_apm(project, 0)
+        done = subprocess.run(
+            ["sh", str(project / HOOK)],
+            env={**os.environ, "PATH": no_lock_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(ok)},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(0, done.returncode, "must fail rather than run unlocked")
+        self.assertIn("python3", done.stderr)
+        self.assertIn("flock", done.stderr)
+        self.assertEqual("keep\n", (project / "apm_modules/existing").read_text(), "must not rm -rf apm_modules unlocked")
+        self.assertFalse((project / "calls").exists(), "apm must not run unlocked")
+
+    def test_inherited_lock_env_from_other_pid_does_not_bypass_locking(self) -> None:
+        project, blocking_apm, entered, release = self._setup_blocking_project("skills-installed-env-")
+        no_flock_path = self._make_restricted_path(project, "bin-no-flock", include_python3=True, include_flock=False)
+        base_env = {**os.environ, "PATH": no_flock_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(blocking_apm)}
+
+        proc_a = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env={**base_env, "BLOCK_ONCE": "1"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_a)
+        self._wait_for_file(entered, proc_a)
+
+        # Inherit both legacy _INSTALL_PACKS_LOCKED=1 and another PID's _INSTALL_PACKS_LOCK_PID
+        poisoned_env = {
+            **base_env,
+            "_INSTALL_PACKS_LOCKED": "1",
+            "_INSTALL_PACKS_LOCK_PID": str(os.getpid()),
+        }
+        proc_b = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env=poisoned_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_b)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            proc_b.wait(timeout=0.3)
+        self.assertEqual(["start"], (project / "events").read_text().splitlines(), "inherited lock env must not bypass lock")
+
+        release.write_text("go\n")
+        out_a, err_a = proc_a.communicate(timeout=15)
+        out_b, err_b = proc_b.communicate(timeout=15)
+        self.assertEqual(0, proc_a.returncode, out_a + err_a)
+        self.assertEqual(0, proc_b.returncode, out_b + err_b)
+        self.assertEqual(["start", "end"], (project / "events").read_text().splitlines())
 
 
 if __name__ == "__main__":

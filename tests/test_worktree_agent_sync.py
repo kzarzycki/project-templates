@@ -3,10 +3,12 @@ worktree (#381). Real git, pre-commit and mise; a fake apm."""
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -28,8 +30,12 @@ mkdir -p .codex && echo '{}' > .codex/hooks.json && echo '{}' > .codex/apm-hooks
 
 DEPLOYED = (".agents/skills/demo/SKILL.md", ".claude/skills/demo/SKILL.md", ".claude/hooks/demo.sh")
 # as apm writes it: each deployed file, here empty, with its sha256
-LOCK = "lockfile_version: '1'\ndependencies:\n- deployed_file_hashes:\n" + "".join(
-    f"    {path}: sha256:{hashlib.sha256(b'').hexdigest()}\n" for path in DEPLOYED)
+LOCK = (
+    "lockfile_version: '1'\ndependencies:\n- deployed_files:\n"
+    + "".join(f"  - {path}\n" for path in DEPLOYED)
+    + "  deployed_file_hashes:\n"
+    + "".join(f"    {path}: sha256:{hashlib.sha256(b'').hexdigest()}\n" for path in DEPLOYED)
+)
 
 
 class WorktreeAgentSyncTest(unittest.TestCase):
@@ -244,6 +250,171 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         output = self.run_in(self.project, "git", "worktree", "add", "-b", "work", str(self.worktree), APM_FAILS="1")
         self.assertIn("mise run agent:sync", output)
         self.assertEqual(1, self.installs())
+
+    def test_checkout_restores_missing_deployed_files_even_when_one_skill_md_exists(self) -> None:
+        self.install_in_main()
+        self.add_worktree()
+        self.assertEqual(1, self.installs())
+        # Keep .agents/skills/demo/SKILL.md intact, remove another deployed file
+        (self.worktree / ".claude/hooks/demo.sh").unlink()
+        self.assertTrue((self.worktree / ".agents/skills/demo/SKILL.md").is_file())
+        self.run_in(self.worktree, "git", "switch", "-qc", "other")
+        self.assertTrue((self.worktree / ".claude/hooks/demo.sh").is_file(), "checkout must copy missing deployed file")
+        self.assertEqual(1, self.installs(), "copied from main without invoking apm")
+
+        # When main itself is missing a deployed file (e.g. after switching branches in main), checkout reinstalls
+        (self.project / ".claude/hooks/demo.sh").unlink()
+        self.assertTrue((self.project / ".agents/skills/demo/SKILL.md").is_file())
+        self.run_in(self.project, "git", "switch", "-qc", "main-other")
+        self.assertTrue((self.project / ".claude/hooks/demo.sh").is_file(), "checkout must reinstall missing file")
+        self.assertEqual(2, self.installs())
+
+        # When stamp matches and all deployed_files exist, checkout skips
+        self.run_in(self.project, "git", "switch", "-q", "main")
+        self.assertEqual(2, self.installs(), "complete checkout with matching stamp skips")
+
+    def test_checkout_reinstalls_when_one_skill_md_exists_but_stamp_mismatches(self) -> None:
+        self.install_in_main()
+        self.add_worktree()
+        main_stamp = (self.project / "apm_modules/.installed-lock").read_text()
+        # Keep all deployed files including SKILL.md, but mismatch the stamp
+        (self.worktree / "apm_modules/.installed-lock").write_text("stale-stamp\n")
+        self.run_in(self.worktree, "git", "switch", "-qc", "other")
+        self.assertEqual(main_stamp, (self.worktree / "apm_modules/.installed-lock").read_text())
+        self.assertEqual(1, self.installs(), "copied fresh stamp from main")
+
+        # Same mismatch in main itself must reinstall via agent:sync
+        (self.project / "apm_modules/.installed-lock").write_text("stale-stamp\n")
+        self.run_in(self.project, "git", "switch", "-qc", "main-stale")
+        self.assertEqual(main_stamp, (self.project / "apm_modules/.installed-lock").read_text())
+        self.assertEqual(2, self.installs())
+
+    def test_checkout_waits_for_worktree_lock_and_rechecks_completed_install(self) -> None:
+        self.install_in_main()
+        self.add_worktree()
+        self.assertEqual(1, self.installs())
+        # Remove a deployed file so checkout needs to wait and recheck
+        (self.worktree / ".claude/hooks/demo.sh").unlink()
+
+        wt_git_dir = Path(self.run_in(self.worktree, "git", "rev-parse", "--git-dir").strip())
+        if not wt_git_dir.is_absolute():
+            wt_git_dir = self.worktree / wt_git_dir
+        lock_file = wt_git_dir / "install-packs.lock"
+        common_git_dir = Path(self.run_in(self.worktree, "git", "rev-parse", "--git-common-dir").strip())
+        if not common_git_dir.is_absolute():
+            common_git_dir = self.worktree / common_git_dir
+        self.assertNotEqual(wt_git_dir.resolve(), common_git_dir.resolve())
+
+        real_python3 = shutil.which("python3", path=self.env["PATH"])
+        self.assertIsNotNone(real_python3)
+        lock_attempt = self.calls.parent / "lock-attempt"
+        spy_python3 = self.calls.parent / "bin/python3"
+        spy_python3.write_text(
+            f'#!/bin/sh\n'
+            f'if [ "${{1:-}}" = "-c" ]; then\n'
+            f'  case "${{3:-}}" in\n'
+            f'    *install-packs.lock)\n'
+            f'      printf "%s\\n" "$3" > "{lock_attempt}.tmp"\n'
+            f'      mv "{lock_attempt}.tmp" "{lock_attempt}"\n'
+            f'      ;;\n'
+            f'  esac\n'
+            f'fi\n'
+            f'exec "{real_python3}" "$@"\n'
+        )
+        spy_python3.chmod(0o755)
+
+        with lock_file.open("a+") as lf:
+            fcntl.flock(lf, fcntl.LOCK_EX)
+            proc = subprocess.Popen(
+                ["git", "switch", "-qc", "contended"],
+                cwd=self.worktree,
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
+
+            # 1. Wait for post-checkout hook to actually reach lock acquisition
+            deadline = time.monotonic() + 10.0
+            while not lock_attempt.exists():
+                if proc.poll() is not None:
+                    out, err = proc.communicate(timeout=5)
+                    self.fail(
+                        f"git switch exited early ({proc.returncode}) before reaching lock acquisition:\n{out}{err}"
+                    )
+                if time.monotonic() >= deadline:
+                    proc.kill()
+                    out, err = proc.communicate(timeout=5)
+                    self.fail(f"timed out waiting for post-checkout hook to attempt lock acquisition:\n{out}{err}")
+                time.sleep(0.02)
+
+            # 2. Prove the hook targeted the linked worktree's lock file, not the common .git dir
+            recorded_lock = Path(lock_attempt.read_text().strip())
+            if not recorded_lock.is_absolute():
+                recorded_lock = self.worktree / recorded_lock
+            self.assertEqual(
+                lock_file.resolve(),
+                recorded_lock.resolve(),
+                "checkout must lock the linked worktree's git dir, not the common git dir",
+            )
+
+            # 3. Prove git switch stays blocked on the held lock and has not restored the missing file
+            with self.assertRaises(subprocess.TimeoutExpired):
+                proc.wait(timeout=0.3)
+            self.assertIsNone(proc.poll(), "checkout must remain blocked while lock is held")
+            self.assertFalse((self.worktree / ".claude/hooks/demo.sh").exists(), "checkout must wait for lock")
+
+            # 4. Simulate the lock holder finishing the install in the worktree, and break main so copy_from_main
+            # cannot mask a missing post-lock recheck
+            shutil.copy(self.project / ".claude/hooks/demo.sh", self.worktree / ".claude/hooks/demo.sh")
+            (self.project / ".claude/hooks/demo.sh").unlink()
+            fcntl.flock(lf, fcntl.LOCK_UN)
+
+        out, err = proc.communicate(timeout=15)
+        self.assertEqual(0, proc.returncode, out + err)
+        self.assertEqual(1, self.installs(), "checkout must recheck completed install after lock release")
+        self.assertTrue((self.worktree / ".claude/hooks/demo.sh").is_file())
+
+    def test_main_checkout_skips_copy_from_main_without_self_copying(self) -> None:
+        # Include an unhashed path in deployed_files so deployed_present fails while all hashed files + stamp match
+        lock_with_unhashed = LOCK.replace(
+            "  deployed_file_hashes:\n",
+            "  - .claude/unhashed-check\n  deployed_file_hashes:\n",
+        )
+        (self.project / "apm.lock.yaml").write_text(lock_with_unhashed)
+        commit_project(self.project, "add unhashed deployed path")
+        self.install_in_main()
+        self.assertEqual(1, self.installs())
+
+        cp_calls = self.calls.parent / "cp-calls"
+        spy_cp = self.calls.parent / "bin/cp"
+        spy_cp.write_text(f'#!/bin/sh\necho "$@" >> "{cp_calls}"\nexec {shutil.which("cp")} "$@"\n')
+        spy_cp.chmod(0o755)
+
+        self.run_in(self.project, "git", "switch", "-qc", "main-no-self-copy")
+        self.assertFalse(cp_calls.exists(), "main checkout must skip copy_from_main without self-copying")
+        self.assertEqual(2, self.installs(), "main checkout must fall through to agent:sync instead of self-copying")
+
+    def test_checkout_refreshes_unstamped_apm_modules_directory(self) -> None:
+        self.install_in_main()
+        (self.project / "apm_modules/fresh-cache.txt").write_text("fresh\n")
+        self.add_worktree()
+        self.assertEqual(1, self.installs())
+
+        # Leave apm_modules/ present but unstamped and with obsolete contents
+        (self.worktree / "apm_modules/.installed-lock").unlink()
+        (self.worktree / "apm_modules/fresh-cache.txt").unlink()
+        (self.worktree / "apm_modules/obsolete.txt").write_text("stale\n")
+
+        self.run_in(self.worktree, "git", "switch", "-qc", "unstamped-cache")
+        self.assertEqual(1, self.installs(), "refreshed unstamped apm_modules/ from main without invoking apm")
+        self.assertFalse((self.worktree / "apm_modules/obsolete.txt").exists(), "obsolete cache file must be removed")
+        self.assertEqual("fresh\n", (self.worktree / "apm_modules/fresh-cache.txt").read_text())
+        self.assertEqual(
+            (self.project / "apm_modules/.installed-lock").read_text(),
+            (self.worktree / "apm_modules/.installed-lock").read_text(),
+        )
 
 
 if __name__ == "__main__":
