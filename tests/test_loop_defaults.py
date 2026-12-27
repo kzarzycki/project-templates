@@ -3,6 +3,7 @@ spike and project branches, and no message telling a contributor to commit insta
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import subprocess
@@ -49,6 +50,9 @@ class LoopDefaultsTest(unittest.TestCase):
                     [path for path in listed if path.startswith("apm.")], listed
                 )
                 self.assertEqual("required", rules["bot_lanes"]["pack-bump"]["verifier"])
+                self.assertEqual("tag-pin", rules["bot_lanes"]["renovate-pack-bump"]["verifier"])
+                self.assertEqual("renovate/agent-packages", rules["bot_lanes"]["renovate-pack-bump"]["branch"])
+                self.assertEqual(["evidence"], rules["bot_lanes"]["renovate-pack-bump"]["waive"])
                 self.assertEqual("required", rules["bot_lanes"]["renovate"]["verifier"])
 
     def test_loop_defaults_branches(self) -> None:
@@ -296,8 +300,19 @@ class RenovateTiersTest(unittest.TestCase):
         name: str,
         update: str,
         current: str = "1.2.3",
+        file_name: str = "",
+        dep_name: str | None = None,
     ) -> dict:
-        """What Renovate decides for one update: every matching rule applies in order, a later one overriding an earlier."""
+        """What Renovate decides for one update: every matching rule applies in order,
+        accumulating addLabels across all matching rules while later scalars override earlier ones."""
+
+        def match_file(pattern: str, path: str) -> bool:
+            if pattern.startswith("/") and pattern.endswith("/"):
+                return bool(re.search(pattern[1:-1], path))
+            if pattern.startswith("**/"):
+                tail = pattern[3:]
+                return fnmatch.fnmatch(path, tail) or fnmatch.fnmatch(path, pattern)
+            return fnmatch.fnmatch(path, pattern)
 
         def matches(rule: dict) -> bool:
             for field, value in (
@@ -309,18 +324,47 @@ class RenovateTiersTest(unittest.TestCase):
                     return False
             if "matchPackageNames" in rule and name not in rule["matchPackageNames"]:
                 return False
+            effective_dep = dep_name if dep_name is not None else name
+            if "matchDepNames" in rule and effective_dep not in rule["matchDepNames"]:
+                return False
             if "matchCurrentVersion" in rule and not re.match(
                 rule["matchCurrentVersion"].strip("/"), current
             ):
                 return False
+            if "matchFileNames" in rule:
+                patterns = rule["matchFileNames"]
+                positive = [p for p in patterns if not p.startswith("!")]
+                negated = [p[1:] for p in patterns if p.startswith("!")]
+                if positive and not any(match_file(p, file_name) for p in positive):
+                    return False
+                if any(match_file(p, file_name) for p in negated):
+                    return False
             return True
 
-        decision: dict = {"automerge": False, "labels": []}
+        decision: dict = {
+            "automerge": False,
+            "draftPR": False,
+            "groupName": None,
+            "separateMajorMinor": True,
+            "labels": [],
+        }
         for rule in rules:
             if "overridePackageName" in rule or not matches(rule):
                 continue
-            decision["automerge"] = rule.get("automerge", decision["automerge"])
-            decision["labels"] += rule.get("addLabels", [])
+            for key in ("automerge", "draftPR", "groupName", "separateMajorMinor"):
+                if key in rule:
+                    decision[key] = rule[key]
+            for label in rule.get("addLabels", []):
+                if label not in decision["labels"]:
+                    decision["labels"].append(label)
+        base_name = decision["groupName"] or (dep_name if dep_name is not None else name)
+        slug = re.sub(r"[^a-z0-9]+", "-", base_name.lower()).strip("-")
+        prefix = (
+            "renovate/major-"
+            if update == "major" and decision["separateMajorMinor"] is not False
+            else "renovate/"
+        )
+        decision["branch"] = f"{prefix}{slug}"
         return decision
 
     def test_decisions_per_dependency(self) -> None:
@@ -361,14 +405,102 @@ class RenovateTiersTest(unittest.TestCase):
                         ]
                     )
         for update in ("patch", "minor"):
-            self.assertEqual(
-                {"automerge": True, "labels": []},
-                self.decide(rules, "npm", "npm", "left-pad", update),
-            )
-            self.assertEqual(
-                {"automerge": True, "labels": []},
-                self.decide(rules, "pep621", "pypi", "requests", update),
-            )
+            npm_decision = self.decide(rules, "npm", "npm", "left-pad", update, file_name="package.json")
+            self.assertIs(True, npm_decision["automerge"])
+            self.assertEqual([], npm_decision["labels"])
+            py_decision = self.decide(rules, "pep621", "pypi", "requests", update, file_name="pyproject.toml")
+            self.assertIs(True, py_decision["automerge"])
+            self.assertEqual([], py_decision["labels"])
+
+    def test_agent_packages_un_drafted_and_automerge_while_template_stays_verify_draft(self) -> None:
+        rules = self.config()
+        pack_rules = [r for r in rules if r.get("groupName") == "agent packages"]
+        self.assertEqual(1, len(pack_rules))
+        self.assertIs(False, pack_rules[0]["separateMajorMinor"])
+
+        # Agent-pack pins in apm.yml: 0.x patch, 0.x minor, and 1.x->2.x major all drop verify/risk:critical,
+        # open as ready automerging PRs, and stay on renovate/agent-packages for the tag-pin lane.
+        for label, update, current in (
+            ("0.x patch", "patch", "0.37.123"),
+            ("0.x minor", "minor", "0.37.123"),
+            ("1.x->2.x major", "major", "1.2.3"),
+        ):
+            with self.subTest(pack_bump=label):
+                d = self.decide(
+                    rules,
+                    "custom.regex",
+                    "github-tags",
+                    "kzarzycki/agent-skills",
+                    update,
+                    current=current,
+                    file_name="apm.yml",
+                    dep_name="kzarzycki/agent-skills/engineering",
+                )
+                self.assertNotIn("verify", d["labels"], d)
+                self.assertNotIn("risk:critical", d["labels"], d)
+                self.assertIs(False, d["draftPR"], d)
+                self.assertIs(True, d["automerge"], d)
+                self.assertEqual("renovate/agent-packages", d["branch"], d)
+
+        # mise.toml tool bumps (both apm and ordinary tools) keep verify + risk:critical and stay out of agent-packages.
+        for name, dep_name, update, current in (
+            ("microsoft/apm", "github:microsoft/apm", "minor", "0.33.0"),
+            ("microsoft/apm", "github:microsoft/apm", "major", "1.0.0"),
+            ("uv", "uv", "patch", "0.9.0"),
+        ):
+            with self.subTest(mise_tool=(dep_name, update)):
+                d = self.decide(
+                    rules,
+                    "mise",
+                    "github-releases",
+                    name,
+                    update,
+                    current=current,
+                    file_name="mise.toml",
+                    dep_name=dep_name,
+                )
+                self.assertIn("verify", d["labels"], d)
+                self.assertIn("risk:critical", d["labels"], d)
+                self.assertIs(True, d["draftPR"], d)
+                self.assertIs(False, d["automerge"], d)
+                self.assertNotEqual("agent packages", d["groupName"], d)
+                self.assertNotEqual("renovate/agent-packages", d["branch"], d)
+
+        # Copier template patch & major keep verify, draftPR: true, automerge: false.
+        for update, current in (("patch", "0.36.0"), ("major", "1.0.0")):
+            with self.subTest(copier=update):
+                d = self.decide(
+                    rules,
+                    "copier",
+                    "git-tags",
+                    "https://github.com/kzarzycki/project-templates",
+                    update,
+                    current=current,
+                    file_name=".copier-answers.yml",
+                )
+                self.assertIn("verify", d["labels"], d)
+                self.assertIs(True, d["draftPR"], d)
+                self.assertIs(False, d["automerge"], d)
+
+        # Ordinary npm/python majors keep verify and risk:critical.
+        for manager, datasource, name, file_name in (
+            ("npm", "npm", "left-pad", "package.json"),
+            ("pep621", "pypi", "requests", "pyproject.toml"),
+        ):
+            with self.subTest(ordinary_major=name):
+                d = self.decide(
+                    rules,
+                    manager,
+                    datasource,
+                    name,
+                    "major",
+                    current="1.2.3",
+                    file_name=file_name,
+                )
+                self.assertIn("verify", d["labels"], d)
+                self.assertIn("risk:critical", d["labels"], d)
+                self.assertIs(True, d["draftPR"], d)
+                self.assertIs(False, d["automerge"], d)
 
     def test_no_automerge_without_a_verifier_gate(self) -> None:
         for answers in ({"loop": False}, {"include_agent_layer": False}):

@@ -1085,18 +1085,20 @@ user token opens starts CI. With the agent layer, the project also gets
 `.github/workflows/renovate.yml`, which runs the same task weekly in the repo's own Actions
 (below). Updates fall in two classes:
 
-- **verify** (label `verify`, draft): the template (Renovate's `copier` manager, which
-  trusts the template's tasks), the `apm.yml` packages pinned to a `<package>-vX.Y.Z`
-  tag together with the apm tool pin in `mise.toml` (then `agent:sync --refresh`
-  regenerates the lock and agent files), one PR a night for the template and another for
-  the packages, since copier refuses a tree another manager already changed. The apm pin
-  moves only in that group, never alone in the routine tools group: a new apm can break the
-  engineering pack for claude and codex consumers until the pack ships its fix, so it moves
-  with the pack versions it was tested against; and every major update, each its own PR. An agent reviews each before
-  `loop:land`.
-- **routine**: patch and minor updates of tools, libraries and actions, one group a week
-  after 3 days, with auto-merge on. A verifier reviews it too: its PRs are the developer's, and
-  loop.md's `bot` section exempts only a GitHub App's account.
+- **verify** (label `verify`, draft, no automerge): the template (Renovate's `copier`
+  manager, which trusts the template's tasks, one PR a night since copier refuses a tree
+  another manager already changed), `mise.toml` tool updates (including the `github:microsoft/apm`
+  tool pin in its own `apm tool` group, which runs `agent:sync --refresh` and keeps tool review
+  separate from pack pins), core runtime and security-sensitive packages, 0.x minors, and
+  every non-pack major update. An agent reviews each before `loop:land`.
+- **agent packages** (ready PR, no `verify`, automerge when the loop gate is on): `apm.yml`
+  pack pins (`<package>-vX.Y.Z` tags, including 0.x minors and majors) open one PR a night on
+  `renovate/agent-packages`, carrying the lock and agent files that `agent:sync --refresh`
+  writes, and land through `.gatekeeper.yml`'s `renovate-pack-bump` lane (`verifier: tag-pin`,
+  `waive: [evidence]`) once CI and the tag-pin proof pass.
+- **routine**: third-party patch and minor updates of libraries and actions, one group a week
+  after 3 days, with auto-merge on when the loop gate is on; `.gatekeeper.yml`'s `renovate`
+  lane keeps `verifier: required` so a cross-family verifier reviews each PR before landing.
 
 Mend's hosted Renovate does not fit: its free tier runs no scripts and no
 `postUpgradeTasks`, so template and pack updates would fail or leave the lock stale.
@@ -1142,8 +1144,10 @@ check `apm.yml` for conflict markers after the update.
 
 A project with the agent layer gets `.github/workflows/renovate.yml`: every Monday at 04:23 UTC
 (and on demand from the Actions tab) it runs `mise run deps:renovate` from the repo's own
-`renovate.json`, so a new pack tag or apm release becomes a draft PR within a week, carrying the
-lock and agent files that `agent:sync --refresh` writes. A project without the agent layer gets
+`renovate.json`, so a new pack tag in `apm.yml` opens a ready automerging PR on
+`renovate/agent-packages` (carrying the lock and agent files that `agent:sync --refresh` writes)
+for the `tag-pin` lane within a week, while `copier` template updates and `mise.toml` tool updates
+(including `github:microsoft/apm`) stay `verify`-labeled draft PRs for agent review. A project without the agent layer gets
 no workflow. `copier update` brings it to existing projects. It uses only the Renovate CLI and
 mise on GitHub's runner, with no third-party GitHub App, and its actions are pinned by commit SHA.
 
