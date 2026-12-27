@@ -11,8 +11,9 @@ export PATH="$HOME/.local/bin:$PATH"
 # and non-root VMs; missing packages fail non-zero when neither root nor passwordless sudo is available.
 _APT_UPDATED=0
 apt_pkg_installed() {
-  local pkg="$1"
-  dpkg -s "$pkg" 2>/dev/null | grep -Eqx 'Status: (install|hold) ok installed'
+  local pkg="$1" status
+  status="$(dpkg -s "$pkg" 2>/dev/null)" || return 1
+  grep -Ex 'Status: (install|hold) ok installed' >/dev/null <<< "$status"
 }
 
 ensure_apt_packages() {
@@ -44,10 +45,12 @@ ensure_apt_packages() {
 
 APT_PACKAGES=()
 if [ -n "${CLOUD_SETUP_APT_PACKAGES:-}" ]; then
-  read -r -a _extra_apt_pkgs <<< "$CLOUD_SETUP_APT_PACKAGES"
-  if [ -n "${_extra_apt_pkgs[*]:-}" ]; then
-    APT_PACKAGES+=("${_extra_apt_pkgs[@]}")
-  fi
+  while IFS= read -r _apt_line; do
+    read -r -a _line_apt_pkgs <<< "$_apt_line" || true
+    if [ -n "${_line_apt_pkgs[*]:-}" ]; then
+      APT_PACKAGES+=("${_line_apt_pkgs[@]}")
+    fi
+  done <<< "$CLOUD_SETUP_APT_PACKAGES"
 fi
 if [ -n "${APT_PACKAGES[*]:-}" ]; then
   ensure_apt_packages "${APT_PACKAGES[@]}" || exit $?

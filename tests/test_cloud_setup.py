@@ -38,8 +38,7 @@ FAKE_DPKG = """#!/bin/sh
 if [ "${1:-}" = "-s" ] && [ -n "${2:-}" ]; then
   status_file="$FAKE_DPKG_DIR/$2"
   if [ -f "$status_file" ]; then
-    cat "$status_file"
-    exit 0
+    exec cat "$status_file"
   fi
   printf "dpkg-query: package '%s' is not installed and no information is available\n" "$2" >&2
   exit 1
@@ -117,6 +116,7 @@ class TemplatedCloudSetupAptTest(unittest.TestCase):
         self,
         *,
         pkg_statuses: dict[str, str],
+        pkg_descriptions: dict[str, str] | None = None,
         apt_packages: str = "",
         uid: int = 1000,
         sudo_rc: int | None = 1,
@@ -154,8 +154,12 @@ class TemplatedCloudSetupAptTest(unittest.TestCase):
                 p.write_text(FAKE_SUDO)
                 p.chmod(0o755)
 
+            descriptions = pkg_descriptions or {}
             for pkg, status in pkg_statuses.items():
-                (dpkg_dir / pkg).write_text(f"Package: {pkg}\nStatus: {status}\n")
+                body = f"Package: {pkg}\nStatus: {status}\n"
+                if pkg in descriptions:
+                    body += f"Description: {descriptions[pkg]}\n"
+                (dpkg_dir / pkg).write_text(body)
 
             script_path = TEMPLATE_SCRIPT
             if extra_script is not None:
@@ -219,8 +223,9 @@ class TemplatedCloudSetupAptTest(unittest.TestCase):
                         "pkg-installed": "install ok installed",
                         "pkg-held": "hold ok installed",
                         "pkg-residual": "deinstall ok config-files",
+                        "pkg-unknown": "unknown ok not-installed",
                     },
-                    apt_packages="pkg-installed pkg-held pkg-residual pkg-missing",
+                    apt_packages="pkg-installed pkg-held pkg-residual pkg-unknown pkg-missing",
                     uid=1000,
                     sudo_rc=sudo_rc,
                 )
@@ -230,13 +235,49 @@ class TemplatedCloudSetupAptTest(unittest.TestCase):
                     self.assertEqual([], sudo_calls)
                 else:
                     self.assertEqual([["-n", "true"]], sudo_calls)
-                err_lines = [line for line in done.stderr.splitlines() if "ERROR:" in line]
-                self.assertTrue(err_lines, done.stderr)
-                err = err_lines[-1]
-                self.assertIn("pkg-residual", err)
-                self.assertIn("pkg-missing", err)
-                self.assertNotIn("pkg-installed", err)
-                self.assertNotIn("pkg-held", err)
+                err_lines = [line for line in done.stderr.splitlines() if line.startswith("ERROR:")]
+                self.assertEqual(
+                    [
+                        "ERROR: missing required apt packages (no root or passwordless sudo): "
+                        "pkg-residual pkg-unknown pkg-missing"
+                    ],
+                    err_lines,
+                    done.stderr,
+                )
+
+    def test_multiline_cloud_setup_apt_packages_checks_all_lines(self) -> None:
+        done, apt_calls, sudo_calls = self._run_template_setup(
+            pkg_statuses={"ok": "install ok installed"},
+            apt_packages="ok\nabsent",
+            uid=1000,
+            sudo_rc=1,
+        )
+        self.assertNotEqual(0, done.returncode)
+        self.assertEqual([], apt_calls)
+        self.assertEqual([["-n", "true"]], sudo_calls)
+        err_lines = [line for line in done.stderr.splitlines() if line.startswith("ERROR:")]
+        self.assertEqual(
+            ["ERROR: missing required apt packages (no root or passwordless sudo): absent"],
+            err_lines,
+            done.stderr,
+        )
+
+    def test_large_dpkg_output_does_not_sigpipe_under_pipefail(self) -> None:
+        large_desc = ("long package description line " * 100 + "\n") * 64  # >190 KB (> OS pipe buffer)
+        done, apt_calls, sudo_calls = self._run_template_setup(
+            pkg_statuses={"pkg-big": "install ok installed"},
+            pkg_descriptions={"pkg-big": large_desc},
+            uid=1000,
+            sudo_rc=1,
+            extra_script=(
+                "set -euo pipefail\n"
+                "apt_pkg_installed pkg-big || exit $?\n"
+                "ensure_apt_packages pkg-big || exit $?"
+            ),
+        )
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual([], apt_calls)
+        self.assertEqual([], sudo_calls)
 
     def test_residual_config_triggers_install_with_sudo(self) -> None:
         done, apt_calls, sudo_calls = self._run_template_setup(
@@ -265,6 +306,52 @@ class TemplatedCloudSetupAptTest(unittest.TestCase):
                     "--no-install-recommends",
                     "pkg-residual",
                     "pkg-absent",
+                ],
+            ],
+            sudo_calls,
+        )
+
+    def test_sudo_skips_satisfied_groups_and_updates_apt_once(self) -> None:
+        done, apt_calls, sudo_calls = self._run_template_setup(
+            pkg_statuses={
+                "pkg-a": "install ok installed",
+                "pkg-b": "hold ok installed",
+                "pkg-c": "deinstall ok config-files",
+            },
+            uid=1000,
+            sudo_rc=0,
+            extra_script=(
+                "ensure_apt_packages pkg-a pkg-b || exit $?\n"
+                "ensure_apt_packages pkg-a pkg-c || exit $?\n"
+                "ensure_apt_packages pkg-d || exit $?"
+            ),
+        )
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual([], apt_calls)
+        self.assertEqual(
+            [
+                ["-n", "true"],
+                ["-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "update", "-qq"],
+                [
+                    "-n",
+                    "env",
+                    "DEBIAN_FRONTEND=noninteractive",
+                    "apt-get",
+                    "install",
+                    "-y",
+                    "--no-install-recommends",
+                    "pkg-c",
+                ],
+                ["-n", "true"],
+                [
+                    "-n",
+                    "env",
+                    "DEBIAN_FRONTEND=noninteractive",
+                    "apt-get",
+                    "install",
+                    "-y",
+                    "--no-install-recommends",
+                    "pkg-d",
                 ],
             ],
             sudo_calls,
