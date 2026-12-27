@@ -1655,13 +1655,18 @@ class AgentLayerGenerationTest(unittest.TestCase):
             policy,
         )
         self.assertNotRegex(approvals_seed, re.compile(r"^[ \t]*[-*] +(?:spec|plan|merge|risk|bot|signoff):", re.MULTILINE))
-        # The seed ships both bot lanes live and verified: both the pack's own bumps and Renovate's third-party
-        # PRs keep the cross-family verifier (never `exempt`).
+        # The seed ships the bot lanes live and verified: the pack's own bumps and Renovate's third-party
+        # PRs keep the cross-family verifier, and Renovate's pack bumps use tag-pin (never `exempt`).
         self.assertEqual(
             {
                 "pack-bump": {
                     "branch": "claude/ready-pack-bump-",
                     "verifier": "required",
+                    "paths": ["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"],
+                },
+                "renovate-pack-bump": {
+                    "branch": "renovate/agent-packages",
+                    "verifier": "tag-pin",
                     "paths": ["apm.yml", "apm.lock.yaml", ".agents/skills/**", ".claude/**"],
                 },
                 "renovate": {
@@ -2685,11 +2690,20 @@ class RenovateGenerationTest(unittest.TestCase):
         self.assertNotIn("customManagers", config)  # the pack's preset carries the manager
         rules = {rule.get("groupName"): rule for rule in reversed(config["packageRules"])}  # the first rule of a group
         # Copier refuses a tree another manager changed, so the template and the agent packages update apart (#88).
-        for group, managers in (("template", ["copier"]), ("agent packages", ["custom.regex"])):
-            rule = rules[group]
-            self.assertEqual((managers, ["verify"], True, False),
-                             (rule["matchManagers"], rule["addLabels"], rule["draftPR"], rule["automerge"]))
-            self.assertEqual("mise run agent:sync -- --refresh", rule["postUpgradeTasks"]["commands"][-1])  # the template group's check is tested apart
+        # Copier-template updates stay agent-handled drafts with `verify`; agent-pack updates drop `verify`,
+        # un-draft, and automerge once CI and the tag-pin lane pass (#432).
+        template_rule = rules["template"]
+        self.assertEqual((["copier"], ["verify"], True, False),
+                         (template_rule["matchManagers"], template_rule["addLabels"], template_rule["draftPR"], template_rule["automerge"]))
+        self.assertEqual("mise run agent:sync -- --refresh", template_rule["postUpgradeTasks"]["commands"][-1])
+        pack_rule = rules["agent packages"]
+        self.assertEqual((["custom.regex"], False, True),
+                         (pack_rule["matchManagers"], pack_rule["draftPR"], pack_rule["automerge"]))
+        self.assertNotIn("verify", pack_rule.get("addLabels", []))
+        self.assertNotIn("verify", pack_rule.get("labels", []))
+        for inherited in ("prConcurrentLimit", "prHourlyLimit", "prPriority"):
+            self.assertNotIn(inherited, pack_rule)
+        self.assertEqual("mise run agent:sync -- --refresh", pack_rule["postUpgradeTasks"]["commands"][-1])
         maintenance = config["lockFileMaintenance"]
         self.assertEqual((True, rules["python (non-major)"]["schedule"], False),
                          (maintenance["enabled"], maintenance["schedule"], maintenance["automerge"]))
@@ -2764,8 +2778,10 @@ class RenovateGenerationTest(unittest.TestCase):
         [rule] = [r for r in config["packageRules"] if r.get("matchDepNames") == ["github:microsoft/apm"]]
         [pack] = [r for r in config["packageRules"] if r.get("matchManagers") == ["custom.regex"]]
         self.assertEqual(["mise"], rule["matchManagers"])
-        for key in ("groupName", "schedule", "addLabels", "draftPR", "automerge", "postUpgradeTasks"):
+        for key in ("groupName", "schedule", "draftPR", "automerge", "postUpgradeTasks"):
             self.assertEqual(pack[key], rule[key], key)
+        self.assertNotIn("addLabels", pack)
+        self.assertNotIn("addLabels", rule)
         # It follows every non-major rule, so its settings win for the apm pin.
         rules = config["packageRules"]
         for name in NON_MAJOR_GROUPS:
@@ -2799,8 +2815,9 @@ class RenovateGenerationTest(unittest.TestCase):
             for rule in rules:
                 if rule.get("groupName") == "template" or "overridePackageName" in rule:
                     self.assertGreater(rules.index(rule), last_group)
-            # only the routine non-major groups automerge: every other rule holds its updates for a person
-            self.assertEqual(sorted(NON_MAJOR_GROUPS) if agent_layer else [], sorted(r["groupName"] for r in rules if r.get("automerge") is True))
+            # only the routine non-major groups and agent-pack rules automerge: template and critical rules stay manual
+            expected_automerge = sorted([*NON_MAJOR_GROUPS, "agent packages", "agent packages"]) if agent_layer else []
+            self.assertEqual(expected_automerge, sorted(r["groupName"] for r in rules if r.get("automerge") is True))
 
     def test_the_weekly_renovate_workflow_exists_only_with_the_agent_layer(self) -> None:
         workflow = ".github/workflows/renovate.yml"

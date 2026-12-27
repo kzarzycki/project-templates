@@ -341,11 +341,12 @@ class SkillsInstalledTest(unittest.TestCase):
         pins = {"apm.yml", "apm.lock.yaml"}
         for row in policy["risk"]["levels"]:
             self.assertFalse(pins & set(row.get("when", {}).get("paths", [])), f"risk.levels {row['name']}: a pin change waits for the owner")
-        self.assertEqual(pins, pins & set(policy["bot_lanes"]["pack-bump"]["paths"]), "the pack-bump lane owns the pins")
         default = render(skills="committed")
-        lane = policy["bot_lanes"]["pack-bump"]["paths"]
-        self.assertEqual(["apm.yml", "apm.lock.yaml", ".claude/settings.json", ".claude/apm-hooks.json"], lane)
-        self.assertIn(".claude/**", yaml.safe_load((default / ".gatekeeper.yml").read_text())["bot_lanes"]["pack-bump"]["paths"])
+        for lane_name in ("pack-bump", "renovate-pack-bump"):
+            self.assertEqual(pins, pins & set(policy["bot_lanes"][lane_name]["paths"]), f"the {lane_name} lane owns the pins")
+            lane = policy["bot_lanes"][lane_name]["paths"]
+            self.assertEqual(["apm.yml", "apm.lock.yaml", ".claude/settings.json", ".claude/apm-hooks.json"], lane)
+            self.assertIn(".claude/**", yaml.safe_load((default / ".gatekeeper.yml").read_text())["bot_lanes"][lane_name]["paths"])
 
     @mock.patch.dict(os.environ)  # without the suite's committed default: what a new project gets
     def test_skills_default_installed_for_a_new_project(self) -> None:

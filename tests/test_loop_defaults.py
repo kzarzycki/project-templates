@@ -49,6 +49,8 @@ class LoopDefaultsTest(unittest.TestCase):
                     [path for path in listed if path.startswith("apm.")], listed
                 )
                 self.assertEqual("required", rules["bot_lanes"]["pack-bump"]["verifier"])
+                self.assertEqual("tag-pin", rules["bot_lanes"]["renovate-pack-bump"]["verifier"])
+                self.assertEqual("renovate/agent-packages", rules["bot_lanes"]["renovate-pack-bump"]["branch"])
                 self.assertEqual("required", rules["bot_lanes"]["renovate"]["verifier"])
 
     def test_loop_defaults_branches(self) -> None:
@@ -309,6 +311,8 @@ class RenovateTiersTest(unittest.TestCase):
                     return False
             if "matchPackageNames" in rule and name not in rule["matchPackageNames"]:
                 return False
+            if "matchDepNames" in rule and name not in rule["matchDepNames"]:
+                return False
             if "matchCurrentVersion" in rule and not re.match(
                 rule["matchCurrentVersion"].strip("/"), current
             ):
@@ -369,6 +373,20 @@ class RenovateTiersTest(unittest.TestCase):
                 {"automerge": True, "labels": []},
                 self.decide(rules, "pep621", "pypi", "requests", update),
             )
+
+    def test_agent_packages_un_drafted_and_automerge_while_template_stays_verify_draft(self) -> None:
+        rules = self.config()
+        pack_rules = [r for r in rules if r.get("groupName") == "agent packages"]
+        self.assertEqual(2, len(pack_rules))
+        for rule in pack_rules:
+            self.assertNotIn("verify", rule.get("addLabels", []))
+            self.assertNotIn("verify", rule.get("labels", []))
+            self.assertIs(False, rule["draftPR"])
+            self.assertIs(True, rule["automerge"])
+        [template] = [r for r in rules if r.get("groupName") == "template"]
+        self.assertEqual(["verify"], template["addLabels"])
+        self.assertIs(True, template["draftPR"])
+        self.assertIs(False, template["automerge"])
 
     def test_no_automerge_without_a_verifier_gate(self) -> None:
         for answers in ({"loop": False}, {"include_agent_layer": False}):

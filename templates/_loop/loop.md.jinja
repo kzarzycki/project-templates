@@ -59,7 +59,7 @@ the owner sign off a matching change in use after it lands: its spec says
 in `.agents/loop.local.yml` keep their PRs out of the loop: a PR with no loop trail
 passes `loop:approvals`, its author merges it, and no risk rule holds it.
 Renovate (`mise run deps:renovate`) labels `verify` the updates an agent
-reviews: the template, the agent packages and every major. Its routine group
+reviews: the template and every major. Its routine group
 runs on the developer's token, so its PRs are the developer's and a verifier
 reviews them too. The commented `bot.renovate` entry in `.gatekeeper.yml` exempts them
 instead: it names Renovate by its `renovate/` branch, and holds only when every
