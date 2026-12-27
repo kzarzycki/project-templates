@@ -609,8 +609,50 @@ class SkillsInstalledTest(unittest.TestCase):
         for path in DEPLOYED:
             self.assertTrue((project / path).exists(), path)
 
-    def test_python3_absent_uses_flock_and_refuses_unlocked_when_neither_exists(self) -> None:
-        # Case 1: python3 absent, flock present -> serializes via flock(1) without clobbering apm_modules
+    def test_sigterm_to_hook_terminates_child_and_releases_lock(self) -> None:
+        project, blocking_apm, entered, _release = self._setup_blocking_project("skills-installed-term-")
+        no_flock_path = self._make_restricted_path(project, "bin-no-flock", include_python3=True, include_flock=False)
+        env_a = {
+            **os.environ,
+            "PATH": no_flock_path,
+            "CLAUDE_PROJECT_DIR": str(project),
+            "APM": str(blocking_apm),
+            "BLOCK_ONCE": "1",
+        }
+        proc_a = subprocess.Popen(
+            ["sh", str(project / HOOK)],
+            env=env_a,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self._terminate_group, proc_a)
+
+        self._wait_for_file(entered, proc_a)
+
+        # Send SIGTERM to the hook shell alone (not the process group); its trap must terminate the child apm
+        proc_a.terminate()
+        proc_a.communicate(timeout=10)
+        self.assertEqual(143, proc_a.returncode)
+
+        # Lock must be released promptly (well under blocking_apm's 15s loop; allow brief time for its sleep(1) child)
+        lock_file = project / ".git/install-packs.lock"
+        deadline = time.monotonic() + 1.0
+        with lock_file.open("a+") as lf:
+            while True:
+                try:
+                    fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(lf, fcntl.LOCK_UN)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        self.fail("lock still held 1s after SIGTERM to hook")
+                    time.sleep(0.02)
+
+    def test_install_packs_uses_flock_when_python_missing(self) -> None:
+        if shutil.which("flock") is None:
+            self.skipTest("flock(1) not installed")
         project, blocking_apm, entered, release = self._setup_blocking_project("skills-installed-no-py-")
         flock_only_path = self._make_restricted_path(project, "bin-flock-only", include_python3=False, include_flock=True)
         base_env = {**os.environ, "PATH": flock_only_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(blocking_apm)}
@@ -651,21 +693,21 @@ class SkillsInstalledTest(unittest.TestCase):
         self.assertEqual(0, proc_b.returncode, out_b + err_b)
         self.assertEqual(["start", "end"], (project / "events").read_text().splitlines())
 
-        # Case 2: neither python3 nor flock on PATH -> refuses to run unlocked or rm -rf apm_modules
-        project2 = Path(tempfile.mkdtemp(prefix="skills-installed-no-lock-"))
-        self.addCleanup(shutil.rmtree, project2, True)
-        subprocess.run(["git", "init", "-q"], cwd=project2, check=True)
-        (project2 / ".agents/scripts").mkdir(parents=True)
-        shutil.copy(render(skills="installed") / HOOK, project2 / HOOK)
-        (project2 / "apm.yml").write_text("name: demo\n")
-        (project2 / "apm.lock.yaml").write_text(lock("1"))
-        (project2 / "apm_modules").mkdir()
-        (project2 / "apm_modules/existing").write_text("keep\n")
-        no_lock_path = self._make_restricted_path(project2, "bin-no-lock", include_python3=False, include_flock=False)
-        ok = fake_apm(project2, 0)
+    def test_install_packs_fails_closed_without_python_or_flock(self) -> None:
+        project = Path(tempfile.mkdtemp(prefix="skills-installed-no-lock-"))
+        self.addCleanup(shutil.rmtree, project, True)
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / ".agents/scripts").mkdir(parents=True)
+        shutil.copy(render(skills="installed") / HOOK, project / HOOK)
+        (project / "apm.yml").write_text("name: demo\n")
+        (project / "apm.lock.yaml").write_text(lock("1"))
+        (project / "apm_modules").mkdir()
+        (project / "apm_modules/existing").write_text("keep\n")
+        no_lock_path = self._make_restricted_path(project, "bin-no-lock", include_python3=False, include_flock=False)
+        ok = fake_apm(project, 0)
         done = subprocess.run(
-            ["sh", str(project2 / HOOK)],
-            env={**os.environ, "PATH": no_lock_path, "CLAUDE_PROJECT_DIR": str(project2), "APM": str(ok)},
+            ["sh", str(project / HOOK)],
+            env={**os.environ, "PATH": no_lock_path, "CLAUDE_PROJECT_DIR": str(project), "APM": str(ok)},
             capture_output=True,
             text=True,
             timeout=15,
@@ -673,8 +715,8 @@ class SkillsInstalledTest(unittest.TestCase):
         self.assertNotEqual(0, done.returncode, "must fail rather than run unlocked")
         self.assertIn("python3", done.stderr)
         self.assertIn("flock", done.stderr)
-        self.assertEqual("keep\n", (project2 / "apm_modules/existing").read_text(), "must not rm -rf apm_modules unlocked")
-        self.assertFalse((project2 / "calls").exists(), "apm must not run unlocked")
+        self.assertEqual("keep\n", (project / "apm_modules/existing").read_text(), "must not rm -rf apm_modules unlocked")
+        self.assertFalse((project / "calls").exists(), "apm must not run unlocked")
 
     def test_inherited_lock_env_from_other_pid_does_not_bypass_locking(self) -> None:
         project, blocking_apm, entered, release = self._setup_blocking_project("skills-installed-env-")

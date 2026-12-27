@@ -8,6 +8,7 @@ import hashlib
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -299,6 +300,28 @@ class WorktreeAgentSyncTest(unittest.TestCase):
         if not wt_git_dir.is_absolute():
             wt_git_dir = self.worktree / wt_git_dir
         lock_file = wt_git_dir / "install-packs.lock"
+        common_git_dir = Path(self.run_in(self.worktree, "git", "rev-parse", "--git-common-dir").strip())
+        if not common_git_dir.is_absolute():
+            common_git_dir = self.worktree / common_git_dir
+        self.assertNotEqual(wt_git_dir.resolve(), common_git_dir.resolve())
+
+        real_python3 = shutil.which("python3", path=self.env["PATH"])
+        self.assertIsNotNone(real_python3)
+        lock_attempt = self.calls.parent / "lock-attempt"
+        spy_python3 = self.calls.parent / "bin/python3"
+        spy_python3.write_text(
+            f'#!/bin/sh\n'
+            f'if [ "${{1:-}}" = "-c" ]; then\n'
+            f'  case "${{3:-}}" in\n'
+            f'    *install-packs.lock)\n'
+            f'      printf "%s\\n" "$3" > "{lock_attempt}.tmp"\n'
+            f'      mv "{lock_attempt}.tmp" "{lock_attempt}"\n'
+            f'      ;;\n'
+            f'  esac\n'
+            f'fi\n'
+            f'exec "{real_python3}" "$@"\n'
+        )
+        spy_python3.chmod(0o755)
 
         with lock_file.open("a+") as lf:
             fcntl.flock(lf, fcntl.LOCK_EX)
@@ -311,11 +334,38 @@ class WorktreeAgentSyncTest(unittest.TestCase):
                 text=True,
             )
             self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
+
+            # 1. Wait for post-checkout hook to actually reach lock acquisition
+            deadline = time.monotonic() + 10.0
+            while not lock_attempt.exists():
+                if proc.poll() is not None:
+                    out, err = proc.communicate(timeout=5)
+                    self.fail(
+                        f"git switch exited early ({proc.returncode}) before reaching lock acquisition:\n{out}{err}"
+                    )
+                if time.monotonic() >= deadline:
+                    proc.kill()
+                    out, err = proc.communicate(timeout=5)
+                    self.fail(f"timed out waiting for post-checkout hook to attempt lock acquisition:\n{out}{err}")
+                time.sleep(0.02)
+
+            # 2. Prove the hook targeted the linked worktree's lock file, not the common .git dir
+            recorded_lock = Path(lock_attempt.read_text().strip())
+            if not recorded_lock.is_absolute():
+                recorded_lock = self.worktree / recorded_lock
+            self.assertEqual(
+                lock_file.resolve(),
+                recorded_lock.resolve(),
+                "checkout must lock the linked worktree's git dir, not the common git dir",
+            )
+
+            # 3. Prove git switch stays blocked on the held lock and has not restored the missing file
             with self.assertRaises(subprocess.TimeoutExpired):
-                proc.wait(timeout=0.5)
+                proc.wait(timeout=0.3)
+            self.assertIsNone(proc.poll(), "checkout must remain blocked while lock is held")
             self.assertFalse((self.worktree / ".claude/hooks/demo.sh").exists(), "checkout must wait for lock")
 
-            # Simulate the lock holder finishing the install in the worktree, and break main so copy_from_main
+            # 4. Simulate the lock holder finishing the install in the worktree, and break main so copy_from_main
             # cannot mask a missing post-lock recheck
             shutil.copy(self.project / ".claude/hooks/demo.sh", self.worktree / ".claude/hooks/demo.sh")
             (self.project / ".claude/hooks/demo.sh").unlink()

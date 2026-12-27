@@ -167,11 +167,29 @@ if [ -n "${APM:-}" ]; then run=$APM; elif command -v mise >/dev/null; then run="
 log=$(mktemp)
 # apm_modules/ is cache that survives a pack bump; --frozen reads its stale apm.yml instead of the lock's commit and refuses it
 rm -rf apm_modules
-if $run install --frozen >"$log" 2>&1; then
+# Keep the lock FD inherited by the installer child: if this shell is SIGKILLed while apm is still
+# writing apm_modules/, the child holding the FD prevents another session from racing with it.
+# On graceful signals, forward SIGTERM to the child and wait so the lock FD is released immediately.
+child=""
+cleanup_child() {
+  trap - TERM INT HUP
+  if [ -n "$child" ]; then
+    kill -TERM "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+  fi
+  rm -f "$log"
+  exit 143
+}
+trap cleanup_child TERM INT HUP
+$run install --frozen >"$log" 2>&1 &
+child=$!
+if wait "$child"; then
+  trap - TERM INT HUP
   mkdir -p apm_modules && echo "$now" > "$stamp" && codex_sum . > apm_modules/.installed-codex
   rm -f "$log"
   exit 0
 fi
+trap - TERM INT HUP
 { echo "install-packs: '$run install --frozen' failed, so this checkout has no (or stale) skills. Fix it and run: mise run agent:sync"; tail -n 20 "$log"; } | tee /dev/stderr
 rm -f "$log"
 exit 0
