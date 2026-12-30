@@ -1086,7 +1086,7 @@ With mise, a project gets `renovate.json` and `mise run deps:renovate`, which ru
 Renovate CLI (free, AGPL-3.0) on the repo with the developer's own `gh` login (scopes
 `repo` and `workflow`), so it needs no org admin: its PRs are the developer's, and a PR a
 user token opens starts CI. With the agent layer, the project also gets
-`.github/workflows/renovate.yml`, which runs the same task weekly in the repo's own Actions
+`.github/workflows/renovate.yml`, which runs the same task by hand in the repo's own Actions
 (below). Updates fall in two classes:
 
 - **verify** (label `verify`, draft, no automerge): the template (Renovate's `copier`
@@ -1104,9 +1104,11 @@ user token opens starts CI. With the agent layer, the project also gets
   after 3 days, with auto-merge on when the loop gate is on; `.gatekeeper.yml`'s `renovate`
   lane keeps `verifier: required` so a cross-family verifier reviews each PR before landing.
 
-Renovate is the one scheduled source of template updates.
+A self-hosted Renovate is the one scheduled source of template and dependency updates; neither
+workflow has a schedule.
 `.github/workflows/copier-update.yml` ([below](#manual-copier-update-workflow)) runs only by hand,
-so it opens no duplicate PR. A project that no Renovate run serves gets no scheduled template update.
+so it opens no duplicate PR. A project that no self-hosted Renovate serves gets updates only when
+someone runs a workflow or `mise run deps:renovate`.
 
 Mend's hosted Renovate does not fit: its free tier runs no scripts and no
 `postUpgradeTasks`, so template and pack updates would fail or leave the lock stale.
@@ -1148,13 +1150,13 @@ back, read from the file as last committed. It handles the plain form the templa
 line with `ref:` under it; a pack entry edited beyond that is merged like any other file, so
 check `apm.yml` for conflict markers after the update.
 
-### Weekly run in GitHub Actions (agent layer)
+### Manual run in GitHub Actions (agent layer)
 
-A project with the agent layer gets `.github/workflows/renovate.yml`: every Monday at 04:23 UTC
-(and on demand from the Actions tab) it runs `mise run deps:renovate` from the repo's own
+A project with the agent layer gets `.github/workflows/renovate.yml`: on demand from the Actions tab
+(`workflow_dispatch`; it has no schedule) it runs `mise run deps:renovate` from the repo's own
 `renovate.json`, so a new pack tag in `apm.yml` opens a ready automerging PR on
 `renovate/agent-packages` (carrying the lock and agent files that `agent:sync --refresh` writes)
-for the `tag-pin` lane within a week, while `copier` template updates and `mise.toml` tool updates
+for the `tag-pin` lane, while `copier` template updates and `mise.toml` tool updates
 (including `github:microsoft/apm`) stay `verify`-labeled draft PRs for agent review. A project without the agent layer gets
 no workflow. `copier update` brings it to existing projects. It uses only the Renovate CLI and
 mise on GitHub's runner, with no third-party GitHub App, and its actions are pinned by commit SHA.
@@ -1181,10 +1183,8 @@ opens the PRs, set the Actions variable **`RENOVATE_WORKFLOW`** to `off` (repo o
 Secrets and variables, Actions, Variables): the job then shows as skipped.
 
 **Actions minutes** (estimates for a Linux runner, not measured; measure on one repo first):
-a week with nothing to bump takes about 5 minutes, so about 20 a month; each PR Renovate opens
-adds about 4 minutes for `agent:sync --refresh`. A run without the secret is well under a
-minute. A repo near its minutes cap can lower the cost by removing the schedule and running
-the workflow by hand.
+a run with nothing to bump takes about 5 minutes, and each PR Renovate opens adds about 4 minutes
+for `agent:sync --refresh`. A run without the secret is well under a minute.
 
 ## Set each job's time limit (after `copier update`)
 

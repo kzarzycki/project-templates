@@ -195,6 +195,13 @@ class CopierUpdateWorkflowTest(unittest.TestCase):
                 self.assertNotIn("copier", config)  # no manager-level override, so Renovate's default (on) applies
                 self.assertIn("copier", [m for r in config["packageRules"] for m in r.get("matchManagers", [])])
 
+    def test_neither_update_workflow_has_a_schedule(self) -> None:
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type):
+                project = render(project_type, loop=True, include_agent_layer=True, **answers)
+                for name in ("copier-update.yml", "renovate.yml"):
+                    self.assertEqual(["workflow_dispatch"], list(load(project / ".github/workflows" / name)["on"]), name)
+
     def test_readme_documents_setup_and_workflow_permission(self) -> None:
         readme = (ROOT / "README.md").read_text()
         self.assertIn("## Manual Copier update workflow", readme)

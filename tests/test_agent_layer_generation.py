@@ -2821,13 +2821,12 @@ class RenovateGenerationTest(unittest.TestCase):
             expected_automerge = sorted([*NON_MAJOR_GROUPS, "agent packages"]) if agent_layer else []
             self.assertEqual(expected_automerge, sorted(r["groupName"] for r in rules if r.get("automerge") is True))
 
-    def test_the_weekly_renovate_workflow_exists_only_with_the_agent_layer(self) -> None:
+    def test_the_renovate_workflow_is_manual_and_exists_only_with_the_agent_layer(self) -> None:
         workflow = ".github/workflows/renovate.yml"
         project = render(include_mise=True, include_agent_layer=True)
         text = (project / workflow).read_text()
         data = yaml.safe_load(text)
-        self.assertEqual(["23 4 * * 1"], [s["cron"] for s in data[True]["schedule"]])
-        self.assertIn("workflow_dispatch", data[True])
+        self.assertEqual(["workflow_dispatch"], list(data[True]))
         self.assertIn("secrets.RENOVATE_TOKEN", text)
         self.assertNotRegex(text, r"\$\{\{[^}]*(github\.token|GITHUB_TOKEN)")
         self.assertIn("run: mise run deps:renovate-weekly", text)
@@ -2844,7 +2843,7 @@ class RenovateGenerationTest(unittest.TestCase):
         self.assertEqual("${{ github.repository == 'o/r' && vars.RENOVATE_WORKFLOW != 'off' }}", guarded["jobs"]["renovate"]["if"])
         self.assertIn("mise run deps:renovate\n", task)
         # #187: the setup steps live in the template's README, which a generated or adopted repo does not have.
-        url = "https://github.com/kzarzycki/project-templates#weekly-run-in-github-actions-agent-layer"
+        url = "https://github.com/kzarzycki/project-templates#manual-run-in-github-actions-agent-layer"
         self.assertIn(url, text)
         self.assertIn(url, task)
         self.assertNotIn("Dependency updates: Renovate", text + task)
