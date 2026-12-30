@@ -433,7 +433,8 @@ step leaves on GitHub, with the pack's `approvals.py`. The gates are the merge
 approval: the verifier's verdict is a review on the PR, and a PR whose proofs
 hold needs no person's label. Only people approve: `.gatekeeper.yml` is the
 owner's standing policy (`spec.auto: true` approves every
-spec but one a `risk` level holds or one from an account without write access;
+spec but one a `spec: approval` level's `when` rule holds or one from an account
+without write access, while a risk label holds the merge instead;
 `copier update` keeps an existing `.gatekeeper.yml`, so set it there by hand),
 and a high-risk PR, one with `risk:high` or matching the `risk` rule, waits for the
 owner's `approved:merge` label; a push removes it. The seed's rule is

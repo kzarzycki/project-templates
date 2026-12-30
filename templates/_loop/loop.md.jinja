@@ -24,8 +24,10 @@ recomputation or an invariant.
 
 Only people approve; the rest is the standing policy in `.gatekeeper.yml`, which
 `mise run loop:approvals` evaluates. `spec.auto: true` approves every spec by
-policy, epics included, except one a `risk` level holds (`spec: approval`) or one
-opened by an account without write access, which waits for the owner. A PR lands on its gates
+policy, epics included, except one the `when` rule of a `spec: approval` level
+holds, or one opened by an account without write access, which waits for the
+owner. A risk label or a `critical` path doesn't hold the spec: the owner holds
+its merge instead. A PR lands on its gates
 unless it is high risk: `risk:high` on the PR or its issue, the `risk` rule
 matches, or the verifier's cap was reached with a blocker or major open. A
 high-risk merge waits for the owner's `approved:merge` label, added after the

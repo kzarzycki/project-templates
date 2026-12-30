@@ -14,9 +14,10 @@
 # reads as another type (`no`, `on`, `1.10`).
 
 spec:
-  # every spec is approved by policy, with no owner record, except one a `risk` level below holds (`spec: approval`) or
-  # one opened by an account without write access. To narrow it, list what passes in place of `true`: `bug`,
-  # `follow-up`, `sub-issue` and `paths` globs.
+  # every spec is approved by policy, with no owner record, except one the `when` rule of a `spec: approval` level below
+  # holds, or one opened by an account without write access. A risk label or a `critical` path doesn't hold the spec:
+  # the owner holds its merge instead. To narrow it, list what passes in place of `true`: `bug`, `follow-up`,
+  # `sub-issue` and `paths` globs.
   auto: true
 
 branches:
