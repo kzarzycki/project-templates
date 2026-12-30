@@ -1085,9 +1085,7 @@ user token opens starts CI. With the agent layer, the project also gets
 `.github/workflows/renovate.yml`, which runs the same task weekly in the repo's own Actions
 (below). Updates fall in two classes:
 
-- **verify** (label `verify`, draft, no automerge): the template (Renovate's `copier`
-  manager, which trusts the template's tasks, one PR a night since copier refuses a tree
-  another manager already changed), `mise.toml` tool updates (including the `github:microsoft/apm`
+- **verify** (label `verify`, draft, no automerge): `mise.toml` tool updates (including the `github:microsoft/apm`
   tool pin in its own `apm tool` group, which runs `agent:sync --refresh` and keeps tool review
   separate from pack pins), core runtime and security-sensitive packages, 0.x minors, and
   every non-pack major update. An agent reviews each before `loop:land`.
@@ -1100,8 +1098,12 @@ user token opens starts CI. With the agent layer, the project also gets
   after 3 days, with auto-merge on when the loop gate is on; `.gatekeeper.yml`'s `renovate`
   lane keeps `verifier: required` so a cross-family verifier reviews each PR before landing.
 
+Template updates are not Renovate's: `renovate.json` turns its `copier` manager off, and
+`.github/workflows/copier-update.yml` ([below](#automated-weekly-copier-updates)) is the one
+source of them.
+
 Mend's hosted Renovate does not fit: its free tier runs no scripts and no
-`postUpgradeTasks`, so template and pack updates would fail or leave the lock stale.
+`postUpgradeTasks`, so pack updates would fail or leave the lock stale.
 
 ### The pack's version and release line (agent layer)
 
@@ -1146,7 +1148,7 @@ A project with the agent layer gets `.github/workflows/renovate.yml`: every Mond
 (and on demand from the Actions tab) it runs `mise run deps:renovate` from the repo's own
 `renovate.json`, so a new pack tag in `apm.yml` opens a ready automerging PR on
 `renovate/agent-packages` (carrying the lock and agent files that `agent:sync --refresh` writes)
-for the `tag-pin` lane within a week, while `copier` template updates and `mise.toml` tool updates
+for the `tag-pin` lane within a week, while `mise.toml` tool updates
 (including `github:microsoft/apm`) stay `verify`-labeled draft PRs for agent review. A project without the agent layer gets
 no workflow. `copier update` brings it to existing projects. It uses only the Renovate CLI and
 mise on GitHub's runner, with no third-party GitHub App, and its actions are pinned by commit SHA.
@@ -1167,13 +1169,14 @@ mise on GitHub's runner, with no third-party GitHub App, and its actions are pin
    secret). Nobody pastes it anywhere else.
 3. Run the workflow once from the Actions tab (Run workflow) to check it.
 
-**Without the secret** the task prints a notice that `RENOVATE_TOKEN` is
-not set and points here, does nothing else and ends green: no failure mail, no failed
-check. Set the secret and the next Monday run (or a manual run) opens the PRs.
+**Without the secret** the run fails with an error that names `RENOVATE_TOKEN` and points here,
+so a broken setup never looks green. In a repo where another Renovate (such as the hosted App)
+opens the PRs, set the Actions variable **`RENOVATE_WORKFLOW`** to `off` (repo or org Settings,
+Secrets and variables, Actions, Variables): the job then shows as skipped.
 
 **Actions minutes** (estimates for a Linux runner, not measured; measure on one repo first):
 a week with nothing to bump takes about 5 minutes, so about 20 a month; each PR Renovate opens
-adds about 4 minutes for `agent:sync --refresh`. Without the secret a run is well under a
+adds about 4 minutes for `agent:sync --refresh`. A run without the secret is well under a
 minute. A repo near its minutes cap can lower the cost by removing the schedule and running
 the workflow by hand.
 
@@ -1388,6 +1391,10 @@ weekly (Monday morning UTC) and on `workflow_dispatch`:
      — required because template releases frequently update files under `.github/workflows/`.
    Using a PAT or GitHub App token also ensures PRs opened by the workflow trigger CI checks (`github.token` cannot push
    workflow file changes and suppresses CI triggers on PRs it opens).
+
+Without either secret the workflow uses `github.token`, which opens a PR only where the repository setting
+**Allow GitHub Actions to create and approve pull requests** is on (Settings, Actions, General). A refused push or
+`gh pr create` fails the run with an error naming that setting or `COPIER_UPDATE_TOKEN`.
 
 ## How the template is organized
 

@@ -47,7 +47,7 @@ def _parse_github_output(path: Path) -> dict[str, str]:
     return outputs
 
 
-def _make_gh_stub(bin_dir: Path, log_path: Path, open_pr_number: str = "") -> None:
+def _make_gh_stub(bin_dir: Path, log_path: Path, open_pr_number: str = "", create_error: str = "") -> None:
     stub = bin_dir / "gh"
     stub.write_text(
         f"""#!/usr/bin/env python3
@@ -59,6 +59,8 @@ with log.open("a") as f:
     f.write(json.dumps(args) + "\\n")
 if args[:2] == ["pr", "list"]:
     print({open_pr_number!r})
+if args[:2] == ["pr", "create"] and {create_error!r}:
+    sys.exit({create_error!r})
 """
     )
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
@@ -72,6 +74,7 @@ def _run_workflow_steps(
     tmp: Path,
     *,
     open_pr_number: str = "",
+    create_error: str = "",
 ) -> tuple[dict[str, str], list[list[str]]]:
     data = load(workflow_path)
     steps = {s["name"]: s for s in data["jobs"]["update"]["steps"]}
@@ -80,7 +83,7 @@ def _run_workflow_steps(
 
     gh_bin = tmp / "gh-bin"
     gh_bin.mkdir(parents=True, exist_ok=True)
-    _make_gh_stub(gh_bin, gh_log, open_pr_number=open_pr_number)
+    _make_gh_stub(gh_bin, gh_log, open_pr_number=open_pr_number, create_error=create_error)
     gh_out = tmp / "github_output.txt"
     gh_out.write_text("")
 
@@ -225,6 +228,51 @@ class CopierUpdateWorkflowTest(unittest.TestCase):
             self.assertIn("--draft", create_calls[0])
             self.assertIn("--label", create_calls[0])
             self.assertIn("template-sync", create_calls[0])
+
+    def test_workflow_hooks_cannot_block_the_draft_conflict_pr(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            tpl, origin, dest = _setup_template_and_consumer(tmp, consumer_edit="line1: demo\nline2: consumer-custom\n")
+            for name in ("pre-commit", "commit-msg", "pre-push"):
+                hook = dest / ".git/hooks" / name
+                hook.write_text("#!/bin/sh\necho 'InvalidConfigError' >&2\nexit 1\n")
+                hook.chmod(0o755)
+            outputs, calls = _run_workflow_steps(self.workflow, dest, str(tpl), tmp / "gh.log", tmp)
+            self.assertEqual("true", outputs["has_conflicts"])
+            self.assertIn("--draft", next(c for c in calls if c[:2] == ["pr", "create"]))
+            _git(origin, "rev-parse", "refs/heads/chore/copier-update")
+
+    def test_workflow_names_the_setting_and_secret_when_pr_creation_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            tpl, _origin, dest = _setup_template_and_consumer(tmp)
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                _run_workflow_steps(
+                    self.workflow, dest, str(tpl), tmp / "gh.log", tmp,
+                    create_error="GraphQL: GitHub Actions is not permitted to create or approve pull requests (createPullRequest)",
+                )
+            self.assertIn("::error", raised.exception.stdout)
+            self.assertIn("Allow GitHub Actions to create and approve pull requests", raised.exception.stdout)
+            self.assertIn("COPIER_UPDATE_TOKEN", raised.exception.stdout)
+
+    def test_workflow_names_the_secret_when_the_push_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            tpl, origin, dest = _setup_template_and_consumer(tmp)
+            hook = origin / "hooks/pre-receive"
+            hook.write_text("#!/bin/sh\necho 'refusing to allow a GitHub App to create or update workflow without `workflows` permission' >&2\nexit 1\n")
+            hook.chmod(0o755)
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                _run_workflow_steps(self.workflow, dest, str(tpl), tmp / "gh.log", tmp)
+            self.assertIn("::error", raised.exception.stdout)
+            self.assertIn("COPIER_UPDATE_TOKEN", raised.exception.stdout)
+            self.assertFalse((tmp / "gh.log").is_file())
+
+    def test_workflow_uses_the_update_token_for_checkout_push_and_pr(self) -> None:
+        steps = load(self.workflow)["jobs"]["update"]["steps"]
+        tokens = [s["with"]["token"] for s in steps if "token" in s.get("with", {})]
+        tokens += [s["env"]["GH_TOKEN"] for s in steps if "GH_TOKEN" in s.get("env", {})]
+        self.assertEqual(["${{ secrets.COPIER_UPDATE_TOKEN || secrets.RENOVATE_TOKEN || github.token }}"] * 3, tokens)
 
     def test_workflow_normalizes_local_src_path_before_updating(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:

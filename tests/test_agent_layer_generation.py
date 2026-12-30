@@ -2690,13 +2690,7 @@ class RenovateGenerationTest(unittest.TestCase):
         self.assertFalse((project / ".github/dependabot.yml").exists())
         self.assertNotIn("customManagers", config)  # the pack's preset carries the manager
         rules = {rule.get("groupName"): rule for rule in reversed(config["packageRules"])}  # the first rule of a group
-        # Copier refuses a tree another manager changed, so the template and the agent packages update apart (#88).
-        # Copier-template updates stay agent-handled drafts with `verify`; agent-pack updates drop `verify`,
-        # un-draft, and automerge once CI and the tag-pin lane pass (#432).
-        template_rule = rules["template"]
-        self.assertEqual((["copier"], ["verify"], True, False),
-                         (template_rule["matchManagers"], template_rule["addLabels"], template_rule["draftPR"], template_rule["automerge"]))
-        self.assertEqual("mise run agent:sync -- --refresh", template_rule["postUpgradeTasks"]["commands"][-1])
+        # Agent-pack updates carry no `verify`, open ready, and automerge once CI and the tag-pin lane pass (#432).
         pack_rule = rules["agent packages"]
         self.assertEqual((["custom.regex"], False, False, True),
                          (pack_rule["matchManagers"], pack_rule["separateMajorMinor"], pack_rule["draftPR"], pack_rule["automerge"]))
@@ -2712,14 +2706,13 @@ class RenovateGenerationTest(unittest.TestCase):
         self.assertIn("deps:renovate", tasks)
         self.assertIn("^mise run agent:sync -- --refresh$", tasks["deps:renovate"]["run"])
 
-    def test_template_group_checks_for_conflict_markers_before_agent_sync(self) -> None:
-        config = json.loads((render(include_mise=True, include_agent_layer=True) / "renovate.json").read_text())
-        rules = {rule.get("groupName"): rule for rule in reversed(config["packageRules"])}
-        commands = rules["template"]["postUpgradeTasks"]["commands"]
-        self.assertEqual(2, len(commands))
-        self.assertIn("<<<<<<< ", commands[0])
-        self.assertEqual("mise run agent:sync -- --refresh", commands[1])
-        self.assertEqual(["mise run agent:sync -- --refresh"], rules["agent packages"]["postUpgradeTasks"]["commands"])
+    def test_renovate_leaves_template_updates_to_the_copier_workflow(self) -> None:
+        for agent_layer in (True, False):
+            project = render(include_mise=True, include_agent_layer=agent_layer)
+            config = json.loads((project / "renovate.json").read_text())
+            self.assertEqual({"enabled": False}, config["copier"])
+            self.assertNotIn("copier", [m for r in config["packageRules"] for m in r.get("matchManagers", [])])
+            self.assertTrue((project / ".github/workflows/copier-update.yml").is_file())
 
     def test_every_post_upgrade_command_is_allowed_by_the_renovate_runner(self) -> None:
         project = render(include_mise=True, include_agent_layer=True)
@@ -2727,29 +2720,9 @@ class RenovateGenerationTest(unittest.TestCase):
         run = mise_config(project)["tasks"]["deps:renovate"]["run"]
         allowed = json.loads(re.search(r"RENOVATE_ALLOWED_COMMANDS='(\[.*?\])'", run).group(1))
         commands = [c for r in config["packageRules"] for c in r.get("postUpgradeTasks", {}).get("commands", [])]
-        self.assertEqual(4, len(commands))
+        self.assertEqual(2, len(commands))
         for command in commands:
             self.assertTrue(any(re.search(pattern, command) for pattern in allowed), command)
-
-    def test_conflict_marker_check_names_conflicted_files_and_passes_a_clean_tree(self) -> None:
-        config = json.loads((render(include_mise=True, include_agent_layer=True) / "renovate.json").read_text())
-        rules = {rule.get("groupName"): rule for rule in reversed(config["packageRules"])}
-        check = rules["template"]["postUpgradeTasks"]["commands"][0]
-        with tempfile.TemporaryDirectory() as tmp:
-            tree = Path(tmp)
-            (tree / "sub").mkdir()
-            (tree / "mise.toml").write_text("[tools]\n")
-
-            def run() -> subprocess.CompletedProcess:
-                return subprocess.run(check, shell=True, cwd=tree, capture_output=True, text=True, check=False)
-
-            self.assertEqual(0, run().returncode)
-            (tree / "mise.toml").write_text("<<<<<<< before updating\n[tools]\n=======\n[tasks]\n>>>>>>> after updating\n")
-            (tree / "sub" / "a.yml").write_text("x: 1\n<<<<<<< before updating\n")
-            result = run()
-            self.assertNotEqual(0, result.returncode)
-            self.assertIn("./mise.toml", result.stderr)
-            self.assertIn("./sub/a.yml", result.stderr)
 
     def test_conda_tools_are_looked_up_in_conda_forge(self) -> None:
         config = json.loads((render(include_mise=True) / "renovate.json").read_text())
@@ -2814,12 +2787,12 @@ class RenovateGenerationTest(unittest.TestCase):
             self.assertNotIn("groupName", major)
             self.assertEqual((["verify", "risk:critical"], True, False), (major["addLabels"], major["draftPR"], major["automerge"]))
             self.assertIs(False, config["lockFileMaintenance"]["automerge"])
-            # The template and conda/copier overrides keep precedence over the non-major rules.
+            # The conda override keeps precedence over the non-major rules.
             last_group = max(rules.index(r) for r in by_name.values())
             for rule in rules:
-                if rule.get("groupName") == "template" or "overridePackageName" in rule:
+                if "overridePackageName" in rule:
                     self.assertGreater(rules.index(rule), last_group)
-            # only the routine non-major groups and agent-pack rule automerge: template, apm tool, and critical rules stay manual
+            # only the routine non-major groups and agent-pack rule automerge: apm tool and critical rules stay manual
             expected_automerge = sorted([*NON_MAJOR_GROUPS, "agent packages"]) if agent_layer else []
             self.assertEqual(expected_automerge, sorted(r["groupName"] for r in rules if r.get("automerge") is True))
 
@@ -2833,10 +2806,17 @@ class RenovateGenerationTest(unittest.TestCase):
         self.assertIn("secrets.RENOVATE_TOKEN", text)
         self.assertNotRegex(text, r"\$\{\{[^}]*(github\.token|GITHUB_TOKEN)")
         self.assertIn("run: mise run deps:renovate-weekly", text)
-        # The missing secret is a notice, never a failure.
+        # #440: a missing secret fails the run, naming it; only the explicit variable skips the job.
         task = mise_config(project)["tasks"]["deps:renovate-weekly"]["run"]
-        self.assertIn("::notice", task)
-        self.assertNotIn("exit 1", task)
+        env = {k: v for k, v in os.environ.items() if k != "RENOVATE_TOKEN"}
+        unset = subprocess.run(["sh", "-c", task], cwd=project, env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(1, unset.returncode, unset.stdout + unset.stderr)
+        self.assertIn("::error", unset.stdout)
+        self.assertIn("RENOVATE_TOKEN", unset.stdout)
+        self.assertIn("RENOVATE_WORKFLOW", unset.stdout)
+        self.assertEqual("${{ vars.RENOVATE_WORKFLOW != 'off' }}", data["jobs"]["renovate"]["if"])
+        guarded = yaml.safe_load((render(include_mise=True, include_agent_layer=True, github_repository="o/r") / workflow).read_text())
+        self.assertEqual("${{ github.repository == 'o/r' && vars.RENOVATE_WORKFLOW != 'off' }}", guarded["jobs"]["renovate"]["if"])
         self.assertIn("mise run deps:renovate\n", task)
         # #187: the setup steps live in the template's README, which a generated or adopted repo does not have.
         url = "https://github.com/kzarzycki/project-templates#weekly-run-in-github-actions-agent-layer"
