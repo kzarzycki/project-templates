@@ -432,14 +432,16 @@ doesn't know. In a repo with `.gatekeeper.yml`, the push guards (`push_merge_gua
 step leaves on GitHub, with the pack's `approvals.py`. The gates are the merge
 approval: the verifier's verdict is a review on the PR, and a PR whose proofs
 hold needs no person's label. Only people approve: `.gatekeeper.yml` is the
-owner's standing policy (`spec.auto`: `bug`, `follow-up`,
-`sub-issue`), and a high-risk PR, one with `risk:high` or matching the `risk` rule, waits for the
+owner's standing policy (`spec.auto: true` approves every
+spec but one a `risk` level holds or one from an account without write access;
+`copier update` keeps an existing `.gatekeeper.yml`, so set it there by hand),
+and a high-risk PR, one with `risk:high` or matching the `risk` rule, waits for the
 owner's `approved:merge` label; a push removes it. The seed's rule is
 `verifier: true`, which holds when the verifier's pass on the head says
 anything but `Risk: low`, plus the paths no check can settle: `.github/**`,
 `CODEOWNERS`, `.gatekeeper.yml`, `.agents/loop.yml` and `.agents/loop.md`. `always: true` asks for the label on
-every merge. `.agents/loop.md` § Approvals explains three settings the seed leaves off:
-`spec.auto: true`, a `signoff` section and `require_trail: false` under `land`. The
+every merge. `.agents/loop.md` § Approvals explains three settings that change this:
+a narrower `spec.auto` list, a `signoff` section and `require_trail: false` under `land`. The
 `.github/workflows/approvals.yml` workflow posts the merge result as the
 `loop:approvals` commit status on the PR head: pending while it waits for CI's
 `loop / check` or a label a rule asks for, failure when a proof is missing, success once every proof

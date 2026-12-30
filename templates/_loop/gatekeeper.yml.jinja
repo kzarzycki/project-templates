@@ -14,25 +14,10 @@
 # reads as another type (`no`, `on`, `1.10`).
 
 spec:
-  # specs approved by policy, with no owner record; any other waits for the owner
-  auto:
-    - bug
-    - follow-up
-    - sub-issue
-    # a spec labelled spec:paths whose PR stays inside these globs: docs and tests only. The matcher's `*` also crosses
-    # `/`, so a file-name glob such as `test_*.py` would approve production code under `test_service/`: tests are
-    # named by directory.
-    - paths:
-        - docs/**
-        - "*.md"
-        - tests/**
-        - test/**
-        - "*/tests/**"
-        - "*/test/**"
-        - "*.test.[jt]s"
-        - "*.test.[jt]sx"
-        - "*.spec.[jt]s"
-        - "*.spec.[jt]sx"
+  # every spec is approved by policy, with no owner record, except one a `risk` level below holds (`spec: approval`) or
+  # one opened by an account without write access. To narrow it, list what passes in place of `true`: `bug`,
+  # `follow-up`, `sub-issue` and `paths` globs.
+  auto: true
 
 branches:
   # a team's long-lived project branch: people merge their own PRs, and the loop does not hold them

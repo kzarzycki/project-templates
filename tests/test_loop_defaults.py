@@ -58,11 +58,7 @@ class LoopDefaultsTest(unittest.TestCase):
     def test_loop_defaults_branches(self) -> None:
         project = rendered()
         rules = policy(project)
-        auto = rules["spec"]["auto"]
-        self.assertEqual(["bug", "follow-up", "sub-issue"], auto[:3])
-        paths = [item["paths"] for item in auto if isinstance(item, dict)][0]
-        self.assertIn("docs/**", paths)
-        self.assertIn("tests/**", paths)
+        self.assertEqual({"auto": True}, rules["spec"])
         self.assertNotIn("loop", rules)  # the pass budget moved to .agents/loop.yml (#4832)
         self.assertEqual(
             {"project/*": {"land": {"require_trail": False}, "spec": {"required": False}}},
