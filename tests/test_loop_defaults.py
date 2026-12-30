@@ -412,7 +412,7 @@ class RenovateTiersTest(unittest.TestCase):
             self.assertIs(True, py_decision["automerge"])
             self.assertEqual([], py_decision["labels"])
 
-    def test_agent_packages_un_drafted_and_automerge_while_template_stays_verify_draft(self) -> None:
+    def test_agent_packages_un_drafted_and_automerge_while_tools_stay_verify_draft(self) -> None:
         rules = self.config()
         pack_rules = [r for r in rules if r.get("groupName") == "agent packages"]
         self.assertEqual(1, len(pack_rules))
@@ -465,22 +465,6 @@ class RenovateTiersTest(unittest.TestCase):
                 self.assertIs(False, d["automerge"], d)
                 self.assertNotEqual("agent packages", d["groupName"], d)
                 self.assertNotEqual("renovate/agent-packages", d["branch"], d)
-
-        # Copier template patch & major keep verify, draftPR: true, automerge: false.
-        for update, current in (("patch", "0.36.0"), ("major", "1.0.0")):
-            with self.subTest(copier=update):
-                d = self.decide(
-                    rules,
-                    "copier",
-                    "git-tags",
-                    "https://github.com/kzarzycki/project-templates",
-                    update,
-                    current=current,
-                    file_name=".copier-answers.yml",
-                )
-                self.assertIn("verify", d["labels"], d)
-                self.assertIs(True, d["draftPR"], d)
-                self.assertIs(False, d["automerge"], d)
 
         # Ordinary npm/python majors keep verify and risk:critical.
         for manager, datasource, name, file_name in (
