@@ -1,4 +1,4 @@
-"""Tests for the automated weekly Copier update workflow (#228).
+"""Tests for the manual Copier update workflow (#228) and Renovate as the scheduled updater (#443).
 
 Executes the rendered `.github/workflows/copier-update.yml` step scripts directly against local git
 repos and a stubbed `gh` CLI so mutations to the workflow logic are caught directly.
@@ -180,17 +180,24 @@ class CopierUpdateWorkflowTest(unittest.TestCase):
                 wf = project / ".github/workflows/copier-update.yml"
                 self.assertTrue(wf.is_file(), f"missing workflow in {project_type}")
                 data = load(wf)
-                self.assertIn("schedule", data["on"])
-                self.assertIn("workflow_dispatch", data["on"])
+                self.assertEqual(["workflow_dispatch"], list(data["on"]))
                 job = data["jobs"]["update"]
                 self.assertIsInstance(job.get("timeout-minutes"), int)
                 self.assertEqual({"contents": "write", "pull-requests": "write"}, job["permissions"])
                 result = ghalint(project)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_every_leaf_leaves_renovate_copier_manager_enabled(self) -> None:
+        for project_type, answers in LEAVES:
+            with self.subTest(project_type=project_type):
+                project = render(project_type, loop=True, **answers)
+                config = json.loads((project / "renovate.json").read_text())
+                self.assertNotIn("copier", config)  # no manager-level override, so Renovate's default (on) applies
+                self.assertIn("copier", [m for r in config["packageRules"] for m in r.get("matchManagers", [])])
+
     def test_readme_documents_setup_and_workflow_permission(self) -> None:
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("## Automated weekly Copier updates", readme)
+        self.assertIn("## Manual Copier update workflow", readme)
         self.assertIn("copier update --defaults --trust --conflict inline", readme)
         self.assertIn("template-sync", readme)
         self.assertIn("COPIER_UPDATE_TOKEN", readme)
@@ -308,7 +315,7 @@ class CopierUpdateWorkflowTest(unittest.TestCase):
             _git(dest, "push", "-q", "origin", "chore/copier-update")
             human_sha = _git(dest, "rev-parse", "HEAD").stdout.strip()
 
-            # Run 2 (next Monday cron while PR #42 is still open) — must NOT overwrite human_sha
+            # Run 2 (a later manual run while PR #42 is still open) — must NOT overwrite human_sha
             _git(dest, "checkout", "-q", "main")
             _git(dest, "fetch", "-q", "origin")
             outputs2, calls2 = _run_workflow_steps(
