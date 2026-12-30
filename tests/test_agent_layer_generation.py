@@ -1636,9 +1636,7 @@ class AgentLayerGenerationTest(unittest.TestCase):
         bot = policy.pop("bot_lanes")
         self.assertEqual(
             {
-                "spec": {"auto": ["bug", "follow-up", "sub-issue", {"paths": [
-                    "docs/**", "*.md", "tests/**", "test/**", "*/tests/**", "*/test/**",
-                    "*.test.[jt]s", "*.test.[jt]sx", "*.spec.[jt]s", "*.spec.[jt]sx"]}]},
+                "spec": {"auto": True},
                 "branches": {"project/*": {"land": {"require_trail": False}, "spec": {"required": False}}},
                 "checks": {"full": "mise run check:all", "changed": "mise run test:affected"},
                 "issue_lint": {"mode": "enforce"},  # #280: new projects enforce the Issue & Spec Standard by default

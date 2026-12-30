@@ -13,26 +13,25 @@
 # these settings do, and .agents/loop.yml holds the loop's operational config. Quote a value that starts with `*` or
 # reads as another type (`no`, `on`, `1.10`).
 
+{% if approval_friction == 'low' -%}
 spec:
-  # specs approved by policy, with no owner record; any other waits for the owner
+  # every spec is approved by policy, with no owner record, except one the `when` rule of a `spec: approval` level below
+  # holds, or one opened by an account without write access. A risk label or a `critical` path doesn't hold the spec:
+  # the owner holds its merge instead. To narrow it, list what passes in place of `true`: `bug`, `follow-up`,
+  # `sub-issue` and `paths` globs; with no `spec.auto` every spec waits for the owner.
+  auto: true
+{%- elif approval_friction == 'routine' -%}
+spec:
+  # specs approved by policy, with no owner record; any other waits for the owner. `auto: true` approves every spec
+  # but a held one; a `paths` term adds a spec labelled spec:paths whose PR stays inside its globs.
   auto:
     - bug
     - follow-up
     - sub-issue
-    # a spec labelled spec:paths whose PR stays inside these globs: docs and tests only. The matcher's `*` also crosses
-    # `/`, so a file-name glob such as `test_*.py` would approve production code under `test_service/`: tests are
-    # named by directory.
-    - paths:
-        - docs/**
-        - "*.md"
-        - tests/**
-        - test/**
-        - "*/tests/**"
-        - "*/test/**"
-        - "*.test.[jt]s"
-        - "*.test.[jt]sx"
-        - "*.spec.[jt]s"
-        - "*.spec.[jt]sx"
+{%- else -%}
+# No `spec.auto`: every spec waits for the owner's approval. To let the policy approve some, add `spec:` with `auto:`
+# set to `true`, or to a list of `bug`, `follow-up`, `sub-issue` and `paths` globs.
+{%- endif %}
 
 branches:
   # a team's long-lived project branch: people merge their own PRs, and the loop does not hold them

@@ -58,11 +58,7 @@ class LoopDefaultsTest(unittest.TestCase):
     def test_loop_defaults_branches(self) -> None:
         project = rendered()
         rules = policy(project)
-        auto = rules["spec"]["auto"]
-        self.assertEqual(["bug", "follow-up", "sub-issue"], auto[:3])
-        paths = [item["paths"] for item in auto if isinstance(item, dict)][0]
-        self.assertIn("docs/**", paths)
-        self.assertIn("tests/**", paths)
+        self.assertEqual({"auto": True}, rules["spec"])
         self.assertNotIn("loop", rules)  # the pass budget moved to .agents/loop.yml (#4832)
         self.assertEqual(
             {"project/*": {"land": {"require_trail": False}, "spec": {"required": False}}},
@@ -133,49 +129,74 @@ class LoopDefaultsTest(unittest.TestCase):
         (harness.pack / "gitignore.lines").unlink()
         return harness
 
-    def test_spec_paths_approve_tests_and_docs_only(self) -> None:
+    def test_policy_approves_every_spec_but_a_held_one(self) -> None:
         sys.path.insert(0, str(gatekeeper_scripts()))
         import gatekeeper as g
 
         rules = g.Policy((rendered() / ".gatekeeper.yml").read_text())
-        issue = {
-            "number": 1,
-            "author": {"login": "writer"},
-            "labels": {"nodes": [{"name": "spec:paths"}]},
-        }
 
-        def verdict(path: str) -> object:
+        def covered(path: str, labels: tuple[str, ...] = (), writer: bool = True) -> bool:
+            issue = {"number": 1, "author": {"login": "someone"}, "labels": {"nodes": [{"name": name} for name in labels]}}
             with (
-                patch.object(g, "writer", return_value=True),
+                patch.object(g, "writer", return_value=writer),
+                patch.object(g, "throttle", return_value=None),
                 patch.object(g, "touched", return_value=[path]),
             ):
-                return g.scoped({"labels": {"nodes": []}}, issue, rules)
+                return g.policy_covers({"labels": {"nodes": []}}, issue, rules)
 
-        # one path per glob that no other glob matches, so removing any single glob fails here
-        for path in (
-            "docs/a.txt",
-            "src/notes.md",
-            "tests/a.py",
-            "test/a.py",
-            "pkg/tests/a.py",
-            "pkg/test/a.py",
-            "src/a.test.js",
-            "src/a.test.tsx",
-            "src/a.spec.ts",
-            "src/a.spec.jsx",
-        ):
-            with self.subTest(path):
-                self.assertFalse(verdict(path), path)
-        # `*` crosses `/` in the matcher: a directory or file name that merely starts with test_ is production code
-        for path in (
-            "test_service/production.py",
-            "src/test_files/production.py",
-            "src/app.py",
-            "src/openapi.spec.yaml",
-            "src/contest/app.py",
-        ):
-            with self.subTest(path):
-                self.assertTrue(verdict(path), path)
+        self.assertTrue(covered("src/app.py"))
+        self.assertTrue(covered("src/app.py", ("kind:enhancement",)))
+        # the spec is held for an author without write access, and for a path a `spec: approval` level names
+        self.assertFalse(covered("src/app.py", writer=False))
+        self.assertFalse(covered("CODEOWNERS"))
+        # a risk label, or `critical`'s paths, lets the spec pass: the owner holds the merge instead
+        self.assertTrue(covered("src/app.py", ("risk:high",)))
+        self.assertTrue(covered("src/app.py", ("risk:critical",)))
+        self.assertTrue(covered(".github/workflows/ci.yml"))
+        table = g.levels(rules)
+        self.assertEqual("go", g.merge_for("high", True, table))
+        self.assertEqual("approval", g.merge_for("critical", True, table))
+
+    def test_approval_friction_choices(self) -> None:
+        sys.path.insert(0, str(gatekeeper_scripts()))
+        import gatekeeper as g
+
+        def issue(labels: tuple[str, ...] = (), body: str = "") -> dict:
+            return {
+                "number": 2, "author": {"login": "writer"}, "body": body,
+                "labels": {"nodes": [{"name": name} for name in labels]},
+            }
+
+        kinds = {
+            "enhancement": issue(("kind:enhancement",)),
+            "bug": issue((g.BUG,)),
+            "follow-up": issue(body="Found while #1"),
+        }
+        expected = {
+            "low": ({"auto": True}, {"enhancement", "bug", "follow-up"}, "`spec.auto: true` approves every spec"),
+            "routine": ({"auto": ["bug", "follow-up", "sub-issue"]}, {"bug", "follow-up"}, "any other spec waits"),
+            "manual": (None, set(), "With no `spec.auto`, every spec\nwaits for the owner."),
+        }
+        levels = []
+        for choice, (spec, approved, sentence) in expected.items():
+            with self.subTest(choice):
+                project = rendered(approval_friction=choice)
+                text = (project / ".gatekeeper.yml").read_text()
+                self.assertEqual(spec, yaml.safe_load(text).get("spec"))
+                self.assertIn(sentence, (project / ".agents/loop.md").read_text())
+                rules = g.Policy(text)
+                levels.append(g.levels(rules))
+                with patch.object(g, "writer", return_value=True), patch.object(g, "touched", return_value=["src/a.py"]):
+                    covered = {
+                        kind for kind, found in kinds.items()
+                        if g.policy_covers({"labels": {"nodes": []}}, found, rules)
+                    }
+                self.assertEqual(approved, covered)
+        # the choice sets only which specs the policy approves, never what a risk level asks
+        self.assertEqual([levels[0]] * 3, levels)
+        self.assertEqual(("policy", "gates"), (levels[0]["low"]["spec"], levels[0]["low"]["merge"]))
+        self.assertEqual(("approval", "gates"), (levels[0]["high"]["spec"], levels[0]["high"]["merge"]))
+        self.assertEqual("approval", levels[0]["critical"]["merge"])
 
     def test_own_skills_survive_agent_sync_through_the_markers(self) -> None:
         harness = self.synced()

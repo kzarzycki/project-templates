@@ -84,6 +84,17 @@ loop:
   when: "{{ include_mise and include_agent_layer and include_engineering_workflow }}"
   help: Turn the engineering loop on (the .gatekeeper.yml and .agents/ files it reads, its CI check and its mise tasks)?
 
+# Read only when .gatekeeper.yml is first written: the file is the project's own from then on (_skip_if_exists).
+approval_friction:
+  type: str
+  default: low
+  choices:
+    "Low friction: the policy approves every spec but a held one": low
+    "Routine only: the policy approves bugs, follow-ups and sub-issues of an approved epic": routine
+    "Manual: every spec waits for the owner": manual
+  when: "{{ include_mise and include_agent_layer and include_engineering_workflow and loop }}"
+  help: Which specs may the engineering loop build without the owner's approval?
+
 merge_queue:
   type: bool
   default: false
