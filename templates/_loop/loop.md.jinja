@@ -23,11 +23,19 @@ recomputation or an invariant.
 ## Approvals
 
 Only people approve; the rest is the standing policy in `.gatekeeper.yml`, which
-`mise run loop:approvals` evaluates. `spec.auto: true` approves every spec by
+`mise run loop:approvals` evaluates.
+{%- if approval_friction == 'low' %} `spec.auto: true` approves every spec by
 policy, epics included, except one the `when` rule of a `spec: approval` level
 holds, or one opened by an account without write access, which waits for the
 owner. A risk label or a `critical` path doesn't hold the spec: the owner holds
-its merge instead. A PR lands on its gates
+its merge instead.
+{%- elif approval_friction == 'routine' %} `spec.auto` with `bug`, `follow-up` and
+`sub-issue` approves the spec of a bug, a `Found while #<n>` follow-up, or a
+writer's sub-issue of an epic the owner approved; any other spec waits for the
+owner.
+{%- else %} With no `spec.auto`, every spec
+waits for the owner.
+{%- endif %} A PR lands on its gates
 unless it is high risk: `risk:high` on the PR or its issue, the `risk` rule
 matches, or the verifier's cap was reached with a blocker or major open. A
 high-risk merge waits for the owner's `approved:merge` label, added after the
@@ -48,11 +56,11 @@ The template ships no `CODEOWNERS`: GitHub would ask its owners to review every
 PR the loop opens. Keep paths to a team with a push ruleset instead, and ask
 someone for a review by name when it needs one.
 
-Three settings change this. A list under `spec.auto`, in place of the seed's
-`auto: true`, narrows what the policy approves: `bug`, `follow-up` (a `Found
-while #<n>` issue), `sub-issue` (a writer's sub-issue of an epic the owner
-approved) and `paths` globs; every other spec then waits for the owner. The
-other two the seed leaves out. A `signoff` section, read as `risk` is, has
+Three settings change this. `spec.auto` says which specs the policy approves:
+`auto: true` for every spec but a held one, or a list of `bug`, `follow-up` (a
+`Found while #<n>` issue), `sub-issue` (a writer's sub-issue of an epic the owner
+approved) and `paths` globs; with no `spec.auto` every spec waits for the owner.
+The other two the seed leaves out. A `signoff` section, read as `risk` is, has
 the owner sign off a matching change in use after it lands: its spec says
 `Sign-off: owner` or `Sign-off: none`, and its PR links the issue with
 `Implements #<n>`, which leaves it open for the sign-off. `require_trail: false` under

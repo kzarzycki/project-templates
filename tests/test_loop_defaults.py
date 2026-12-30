@@ -157,6 +157,47 @@ class LoopDefaultsTest(unittest.TestCase):
         self.assertEqual("go", g.merge_for("high", True, table))
         self.assertEqual("approval", g.merge_for("critical", True, table))
 
+    def test_approval_friction_choices(self) -> None:
+        sys.path.insert(0, str(gatekeeper_scripts()))
+        import gatekeeper as g
+
+        def issue(labels: tuple[str, ...] = (), body: str = "") -> dict:
+            return {
+                "number": 2, "author": {"login": "writer"}, "body": body,
+                "labels": {"nodes": [{"name": name} for name in labels]},
+            }
+
+        kinds = {
+            "enhancement": issue(("kind:enhancement",)),
+            "bug": issue((g.BUG,)),
+            "follow-up": issue(body="Found while #1"),
+        }
+        expected = {
+            "low": ({"auto": True}, {"enhancement", "bug", "follow-up"}, "`spec.auto: true` approves every spec"),
+            "routine": ({"auto": ["bug", "follow-up", "sub-issue"]}, {"bug", "follow-up"}, "any other spec waits"),
+            "manual": (None, set(), "With no `spec.auto`, every spec\nwaits for the owner."),
+        }
+        levels = []
+        for choice, (spec, approved, sentence) in expected.items():
+            with self.subTest(choice):
+                project = rendered(approval_friction=choice)
+                text = (project / ".gatekeeper.yml").read_text()
+                self.assertEqual(spec, yaml.safe_load(text).get("spec"))
+                self.assertIn(sentence, (project / ".agents/loop.md").read_text())
+                rules = g.Policy(text)
+                levels.append(g.levels(rules))
+                with patch.object(g, "writer", return_value=True), patch.object(g, "touched", return_value=["src/a.py"]):
+                    covered = {
+                        kind for kind, found in kinds.items()
+                        if g.policy_covers({"labels": {"nodes": []}}, found, rules)
+                    }
+                self.assertEqual(approved, covered)
+        # the choice sets only which specs the policy approves, never what a risk level asks
+        self.assertEqual([levels[0]] * 3, levels)
+        self.assertEqual(("policy", "gates"), (levels[0]["low"]["spec"], levels[0]["low"]["merge"]))
+        self.assertEqual(("approval", "gates"), (levels[0]["high"]["spec"], levels[0]["high"]["merge"]))
+        self.assertEqual("approval", levels[0]["critical"]["merge"])
+
     def test_own_skills_survive_agent_sync_through_the_markers(self) -> None:
         harness = self.synced()
         harness.sync()  # no pack ships lines: the markers the template rendered must stay, or the next sync appends the block after the negations
